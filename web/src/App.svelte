@@ -1356,9 +1356,11 @@
         <WorldEventPanel {view} />
         {#if worldHud.assistance}<DungeonPanel {view} {bridge} />
       <aside class="enemy-roster" aria-label={$t('hud.enemies')}>
-        <div class="enemy-roster-title">{$t('hud.enemies')} · {view.enemies.filter(unit => unit.actor.alive).length}/{view.enemies.length} · {$t('hud.wave')} {view.wave + 1}</div>
+        <div class="enemy-roster-title">{$t('hud.enemies')} · {view.enemies.filter(unit => unit.actor.alive).length}/{view.enemies.length} {#if !view.wildernessPopulation} · {$t('hud.wave')} {view.wave + 1}{/if}</div>
         {#each rosterUnits as unit (unit.actor.id)}
           <button
+            data-enemy-id={unit.actor.id}
+            data-enemy-distance={Math.round(Math.hypot(unit.actor.x-view.player.x,unit.actor.y-view.player.y))}
             class:targeted={unit.actor.id === view.selectedTargetId}
             class:bossTarget={unit.actor.id === 'crypt_lord-4' || isOptionalDungeonBoss(view.dungeonId,view.dungeonStage,unit.actor.id) || !!view.miniBossStates?.[unit.actor.id]}
             class:eliteTarget={!!unit.elite}
