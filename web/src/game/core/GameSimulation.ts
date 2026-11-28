@@ -77,7 +77,9 @@ import { buildWilderness, type WildernessRuntimeWorld } from '../world/wildernes
 import { villageSanctuaries, inVillageSanctuary, type VillageSanctuary } from '../world/villageSanctuary';
 import { buildCryptWorld, CRYPT_RUNTIME_BOSS_POSITIONS } from '../world/dungeonRuntime';
 import { planOptionalDungeonEntry, planOptionalDungeonExit, type OptionalDungeonVisit } from '../world/optionalDungeonVisit';
-import { planActIDungeonEntrances, type ActIDungeonEntrance } from '../world/actIDungeonEntrances';
+import { ActIDungeonPopulation } from '../world/dungeonPopulation';
+import type { DungeonCombatArchive } from './types';
+import { ACT_I_DUNGEON_IDS, type ActIDungeonId, planActIDungeonEntrances, type ActIDungeonEntrance } from '../world/actIDungeonEntrances';
 import { projectDiscoveredDungeonEntrances } from '../world/dungeonPortalPresentation';
 import { questTravelLeg, knownQuestRoute, projectDungeonMap, publicDungeonMinimapWalls, type QuestArea } from '../world/questNavigation';
 import {optionalDungeonRewardId,validOptionalDungeonRewardIds,type OptionalDungeonRewardId} from '../world/optionalDungeonRewards';
@@ -348,6 +350,8 @@ export class GameSimulation {
   private units: EnemyUnit[] = createPack(0, 1);
   private finiteWilderness: ActIWildernessSession | null = null;
   private wildernessCombat: GameSnapshot['wildernessCombat'];
+  private finiteDungeons:ActIDungeonPopulation|null=null;
+  private dungeonCombat=new Map<ActIDungeonId,Omit<DungeonCombatArchive,'enemies'>>();
   private selectedTargetId: string | null = null;
   private quest: QuestProgress = freshQuest();
   private actILedger: QuestLedger = createCampaignQuestLedger(freshQuest())!;
@@ -460,8 +464,13 @@ export class GameSimulation {
       ||this.units.some(u=>!u.actor.alive||u.actor.health!==u.actor.maxHealth)
       ||this.selectedTargetId!==null||this.attackTarget!==null)return false;
     let session:ActIWildernessSession;
-    try{session=new ActIWildernessSession(buildWilderness(this.world.seed),this.level,sessionId);}
-    catch{return false;}
+    let dungeons:ActIDungeonPopulation;
+    try{
+      session=new ActIWildernessSession(buildWilderness(this.world.seed),this.level,sessionId);
+      dungeons=new ActIDungeonPopulation(this.world.seed,this.level);
+    }catch{return false;}
+    this.finiteDungeons=dungeons;
+    this.dungeonCombat.clear();
     this.finiteWilderness=session;
     const storyBoss=this.units.find(u=>u.actor.id==='morrow_gravebound');
     this.units=session.population.allUnits();
@@ -475,6 +484,45 @@ export class GameSimulation {
 
   private get finiteZone():boolean {
     return this.zone==='wilderness'&&this.finiteWilderness!==null;
+  }
+
+  private get finiteDungeon():boolean{return this.zone==='crypt'&&this.finiteDungeons!==null;}
+  private get currentDungeonId():ActIDungeonId{return this.optionalVisit?.identity.dungeonId??'crypt';}
+  private get dungeonCanonicalCount():number{return this.finiteDungeon?6:PACK_SIZE;}
+
+  private dungeonState(id:ActIDungeonId):Omit<DungeonCombatArchive,'enemies'>{
+    if(this.finiteDungeon&&id===this.currentDungeonId){
+      const ids=new Set(this.finiteDungeons!.units(id).map(u=>u.actor.id));
+      return {cleared:this.dungeonCleared,hollowKing:this.hollowKing,
+        statuses:Object.fromEntries(Object.entries(this.statusEffects.enemies).filter(([id])=>ids.has(id)))};
+    }
+    return this.dungeonCombat.get(id)??{cleared:false,hollowKing:null,statuses:{}};
+  }
+  private archiveDungeonCombat():void{
+    if(this.finiteDungeon)this.dungeonCombat.set(this.currentDungeonId,structuredClone(this.dungeonState(this.currentDungeonId)));
+  }
+  private resumeDungeonCombat():void{
+    if(!this.finiteDungeon)return;
+    const id=this.currentDungeonId;
+    this.units=this.finiteDungeons!.units(id);
+    this.dungeonStage=1;this.wave=1; // compatibility projection; never a spawn trigger
+    const saved=this.dungeonCombat.get(id);
+    this.dungeonCleared=saved?.cleared??false;
+    this.statusEffects.enemies=structuredClone(saved?.statuses??{});
+    if(id==='crypt'){
+      const king=this.units.find(u=>u.actor.id==='crypt_lord-4')!;
+      // A new arena is initialized only once. Temporary summoned adds are
+      // explicitly retired when leaving the area, not recreated as guardians.
+      this.hollowKing=saved?.hollowKing??buildHollowKingRuntime(this.world.seed,king.actor.maxHealth).initial;
+      for(const req of this.hollowKing.addRequests)this.hollowKingAddActors.set(req.id,'');
+    }
+  }
+  private snapshotDungeonPopulation():Record<ActIDungeonId,DungeonCombatArchive>{
+    const entry=(id:ActIDungeonId):DungeonCombatArchive=>({
+      enemies:this.finiteDungeons!.units(id).map(cloneUnit),
+      ...structuredClone(this.dungeonState(id))
+    });
+    return {crypt:entry('crypt'),mine:entry('mine'),cave:entry('cave')};
   }
 
   private wildernessUnits():EnemyUnit[]{
@@ -1156,7 +1204,7 @@ export class GameSimulation {
   }
 
   private get focusedUnit(): EnemyUnit {
-    const nearest=this.finiteZone?this.units.filter(u=>u.actor.alive).reduce<EnemyUnit|undefined>((best,u)=>
+    const nearest=(this.finiteZone||this.finiteDungeon)?this.units.filter(u=>u.actor.alive).reduce<EnemyUnit|undefined>((best,u)=>
       !best||distance(this.player,u.actor)<distance(this.player,best.actor)?u:best,undefined):undefined;
     return this.units.find(unit => unit.actor.id === this.selectedTargetId && unit.actor.alive)
       ?? nearest ?? this.units.find(unit => unit.actor.alive)
@@ -1354,7 +1402,7 @@ export class GameSimulation {
     } else if (action.type === 'spawnAdd') {
       const add = action.add;
       // The planner reserves the ID until the authoritative actor is retired.
-      if (this.units.length >= PACK_SIZE + 2
+      if (this.units.length >= this.dungeonCanonicalCount + 2
         || !canOccupy(add.position, ACTOR_RADIUS, this.world.obstacles)) {
         this.hollowKingAddActors.set(add.id, '');
       } else {
@@ -1411,7 +1459,7 @@ export class GameSimulation {
       }
     }
     // Dead summoned bodies are not persistent entities and free add actor budget.
-    while (this.units.length > PACK_SIZE && this.units[this.units.length - 1]?.summoned
+    while (this.units.length > this.dungeonCanonicalCount && this.units[this.units.length - 1]?.summoned
       && !this.units[this.units.length - 1]!.actor.alive) this.units.pop();
     const result = stepHollowKing(state, {
       expectedRevision: state.revision, deltaSeconds: dt,
@@ -1499,7 +1547,7 @@ export class GameSimulation {
         const hp = resolveHealing(actor.health, actor.maxHealth, 24);
         actor.health = hp.health;
       } else if (action.kind === 'summon') {
-        if ((this.zone === 'wilderness' ? this.wildernessExtraSlots >= 2 : this.units.length >= PACK_SIZE + 2)
+        if ((this.zone === 'wilderness' ? this.wildernessExtraSlots >= 2 : this.units.length >= this.dungeonCanonicalCount + 2)
           || !canOccupy(action.point, ACTOR_RADIUS, this.world.obstacles)) continue;
         const def = ENEMY_DEFINITIONS[action.enemyType];
         this.units.push({
@@ -1566,6 +1614,7 @@ export class GameSimulation {
   private respawnPlayer(): void {
     if (this.player.alive) return;
     const fromZone = this.zone;
+    this.archiveDungeonCombat();
     this.archiveWildernessCombat();
     const seed = this.world.seed;
     const wilderness = buildWilderness(seed);
@@ -3899,7 +3948,7 @@ export class GameSimulation {
       this.rogueNextTrapSequence = 1;
       this.eliteQueue = [];
       this.cryptArmedTraps.clear();
-      this.statusEffects = { player: [], enemies: this.finiteZone?this.statusEffects.enemies:{} };
+      this.statusEffects = { player: [], enemies: (this.finiteZone||this.finiteDungeon)?this.statusEffects.enemies:{} };
       this.potions = { ...this.potions, buffs: { resistance: 0, fury: 0 } };
       this.shrineBlessings=[];
       this.pendingEnvironmentId=null;
@@ -3907,7 +3956,7 @@ export class GameSimulation {
       for (const unit of this.units) {
         // Cancel attack windups against the dead hero, not persistent effects.
         unit.intent = null;
-        if(!this.finiteZone)unit.effects = [];
+        if(!this.finiteZone&&!this.finiteDungeon)unit.effects = [];
       }
       this.events.push({ type: 'playerDeath' });
     }
@@ -4271,6 +4320,7 @@ export class GameSimulation {
     const returnPosition = wilderness && this.optionalVisit
       ? planOptionalDungeonExit(wilderness, this.optionalVisit.identity, this.player) : null;
     if (wilderness && this.optionalVisit && !returnPosition) { this.pendingPortal = false; this.pendingDungeonEntrance = null; return; }
+    this.archiveDungeonCombat();
     this.archiveWildernessCombat();
     this.optionalVisit = destination === 'crypt' ? visit : null;
     this.zone = destination;
@@ -4340,6 +4390,7 @@ export class GameSimulation {
     this.pendingPortal = false; this.pendingDungeonEntrance = null;
     this.selectedTargetId = null;
     if (destination === 'crypt') {
+      this.resumeDungeonCombat();
       if (!this.optionalVisit) this.storyEvent('crypt_descent', 'crypt_gate_entered', 'crypt_entry');
     } else {
       this.resumeWildernessCombat();
@@ -4763,10 +4814,10 @@ export class GameSimulation {
     } else if (action.kind === 'summon') {
       const active = this.units.filter(other => other.summoned && other.actor.alive).length;
       if (active >= action.maxActive || (this.zone === 'wilderness'
-        ? this.wildernessExtraSlots >= 2 : this.units.length >= PACK_SIZE + 2)) return;
+        ? this.wildernessExtraSlots >= 2 : this.units.length >= this.dungeonCanonicalCount + 2)) return;
       const offsets = [{ x: 55, y: 22 }, { x: -55, y: -22 }, { x: 34, y: -48 }];
       const offset = offsets[this.zone === 'wilderness'
-        ? this.wildernessExtraSlots : this.units.length - PACK_SIZE] ?? offsets[0]!;
+        ? this.wildernessExtraSlots : this.units.length - this.dungeonCanonicalCount] ?? offsets[0]!;
       const position = { x: unit.actor.x + offset.x, y: unit.actor.y + offset.y };
       if (!canOccupy(position, ACTOR_RADIUS, this.world.obstacles)) return;
       const base = ENEMY_DEFINITIONS.skeleton;
@@ -4827,7 +4878,7 @@ export class GameSimulation {
       }
       this.hollowKingAddActors.clear();
       this.hollowKingHazardDelays.clear();
-      this.units.splice(PACK_SIZE);
+      this.units.splice(this.dungeonCanonicalCount);
     }
     const mini = this.miniBossStates.get(unit.actor.id);
     if (mini && !this.defeatedMiniBossIds.has(mini.bossId)) {
@@ -4867,7 +4918,8 @@ export class GameSimulation {
       this.pendingAim = null;
     }
     const optionalId=this.optionalVisit?.identity.dungeonId;
-    const slot=optionalId?optionalDungeonRewardSlot(optionalId,this.dungeonStage,unit.actor.id):null;
+    const slot=optionalId?(optionalDungeonRewardSlot(optionalId,this.dungeonStage,unit.actor.id)
+      ??(this.finiteDungeon?optionalDungeonRewardSlot(optionalId,0,unit.actor.id):null)):null;
     const rewarded = !eventEnemy && (!this.optionalVisit || (!unit.summoned && slot!==null && this.claimDungeonReward(slot)));
     if(rewarded)this.kills++;
     // Partial event kills and already claimed dungeon slots yield no gold, XP or loot.
@@ -5092,6 +5144,7 @@ export class GameSimulation {
       enemies: this.units.map(cloneUnit),
       ...(this.finiteWilderness?{wildernessPopulation:this.finiteWilderness.snapshot()}:{}),
       ...(this.wildernessCombat?{wildernessCombat:structuredClone(this.wildernessCombat)}:{}),
+      ...(this.finiteDungeons?{dungeonPopulation:this.snapshotDungeonPopulation()}:{}),
       selectedTargetId: this.selectedTargetId,
       wave: this.wave,
       respawnTimer: this.respawnTimer,
@@ -5204,7 +5257,40 @@ export class GameSimulation {
       }catch{return false;}
     }else if(this.finiteWilderness)return false;
     const finiteZone=restoredPopulation!==null&&s.zone==='wilderness';
-    const canonicalCount=finiteZone?restoredPopulation!.population.allUnits().length:PACK_SIZE;
+    const finiteDungeon=restoredPopulation!==null&&s.zone==='crypt';
+    const currentDungeonId:ActIDungeonId=s.dungeonId??'crypt';
+    const canonicalCount=finiteZone?restoredPopulation!.population.allUnits().length:finiteDungeon?6:PACK_SIZE;
+    let restoredDungeons:ActIDungeonPopulation|null=null;
+    const restoredDungeonCombat=new Map<ActIDungeonId,Omit<DungeonCombatArchive,'enemies'>>();
+    if(restoredPopulation){
+      if(!s.dungeonPopulation||Object.keys(s.dungeonPopulation).length!==3)return false;
+      try{
+        restoredDungeons=new ActIDungeonPopulation(s.worldSeed,s.level);
+        for(const id of ACT_I_DUNGEON_IDS){
+          const a=s.dungeonPopulation[id];
+          if(!a||typeof a.cleared!=='boolean'||!restoredDungeons.restore(id,a.enemies)
+            ||(a.cleared&&!restoredDungeons.cleared(id))
+            ||!a.statuses||typeof a.statuses!=='object'||Array.isArray(a.statuses))return false;
+          const units=restoredDungeons.units(id);
+          if(a.hollowKing!==null&&(id!=='crypt'||!validateHollowKingState(a.hollowKing)
+            ||a.hollowKing.seed!==s.worldSeed||a.hollowKing.maxHealth!==units.find(u=>u.actor.id==='crypt_lord-4')?.actor.maxHealth))return false;
+          for(const [key,values] of Object.entries(a.statuses)){
+            if(!units.some(u=>u.actor.id===key)||!Array.isArray(values)||values.length>16
+              ||!values.every(e=>e&&typeof e.id==='string'&&Object.hasOwn(STATUS_DEFINITIONS,e.id)
+                &&advanceStatuses([e],0).statuses.length===1))return false;
+          }
+          restoredDungeonCombat.set(id,structuredClone({cleared:a.cleared,statuses:a.statuses,hollowKing:a.hollowKing}));
+        }
+        if(finiteDungeon){
+          if(s.dungeonStage!==1||s.wave!==1||s.respawnTimer!==0||!Array.isArray(s.enemies))return false;
+          const active=s.dungeonPopulation[currentDungeonId];
+          const expected=JSON.stringify(restoredDungeons.units(currentDungeonId).map(cloneUnit));
+          if(!restoredDungeons.restore(currentDungeonId,s.enemies.slice(0,6))
+            ||JSON.stringify(restoredDungeons.units(currentDungeonId).map(cloneUnit))!==expected
+            ||active.cleared!==s.dungeonCleared||JSON.stringify(active.hollowKing)!==JSON.stringify(s.hollowKing??null))return false;
+        }
+      }catch{return false;}
+    }else if(s.dungeonPopulation!==undefined)return false;
     let restoredCombat:GameSnapshot['wildernessCombat'];
     if(restoredPopulation&&s.zone==='crypt'&&s.wildernessCombat===undefined)return false;
     if(s.wildernessCombat!==undefined){
@@ -5510,10 +5596,10 @@ export class GameSimulation {
       ))
       || new Set(s.enemies.map(unit=>unit?.actor?.id)).size!==s.enemies.length
       || !s.enemies.every((unit, index) =>
-        (finiteZone&&index<canonicalCount) || (!!unit && !!unit.actor && validEnemyType(unit.actor.type)
+        ((finiteZone||finiteDungeon)&&index<canonicalCount) || (!!unit && !!unit.actor && validEnemyType(unit.actor.type)
         && (unit.actor.level===undefined || (Number.isSafeInteger(unit.actor.level) && unit.actor.level>=1 && unit.actor.level<=100))
         && (s.zone === 'crypt'
-          ? (index >= PACK_SIZE ? unit.summoned === true && unit.actor.type === 'skeleton'
+          ? (index >= canonicalCount ? unit.summoned === true && unit.actor.type === 'skeleton'
             : unit.actor.type === (restoredVisit
               ? optionalDungeonRoster(restoredVisit.identity.dungeonId,s.dungeonStage)[index]
               : s.dungeonStage === 0
@@ -5626,7 +5712,10 @@ export class GameSimulation {
     this.player = { ...s.player };
     this.finiteWilderness=restoredPopulation;
     this.wildernessCombat=restoredCombat;
-    this.units=finiteZone?[...restoredPopulation!.population.allUnits(),...s.enemies.slice(canonicalCount).map(cloneUnit)]:s.enemies.map(cloneUnit);
+    this.finiteDungeons=restoredDungeons;
+    this.dungeonCombat=restoredDungeonCombat;
+    this.units=finiteZone?[...restoredPopulation!.population.allUnits(),...s.enemies.slice(canonicalCount).map(cloneUnit)]
+      :finiteDungeon?[...restoredDungeons!.units(currentDungeonId),...s.enemies.slice(canonicalCount).map(cloneUnit)]:s.enemies.map(cloneUnit);
     this.activeWorldEventId = activeEventPlan?.id ?? null;
     this.activatedCheckpointIds.clear();
     for (const id of checkpointIds) this.activatedCheckpointIds.add(id);
@@ -5719,6 +5808,8 @@ export class GameSimulation {
 
   reset(classId: ClassId = 'WARRIOR', seed = this.world.seed): void {
     this.finiteWilderness=null;
+    this.finiteDungeons=null;
+    this.dungeonCombat.clear();
     this.wildernessCombat=undefined;
     this.zone = 'wilderness';
     this.optionalVisit = null;
