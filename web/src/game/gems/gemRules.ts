@@ -1,4 +1,4 @@
-// GPL-3.0-only — Prompt 33. Atomic, deterministic, inventory-owned gem transactions.
+// MIT — Prompt 33. Atomic, deterministic, inventory-owned gem transactions.
 // The caller must enforce NPC proximity; this layer validates the full ledger.
 import {
   createEquipment, isEquipmentSlot, isItem, SeededRng,

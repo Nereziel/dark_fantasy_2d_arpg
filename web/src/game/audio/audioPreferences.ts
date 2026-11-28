@@ -1,7 +1,7 @@
 /**
  * Issue #103: browser-local audio mixer settings.
  * Not serialized with GameSnapshot, CharacterProgress or WorldSessionProgress.
- * All values are linear gain coefficients in [0,1]. GPL-3.0-only.
+ * All values are linear gain coefficients in [0,1]. MIT.
  */
 export const AUDIO_BUSES = ['music', 'ambience', 'combat', 'monsters', 'spells', 'ui'] as const;
 export type AudioBus = typeof AUDIO_BUSES[number];

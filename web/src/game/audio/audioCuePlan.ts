@@ -1,7 +1,7 @@
 /**
  * Stateless authoring manifest and event routing for browser sound.
  * Never reads simulation state, time, renderer or localization.
- * All cue timbres are original procedural oscillators, GPL-3.0-only.
+ * All cue timbres are original procedural oscillators, MIT.
  */
 import type { GameEvent } from '../core/types';
 import type { AudioBus } from './audioPreferences';
@@ -15,7 +15,7 @@ export interface AudioCueDefinition {
   readonly peak: number;
   readonly cooldownMs: number;
   readonly source: 'procedural-original';
-  readonly license: 'GPL-3.0-only';
+  readonly license: 'MIT';
 }
 
 /** Prepared for later licensed audio-file overrides, no external assets shipped. */
@@ -23,7 +23,7 @@ const cue = (bus: AudioBus, waveform: OscillatorType, frequency: number,
   endFrequency: number, duration: number, peak: number,
   cooldownMs: number): AudioCueDefinition => Object.freeze({
   bus, waveform, frequency, endFrequency, duration, peak, cooldownMs,
-  source: 'procedural-original', license: 'GPL-3.0-only'
+  source: 'procedural-original', license: 'MIT'
 });
 
 export const AUDIO_CUE_MANIFEST = Object.freeze({
@@ -104,6 +104,6 @@ export function isValidAudioManifest(): boolean {
     && Number.isFinite(c.duration) && c.duration > 0 && c.duration <= 2
     && Number.isFinite(c.peak) && c.peak > 0 && c.peak <= 0.4
     && Number.isFinite(c.cooldownMs) && c.cooldownMs >= 0
-    && c.source === 'procedural-original' && c.license === 'GPL-3.0-only'
+    && c.source === 'procedural-original' && c.license === 'MIT'
   );
 }

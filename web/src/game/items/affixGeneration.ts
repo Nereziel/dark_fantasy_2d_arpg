@@ -1,5 +1,5 @@
 /** Isolated, deterministic affix generator for Prompt 14.
- * Original Aether & Ruin code: GPL-3.0-only.
+ * Original Aether & Ruin code: MIT.
  * World/character persistence, item catalogue mapping and UI belong to integration.
  */
 

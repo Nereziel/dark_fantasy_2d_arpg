@@ -2,7 +2,7 @@
  * Issue #103 — presentation-only Web Audio director.
  * The audio context is NEVER created until unlock() is called from a real
  * pointer/key gesture. No HTMLAudioElement, remote fetch or third-party files.
- * Every cue and background drone is authored in this project (GPL-3.0-only).
+ * Every cue and background drone is authored in this project (MIT).
  */
 import type { GameEvent, ZoneId } from '../core/types';
 import {
