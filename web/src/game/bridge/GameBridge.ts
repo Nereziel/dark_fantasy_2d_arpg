@@ -97,6 +97,12 @@ export class GameBridge implements GameStateReader {
   }
 
   snapshot(): GameSnapshot { return this.simulation.snapshot(); }
+  /** Frame consumers need live-zone data, not detached off-zone save archives. */
+  presentationSnapshot(): GameSnapshot { return this.simulation.snapshot(false); }
+  get finitePopulationEnabled():boolean{return this.simulation.finitePopulationEnabled;}
+  setPopulationCamera(context:Parameters<GameSimulation['setPopulationCamera']>[0]):void {
+    this.simulation.setPopulationCamera(context);
+  }
   character(): CharacterProgress { return this.simulation.character(); }
   worldProgress(): WorldSessionProgress | null { return this.simulation.worldProgress(); }
   mapProjection(mode: 'world' | 'minimap' = 'world',
