@@ -1,4 +1,4 @@
-// GPL-3.0-only — Agent 26 / Wave E / Prompt 22.
+// MIT — Agent 26 / Wave E / Prompt 22.
 // Pure, session-local world data; the integrator alone connects it to simulation/rendering.
 import type { Point } from '../core/types';
 import { CAMP, CAMP_RADIUS, CRYPT_GATE, type WorldLayout } from './generator';
