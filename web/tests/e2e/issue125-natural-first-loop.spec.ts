@@ -572,6 +572,8 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
       smite: ready('[data-paladin-ability="smite"]'),
       strike: ready('[data-paladin-ability="holyStrike"]'),
       targets: live.map(button => ({
+        id: button.getAttribute('data-enemy-id')??'',
+        distance: Number(button.getAttribute('data-enemy-distance')),
         king: button.innerText.includes('The Hollow King'),
         regenerating: button.innerText.includes('Regenerating'),
         pressed: button.getAttribute('aria-pressed') === 'true'
@@ -625,11 +627,13 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
     else if (healthRatio >= 0.85 || shieldActive) focusRegeneratingKing = true;
     const preferKing = focusRegeneratingKing && kings.length > 0
       || !frame.targets.some(target => !target.king);
-    const live = roster.locator('button:not([disabled])');
-    const candidates=preferKing?live.filter({hasText:'The Hollow King'}):live.filter({hasNotText:'The Hollow King'});
-    const selected=candidates.and(roster.locator('[aria-pressed="true"]'));
-    const candidate=await selected.count()?selected.first():await nearestRosterTarget(candidates);
-    const pressed=await candidate.count()?await candidate.getAttribute('aria-pressed')==='true':null;
+    // Choose an immutable ID from the same HUD frame as the health and
+    // cooldown readings. Selection can change or die during any await; never
+    // perform a second blocking attribute read on a changing selected locator.
+    const candidates=frame.targets.filter(target=>target.king===preferKing&&target.id);
+    const chosen=candidates.find(target=>target.pressed)
+      ??[...candidates].sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id))[0];
+    const pressed=chosen?.pressed??null;
     // Keep enough Faith for Healing Light + Divine Shield (27 + 32).
     // Smite and Holy Strike use the actual default slots 6 and 2.
     if (!action && !resumeAttack && Date.now() >= resumeAfter
@@ -649,7 +653,7 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
     recent.push('HP=' + (frame.hp?.join('/') ?? '?') + ', Faith=' + (frame.faith?.join('/') ?? '?')
       + ', shield=' + shieldActive + ', warning=' + warning + ', action=' + action
       + ', regenFocus=' + focusRegeneratingKing + ', resume=' + resumeAttack
-      + ', phase=' + frame.phase);
+      + ', phase=' + frame.phase + ', target=' + (chosen?.id??'none'));
     if (recent.length > 20) recent.shift();
     if (frame.roster !== previousRoster) {
       previousRoster = frame.roster;
@@ -661,11 +665,12 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
         + await game.getAttribute('data-player-y') + '; roster='
         + frame.roster + '; dungeon=' + frame.chamber + '; recent=' + recent.join(' | '));
     }
-    if (pressed !== null && Date.now() >= resumeAfter
+    if (chosen && Date.now() >= resumeAfter
       && !(damageWarning && !shieldActive && evadedWarning === warningName)
       && (resumeAttack || !pressed || Date.now() - lastTargetAt > 10_000)) {
       try {
-        await candidate.click({ timeout: 1_500 });
+        // Only the real click may race with a death or summon retirement.
+        await roster.locator('button[data-enemy-id="'+chosen.id+'"]:not([disabled])').click({ timeout: 750 });
         lastTargetAt = Date.now();
         resumeAttack = false;
       } catch (error) {
