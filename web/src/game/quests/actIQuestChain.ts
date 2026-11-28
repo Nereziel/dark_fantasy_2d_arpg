@@ -2,7 +2,7 @@
  * Aether & Ruin — Act I quest narrative and integration contracts (Prompt 21).
  * Pure data on top of the existing quest engine; no gameplay, reward or save authority.
  * All presentation strings are stable i18n keys, not translated copy.
- * GPL-3.0-only.
+ * MIT.
  */
 import {
   FIRST_QUEST_ID, WARDEN_ID, validQuest, type QuestProgress

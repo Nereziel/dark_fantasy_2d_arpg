@@ -1,6 +1,6 @@
 /**
  * Prompt 13 — independent, deterministic item catalog.
- * GPL-3.0-only. No UI, persistence, world or generator dependencies.
+ * MIT. No UI, persistence, world or generator dependencies.
  *
  * Stable IDs are authoritative. Display code translates nameKey and grammarKey;
  * Czech affixes must be composed using locale-specific patterns, never by

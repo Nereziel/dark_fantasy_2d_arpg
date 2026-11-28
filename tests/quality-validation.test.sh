@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GPL-3.0-only — fail-closed acceptance gate regression.
+# MIT — fail-closed acceptance gate regression.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 gate="$root/.github/actions/require-validation.sh"

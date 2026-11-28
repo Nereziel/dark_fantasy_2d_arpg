@@ -1,5 +1,5 @@
 /** Stable item-template illustration keys, independent of the legacy Unicode icon.
- * Never change item instance IDs, RNG or any character-save fields. GPL-3.0-only.
+ * Never change item instance IDs, RNG or any character-save fields. MIT.
  */
 import { ITEM_BASES } from './itemCatalog';
 

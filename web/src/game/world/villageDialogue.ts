@@ -1,4 +1,4 @@
-// GPL-3.0-only
+// MIT
 import type { Point } from '../core/types';
 import { townEntry, type TownEntry } from './townManifest';
 import { hasLineOfSight, type Obstacle } from './navigation';

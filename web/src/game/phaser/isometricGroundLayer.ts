@@ -1,4 +1,4 @@
-// GPL-3.0-only — Phaser adapter for the independent textured ground plan.
+// MIT — Phaser adapter for the independent textured ground plan.
 import Phaser from 'phaser';
 import type { Point } from '../core/types';
 import type { IsometricRect } from './isometricProjection';

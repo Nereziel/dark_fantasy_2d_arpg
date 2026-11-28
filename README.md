@@ -53,4 +53,4 @@ Původní HTML hra v kořeni slouží jako offline reference k převodu.
 
 ## Licence
 
-Vlastní kód a originální herní assety jsou licencovány pod [GPL-3.0-only](LICENSE). Licence a zdroje externích součástí jsou v [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+Vlastní software a technická dokumentace jsou licencovány pod [MIT](LICENSE). Vyjmenovaný originální herní obsah má vyhrazená práva; přesný rozsah a povolení pro hraní a vývoj stanoví [LICENSE-ASSETS.md](LICENSE-ASSETS.md). Původní HTML prototyp zůstává [GPL-3.0-only](LICENSE-GPL-3.0.txt). Dříve udělené licence se neruší. Externí součásti si zachovávají [původní licence](THIRD_PARTY_LICENSES.md).

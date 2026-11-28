@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GPL-3.0-only. A skipped/failed Pages deployment must not be lost when the
+# MIT. A skipped/failed Pages deployment must not be lost when the
 # next main push contains only tests. Uncertain history favors a full publish
 # of the successfully built artifact. The independent verify gate remains strict.
 set -euo pipefail

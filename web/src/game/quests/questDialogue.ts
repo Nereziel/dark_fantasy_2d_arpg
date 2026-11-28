@@ -3,7 +3,7 @@
  *
  * Does not modify firstQuest, GameSimulation, saves, UI, NPCs, i18n or gold/XP.
  * Only the integrator applies a reward plan atomically with the new ledger.
- * Original Aether & Ruin source: GPL-3.0-only.
+ * Original Aether & Ruin source: MIT.
  */
 export type QuestCategory =
   | 'main' | 'side' | 'bounty' | 'exploration'

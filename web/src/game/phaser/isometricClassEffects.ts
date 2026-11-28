@@ -1,4 +1,4 @@
-// GPL-3.0-only — presentation only.
+// MIT — presentation only.
 import type { GameSnapshot, Point } from '../core/types';
 import type { OwnedSummon } from '../summons/summonOwnership';
 import type { PixelActor } from './pixelSpriteAtlas';

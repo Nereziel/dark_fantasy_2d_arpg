@@ -55,6 +55,7 @@ describe('Issue 103: audio mixer preferences and original sound plan', () => {
 
   it('routes authoritative events without duplicate hit/impact playback', () => {
     expect(isValidAudioManifest()).toBe(true);
+    expect(Object.values(AUDIO_CUE_MANIFEST).every(cue => cue.license === 'MIT')).toBe(true);
     expect(Object.keys(AUDIO_CUE_MANIFEST).length).toBeGreaterThanOrEqual(15);
     const hit: GameEvent = {
       type:'damageResolved',sourceId:'hero',targetId:'zombie-1',

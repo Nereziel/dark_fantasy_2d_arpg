@@ -1,4 +1,4 @@
-// GPL-3.0-only — presentation adapter, no simulation side effects.
+// MIT — presentation adapter, no simulation side effects.
 import type { Point } from '../core/types';
 import { resolvePointerContext, type ContextTarget, type ResolvedPointerContext } from '../input/contextResolver';
 import { projectIsometric, unprojectIsometric, isometricDepth } from './isometricProjection';

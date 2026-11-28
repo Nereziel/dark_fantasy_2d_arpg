@@ -4,7 +4,7 @@ All sound cues are **original procedural Web Audio oscillators** authored in
 web/src/game/audio/audioCuePlan.ts. Background music/ambience drones are
 synthesized in web/src/game/audio/WebAudioDirector.ts.
 
-**Copyright/license:** project-authored sound and source: GPL-3.0-only.
+**Copyright/license:** project-authored procedural audio implementation: MIT; future separately identified original recordings are governed by `LICENSE-ASSETS.md`. Earlier GPL grants remain valid.
 **External assets/sources:** none; no third-party recordings, samples,
 sound packs, music tracks or remote URLs are bundled. Missing files cannot
 block the game because no external audio file is currently needed.

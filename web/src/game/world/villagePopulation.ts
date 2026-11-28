@@ -1,4 +1,4 @@
-// GPL-3.0-only — village population manifest; not a service authorization.
+// MIT — village population manifest; not a service authorization.
 import type { Point } from '../core/types';
 import type { WorldLayout } from './generator';
 import { ACTOR_RADIUS, canOccupy, findPath, type Obstacle } from './navigation';

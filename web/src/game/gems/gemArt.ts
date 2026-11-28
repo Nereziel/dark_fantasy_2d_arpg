@@ -1,5 +1,5 @@
 /** Presentation identity for the six gem/rune families (three tiers each).
- * No gear/socket data or RNG is owned by this module. GPL-3.0-only.
+ * No gear/socket data or RNG is owned by this module. MIT.
  */
 import { isGemId, baseOf, tierOf, type GemId, type GemBaseId, type GemTier } from './gemCatalog';
 

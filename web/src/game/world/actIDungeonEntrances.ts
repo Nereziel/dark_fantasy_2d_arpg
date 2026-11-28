@@ -1,4 +1,4 @@
-// GPL-3.0-only — pure entrance and interior contracts; runtime owns transitions.
+// MIT — pure entrance and interior contracts; runtime owns transitions.
 import type { Point } from '../core/types';
 import { CRYPT_GATE } from './generator';
 import { ACTOR_RADIUS, canOccupy, findMovementPath } from './navigation';

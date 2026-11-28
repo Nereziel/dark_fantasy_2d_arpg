@@ -1,4 +1,4 @@
-// GPL-3.0-only — presentation geometry; no collision or door commands.
+// MIT — presentation geometry; no collision or door commands.
 import type { Point } from '../core/types';
 import { isometricFootprint, projectIsometric, type IsometricRect } from './isometricProjection';
 import { createIsometricPrism, type IsometricOccluder } from './isometricOcclusion';

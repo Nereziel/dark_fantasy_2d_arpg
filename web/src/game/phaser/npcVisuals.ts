@@ -1,4 +1,4 @@
-// GPL-3.0-only — original civilian pixel art. Visual identity is not gameplay authority.
+// MIT — original civilian pixel art. Visual identity is not gameplay authority.
 import type { TownServiceRole } from '../world/townManifest';
 import { VILLAGE_QUESTS } from '../quests/villageQuests';
 

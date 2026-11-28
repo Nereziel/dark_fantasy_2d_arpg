@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GPL-3.0-only — test the actual classifier against real Git trees.
+# MIT — test the actual classifier against real Git trees.
 set -euo pipefail
 script="$(cd "$(dirname "$0")/.." && pwd)/.github/actions/validation-scope.sh"
 tmp=$(mktemp -d)

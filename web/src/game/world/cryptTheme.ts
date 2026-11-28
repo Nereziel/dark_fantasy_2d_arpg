@@ -1,5 +1,5 @@
 /**
- * GPL-3.0-only. Corrupted Crypt theme manifest.
+ * MIT. Corrupted Crypt theme manifest.
  * Asset/audio keys are integration requests, not bundled files.
  */
 import type { Point } from '../core/types';

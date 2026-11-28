@@ -1,4 +1,4 @@
-// GPL-3.0-only — read-only NPC quest presentation, no gameplay authority.
+// MIT — read-only NPC quest presentation, no gameplay authority.
 import type { QuestCatalog, QuestLedger } from './questDialogue';
 
 export function presentedNpcQuest(catalog: QuestCatalog, ledger: QuestLedger | null | undefined) {

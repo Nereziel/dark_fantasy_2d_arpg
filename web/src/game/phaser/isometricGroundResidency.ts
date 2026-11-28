@@ -1,4 +1,4 @@
-// GPL-3.0-only — presentation-only camera and texture residency policy.
+// MIT — presentation-only camera and texture residency policy.
 import type { Point } from '../core/types';
 import type { IsometricRect } from './isometricProjection';
 

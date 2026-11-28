@@ -1,4 +1,4 @@
-// GPL-3.0-only — Prompt 33: stable socketable gem/rune catalog.
+// MIT — Prompt 33: stable socketable gem/rune catalog.
 // Pure definitions shared by item validation, stat projection and blacksmith UI.
 import { ITEM_BASES } from '../items/itemCatalog';
 import type { Item } from '../data/items';

@@ -2,7 +2,7 @@
  * Prompt 38 — collision-safe wilderness interactions, independent of the
  * original map fingerprint / chunk index. Pure: no rewards, timers or globals.
  * The central click resolver is shared with historic chests, crypt props and NPCs.
- * GPL-3.0-only.
+ * MIT.
  */
 import type { Point } from '../core/types';
 import type { WorldLayout } from './generator';

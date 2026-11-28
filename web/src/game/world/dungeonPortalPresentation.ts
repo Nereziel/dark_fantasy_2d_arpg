@@ -1,4 +1,4 @@
-// GPL-3.0-only — shared pure projection, simulation owns authorization.
+// MIT — shared pure projection, simulation owns authorization.
 import type {GameSnapshot,GameCommand,Point} from '../core/types';
 import type {MapProjection,MapMarker} from './mapDiscovery';
 import {CRYPT_GATE,CRYPT_EXIT} from './generator';

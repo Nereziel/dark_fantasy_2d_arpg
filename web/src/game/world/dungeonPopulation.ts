@@ -1,4 +1,4 @@
-// GPL-3.0-only — #207 C1. Finite, per-instance dungeon rosters.
+// MIT — #207 C1. Finite, per-instance dungeon rosters.
 // All guards and arena actors are allocated before combat, never by a timer.
 import {ACT_I_DUNGEON_IDS,buildActIDungeonInterior,dungeonInteriorSeed,type ActIDungeonId} from './actIDungeonEntrances';
 import {buildCryptWorld,CRYPT_RUNTIME_BOSS_POSITIONS} from './dungeonRuntime';

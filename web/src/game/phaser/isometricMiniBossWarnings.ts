@@ -1,4 +1,4 @@
-// GPL-3.0-only — presentation-only projection of canonical miniboss hit footprints.
+// MIT — presentation-only projection of canonical miniboss hit footprints.
 import type { GameSnapshot, Point } from '../core/types';
 import { MINI_BOSS_DEFINITIONS, type MiniBossShape } from '../enemies/miniBossRules';
 import { projectCombatCircle } from './isometricCombat';

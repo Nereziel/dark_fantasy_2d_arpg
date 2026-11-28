@@ -1,7 +1,7 @@
 /** Integrator adapter for the current single-quest v9 character format.
  * Quest rules and dialogue transitions run through the generic Wave D engine.
  * When future quests require extra persistent records, version the save explicitly.
- * GPL-3.0-only.
+ * MIT.
  */
 import {
   FIRST_QUEST_ID, WARDEN_ID, QUEST_REQUIRED_KILLS,

@@ -1,4 +1,4 @@
-// GPL-3.0-only — derive interactable geometry from the validated interior.
+// MIT — derive interactable geometry from the validated interior.
 import {SeededRng,rollItemForBase,type Item} from '../data/items';
 import type {ClassId} from '../data/classes';
 import type {ProceduralDungeonResult} from './proceduralDungeon';

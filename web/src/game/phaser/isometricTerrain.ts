@@ -1,4 +1,4 @@
-// GPL-3.0-only — original procedural pixel textures, no simulation authority.
+// MIT — original procedural pixel textures, no simulation authority.
 import type { Point } from '../core/types';
 import type { OptionalDungeonId } from '../world/optionalDungeonVisit';
 import type { TerrainId, WildernessTerrainResult } from '../world/wildernessTerrain';

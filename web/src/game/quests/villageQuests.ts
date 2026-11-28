@@ -1,4 +1,5 @@
-// GPL-3.0-only — pure Act I side-quest contracts, no world/save/reward authority.
+// MIT software — original narrative prose and dialogue literals reserved; see LICENSE-ASSETS.md.
+// Pure Act I side-quest contracts, no world/save/reward authority.
 import { advanceObjective, validateQuestCatalog, type QuestCatalog,
   type QuestLedger, type QuestTransition } from './questDialogue';
 

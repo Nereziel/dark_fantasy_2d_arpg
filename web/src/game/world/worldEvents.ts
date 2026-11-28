@@ -2,7 +2,7 @@
  * Prompt 37 — deterministic, region-scoped, one-shot wilderness events.
  * Pure planning over the already-validated optional wilderness event anchors.
  * Does not alter terrain, mandatory quest features or procedural map fingerprints.
- * GPL-3.0-only.
+ * MIT.
  */
 import type { Point } from '../core/types';
 import type { EnemyType } from '../enemies/enemies';

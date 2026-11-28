@@ -1,4 +1,4 @@
-// GPL-3.0-only — Prompt 36, pure seed-scoped waypoint travel validation.
+// MIT — Prompt 36, pure seed-scoped waypoint travel validation.
 // No UI, game mutations, scene references, storage calls or hidden RNG.
 import type { Point, ZoneId } from '../core/types';
 import type { WorldLayout } from './generator';

@@ -1,6 +1,6 @@
 /** Pure presentation filter. Never removes loot from GameSimulation or mutates drops.
  * All actual pickup actions continue to require the authoritative loot ID.
- * GPL-3.0-only.
+ * MIT.
  */
 import { ITEM_BASES } from './itemCatalog';
 import type { GroundItem, RarityId } from '../data/items';

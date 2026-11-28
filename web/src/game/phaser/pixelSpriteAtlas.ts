@@ -1,5 +1,5 @@
 /**
- * Original, GPL-3.0-only procedural pixel-art frame atlas.
+ * Original, MIT procedural pixel-art frame atlas.
  * Deterministic 4-frame sequences for ten named combat animations. All 6 hero
  * classes and 16 enemy sprites share the same pixel scale but have distinct
  * silhouettes, armor, weapons, colors and locomotion. No external assets.

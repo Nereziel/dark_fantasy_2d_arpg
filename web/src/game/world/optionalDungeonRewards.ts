@@ -1,4 +1,4 @@
-// GPL-3.0-only — canonical reward slots, never client-provided reward amounts.
+// MIT — canonical reward slots, never client-provided reward amounts.
 import type {OptionalDungeonId} from './optionalDungeonVisit';
 
 const ACTORS=['skeleton-1','wolf-2','wraith-3','crypt_lord-4','skeleton-5','wraith-6'] as const;

@@ -1,4 +1,4 @@
-// GPL-3.0-only — transient renderer state; no combat or persistence authority.
+// MIT — transient renderer state; no combat or persistence authority.
 import type { GameEvent, GameSnapshot, Point } from '../core/types';
 import { MINI_BOSS_DEFINITIONS } from '../enemies/miniBossRules';
 import type { AttackPattern, EnemySnapshot, EnemyUnit } from '../enemies/enemies';

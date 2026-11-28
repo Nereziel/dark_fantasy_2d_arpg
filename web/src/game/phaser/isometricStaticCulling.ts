@@ -1,4 +1,4 @@
-// GPL-3.0-only — presentation-only; never changes collision or picking.
+// MIT — presentation-only; never changes collision or picking.
 import type { Point } from '../core/types';
 import type { IsometricRect } from './isometricProjection';
 
