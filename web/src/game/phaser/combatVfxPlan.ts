@@ -4,7 +4,7 @@
  * These are passive instructions. The Phaser adapter owns object pools and
  * playback; the simulation owns damage, animation hit frames and knockback.
  * In particular, planning a cue NEVER applies damage or moves an actor.
- * Original project code: GPL-3.0-only.
+ * Original project code: MIT.
  */
 
 export interface CombatVfxPoint {

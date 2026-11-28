@@ -1,4 +1,4 @@
-// GPL-3.0-only — renderer-only projection of authoritative combat feedback.
+// MIT — renderer-only projection of authoritative combat feedback.
 import type { GameEvent, Point } from '../core/types';
 import { planCombatVfx, type CombatVfxCue } from './combatVfxPlan';
 import { projectIsometric } from './isometricProjection';

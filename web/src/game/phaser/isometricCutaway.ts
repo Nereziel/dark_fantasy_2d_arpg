@@ -1,4 +1,4 @@
-// GPL-3.0-only — presentation only; no change to collision or discovery.
+// MIT — presentation only; no change to collision or discovery.
 import type { Point } from '../core/types';
 import { isometricDepth, projectIsometric } from './isometricProjection';
 import type { IsometricOccluder } from './isometricOcclusion';

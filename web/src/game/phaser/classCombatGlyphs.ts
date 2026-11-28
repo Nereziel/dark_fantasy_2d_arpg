@@ -1,7 +1,7 @@
 /**
  * Issue #128: six distinct hero combat silhouettes baked into the sprite atlas.
  * Pure pixel positions; all gameplay / hit timing remains in GameSimulation.
- * GPL-3.0-only — original Aether & Ruin art.
+ * MIT — original Aether & Ruin art.
  */
 import type { ClassId } from '../data/classes';
 import type { PixelActor, PixelAnimation } from './pixelSpriteAtlas';

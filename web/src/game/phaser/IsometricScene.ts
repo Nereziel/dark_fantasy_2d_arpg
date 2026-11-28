@@ -1,4 +1,4 @@
-// GPL-3.0-only — default 2:1 isometric presentation; simulation remains Cartesian.
+// MIT — default 2:1 isometric presentation; simulation remains Cartesian.
 import Phaser from 'phaser';
 import { get } from 'svelte/store';
 import { _ as translate, locale } from 'svelte-i18n';

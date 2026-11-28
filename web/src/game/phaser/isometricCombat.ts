@@ -1,4 +1,4 @@
-// GPL-3.0-only — purely visual geometry, never decides hits or damage.
+// MIT — purely visual geometry, never decides hits or damage.
 import type { Point } from '../core/types';
 import { projectIsometric } from './isometricProjection';
 

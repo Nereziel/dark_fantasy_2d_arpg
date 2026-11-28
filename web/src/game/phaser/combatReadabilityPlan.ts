@@ -2,7 +2,7 @@
  * Issue #128: non-color, deterministic combat-readability markers.
  * Pure presentation geometry derived only from already-resolved combat events.
  * No simulation ticks, damage, movement, random numbers, or sound playback.
- * Original project code: GPL-3.0-only.
+ * Original project code: MIT.
  */
 export interface ReadabilityPoint {
   readonly x: number;

@@ -1,4 +1,4 @@
-// GPL-3.0-only — presentation state, never simulation steering.
+// MIT — presentation state, never simulation steering.
 import type { Point } from '../core/types';
 import type { SkillAim } from '../input/skillAiming';
 import { isometricFacing, type IsometricFacing } from './isometricProjection';
