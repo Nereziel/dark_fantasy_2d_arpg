@@ -75,7 +75,14 @@ export class ActIDungeonPopulation {
         &&u.intent.total===action.windup&&canResolveOptionalDungeonBossAction(action,u.actor,u.intent,plan.layout.obstacles);
     });
     if(!next)return false;
-    for(const [i,u] of live.entries())Object.assign(u,next[i]!);
+    for(const [i,u] of live.entries()){
+      const v=next[i]!;
+      Object.assign(u.actor,v.actor);
+      u.intent=v.intent;u.cooldown=v.cooldown;u.effects=v.effects;
+      delete u.summoned;
+      if(v.elite)u.elite=v.elite;else delete u.elite;
+      if(v.abilityCooldowns)u.abilityCooldowns=v.abilityCooldowns;else delete u.abilityCooldowns;
+    }
     return true;
   }
   cleared(id:ActIDungeonId):boolean{return this.units(id).every(u=>!u.actor.alive);}
