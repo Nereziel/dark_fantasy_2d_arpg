@@ -1,4 +1,4 @@
-// GPL-3.0-only — #207 B2b1: finite quest roster and replay-safe objective credit.
+// MIT — #207 B2b1: finite quest roster and replay-safe objective credit.
 // Planning never spawns actors or awards XP/loot. Runtime owns death and rewards.
 import type {Point} from '../core/types';
 import type {EnemyType} from '../enemies/enemies';

@@ -1,4 +1,4 @@
-// GPL-3.0-only — data-only proposal; integration owns collision and gameplay.
+// MIT — data-only proposal; integration owns collision and gameplay.
 import type { Point } from '../core/types';
 import type { WorldLayout } from './generator';
 import { ACTOR_RADIUS, WORLD_WIDTH, WORLD_HEIGHT, canOccupy, findPath, type Obstacle } from './navigation';

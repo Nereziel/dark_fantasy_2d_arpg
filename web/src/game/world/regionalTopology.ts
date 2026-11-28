@@ -1,4 +1,4 @@
-// GPL-3.0-only — pure regional topology over existing collision geometry.
+// MIT — pure regional topology over existing collision geometry.
 import type { Point } from '../core/types';
 import type { WorldLayout } from './generator';
 import { ACTOR_RADIUS, WORLD_WIDTH, WORLD_HEIGHT, canOccupy, findPath, type Obstacle } from './navigation';

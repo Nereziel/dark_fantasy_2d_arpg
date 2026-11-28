@@ -1,4 +1,4 @@
-// GPL-3.0-only — presentation only, no collision or encounter mutation.
+// MIT — presentation only, no collision or encounter mutation.
 import type {OptionalDungeonId} from './optionalDungeonVisit';
 import type {DungeonRoomType} from './proceduralDungeon';
 

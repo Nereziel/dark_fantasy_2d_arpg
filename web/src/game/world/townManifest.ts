@@ -1,4 +1,4 @@
-// GPL-3.0-only — Wave D / Agent 22. Pure, seed-independent town data.
+// MIT — Wave D / Agent 22. Pure, seed-independent town data.
 // This module describes capabilities; only existing NPCs are connected to gameplay.
 import type { Point } from '../core/types';
 import { CAMP, CAMP_RADIUS } from './generator';

@@ -1,4 +1,4 @@
-// GPL-3.0-only — pure macro landscape proposals using authoritative navigation.
+// MIT — pure macro landscape proposals using authoritative navigation.
 import type { Point } from '../core/types';
 import type { WorldLayout } from './generator';
 import { ACTOR_RADIUS, WORLD_WIDTH, WORLD_HEIGHT, canOccupy, findPath, type Obstacle } from './navigation';

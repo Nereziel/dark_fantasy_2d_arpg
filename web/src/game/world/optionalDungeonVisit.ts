@@ -1,4 +1,4 @@
-// GPL-3.0-only — pure authoritative transition planning. No reward or save side effects.
+// MIT — pure authoritative transition planning. No reward or save side effects.
 import type {Point} from '../core/types';
 import type {WorldLayout} from './generator';
 import {ACTOR_RADIUS,canOccupy,hasLineOfSight} from './navigation';

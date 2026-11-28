@@ -1,4 +1,4 @@
-/** Seeded, renderer-independent Act I wilderness features. GPL-3.0-only. */
+/** Seeded, renderer-independent Act I wilderness features. MIT. */
 import type { Point } from '../core/types';
 import { CAMP, CAMP_RADIUS, CRYPT_GATE, type WorldLayout } from './generator';
 import {

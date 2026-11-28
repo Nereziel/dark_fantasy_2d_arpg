@@ -1,5 +1,5 @@
 /**
- * GPL-3.0-only. Session-only, renderer-independent modular dungeon plan.
+ * MIT. Session-only, renderer-independent modular dungeon plan.
  *
  * All geometry is on the 40-unit navigation grid. Solid tiles are coalesced
  * into the SAME collision rectangles used by the existing canOccupy/findPath.

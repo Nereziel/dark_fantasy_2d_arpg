@@ -1,4 +1,4 @@
-// GPL-3.0-only — read-only zone routing and observed-cell map presentation.
+// MIT — read-only zone routing and observed-cell map presentation.
 import type { Point } from '../core/types';
 import { ACTOR_RADIUS, canOccupy, findPath, type Obstacle } from './navigation';
 import { DUNGEON_TILE_SIZE,type ProceduralDungeonResult } from './proceduralDungeon';

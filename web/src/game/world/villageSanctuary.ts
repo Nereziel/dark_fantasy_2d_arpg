@@ -1,4 +1,4 @@
-// GPL-3.0-only
+// MIT
 import type { Point, ZoneId } from '../core/types';
 import type { WildernessRuntimeWorld } from './wildernessRuntime';
 
