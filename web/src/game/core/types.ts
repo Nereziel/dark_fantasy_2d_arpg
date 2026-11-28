@@ -131,6 +131,13 @@ export interface ProjectileSnapshot extends Point {
   statusMagnitude?: number;
 }
 
+export interface DungeonCombatArchive {
+  enemies:EnemyUnit[];
+  cleared:boolean;
+  statuses:Record<string,StatusInstance[]>;
+  hollowKing:HollowKingState|null;
+}
+
 export interface GameSnapshot {
   version: 5;
   /** Ephemeral map seed. This is never included in CharacterProgress saves. */
@@ -152,6 +159,8 @@ export interface GameSnapshot {
   enemies: EnemyUnit[];
   /** Internal finite wilderness archive, retained while visiting a dungeon. */
   wildernessPopulation?: PopulationSnapshot;
+  /** Complete per-dungeon canonical population and frozen combat state. */
+  dungeonPopulation?: Record<'crypt'|'mine'|'cave',DungeonCombatArchive>;
   /** Frozen wilderness combat state while the finite session is in a dungeon. */
   wildernessCombat?: {
     bosses: EnemyUnit[];
