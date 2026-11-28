@@ -1,4 +1,4 @@
-// GPL-3.0-only — isometric view adapter. No renderer ownership of game actors.
+// MIT — isometric view adapter. No renderer ownership of game actors.
 import type {Point} from '../core/types';
 import type {PopulationViewport} from '../world/populationLifecycle';
 import {unprojectIsometric,type IsometricRect} from './isometricProjection';

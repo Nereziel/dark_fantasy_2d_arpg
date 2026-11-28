@@ -1,4 +1,4 @@
-// GPL-3.0-only — #207 B2b2c. Validate complete canonical population before mutation.
+// MIT — #207 B2b2c. Validate complete canonical population before mutation.
 import {ENEMY_DEFINITIONS,validIntent,type EnemyUnit} from '../enemies/enemies';
 import {monsterAction} from '../enemies/monsterRuntime';
 import {validateEliteSet} from '../enemies/eliteModifiers';

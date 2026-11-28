@@ -1,4 +1,4 @@
-// GPL-3.0-only — opaque presentation geometry, never collision or fog state.
+// MIT — opaque presentation geometry, never collision or fog state.
 import type { Point } from '../core/types';
 import { isometricFootprint, isometricDepth, type IsometricRect } from './isometricProjection';
 

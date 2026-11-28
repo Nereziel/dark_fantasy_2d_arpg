@@ -1,4 +1,4 @@
-// GPL-3.0-only — original isometric prop art. Presentation, never game authority.
+// MIT — original isometric prop art. Presentation, never game authority.
 import type {Point} from '../core/types';
 import type {CryptThemePlan,CryptProp} from '../world/cryptTheme';
 

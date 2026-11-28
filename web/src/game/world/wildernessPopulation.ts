@@ -1,4 +1,4 @@
-// GPL-3.0-only — Issue #207 A. Pure final-world ordinary population manifest.
+// MIT — Issue #207 A. Pure final-world ordinary population manifest.
 // Runtime activation, leash, HP, death and rewards belong to later slices.
 import type {Point} from '../core/types';
 import type {EnemyType} from '../enemies/enemies';

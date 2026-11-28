@@ -1,4 +1,4 @@
-// GPL-3.0-only — original deterministic presentation; never alters collision.
+// MIT — original deterministic presentation; never alters collision.
 import type { Point, ZoneId } from '../core/types';
 import type { OptionalDungeonId } from '../world/optionalDungeonVisit';
 import { optionalDungeonVisualStyle } from '../world/optionalDungeonVisuals';

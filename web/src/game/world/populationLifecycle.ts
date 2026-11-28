@@ -1,4 +1,4 @@
-// GPL-3.0-only — #207 B1, one authoritative ordinary roster per world instance.
+// MIT — #207 B1, one authoritative ordinary roster per world instance.
 // The simulation owns the live units. Activation is only an execution filter;
 // it must never construct, replace, heal or reward a unit.
 import type {Point} from '../core/types';

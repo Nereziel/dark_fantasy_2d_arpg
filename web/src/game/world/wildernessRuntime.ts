@@ -1,6 +1,6 @@
 /** Authoritative seed → walkable terrain → validated Act I landmarks.
  * Identical pure world assembly is used by simulation and renderer.
- * GPL-3.0-only.
+ * MIT.
  */
 import { generateWildernessTerrain, makeWildernessTiles, routeClear, validateWildernessTerrain, type WildernessTerrainResult } from './wildernessTerrain';
 import { planWildernessFeatures, type WildernessFeature } from './wildernessFeatures';

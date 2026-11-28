@@ -1,4 +1,4 @@
-// GPL-3.0-only — presentation only; simulation coordinates remain Cartesian.
+// MIT — presentation only; simulation coordinates remain Cartesian.
 import type { Point } from '../core/types';
 
 export interface IsometricRect extends Point {
