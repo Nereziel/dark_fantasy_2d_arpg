@@ -1,4 +1,4 @@
-// GPL-3.0-only — Wave F / Prompt 25 integration adapter.
+// MIT — Wave F / Prompt 25 integration adapter.
 // One seed, one validated room/door/tiles/collision plan for simulation and Phaser.
 import { CRYPT_EXIT, CRYPT_BOSS_POSITIONS, type WorldLayout } from './generator';
 import {

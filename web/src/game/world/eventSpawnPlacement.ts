@@ -1,4 +1,4 @@
-// GPL-3.0-only — shared deterministic event anchor and spawn contract.
+// MIT — shared deterministic event anchor and spawn contract.
 import type {Point} from '../core/types';
 import {CAMP,CAMP_RADIUS,type WorldLayout} from './generator';
 import {ACTOR_RADIUS,canOccupy,findPath} from './navigation';

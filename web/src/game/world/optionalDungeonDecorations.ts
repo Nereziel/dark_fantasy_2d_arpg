@@ -1,4 +1,4 @@
-// GPL-3.0-only — original, purely visual floor decorations.
+// MIT — original, purely visual floor decorations.
 // Never create collision obstacles, interactables, loot or hidden geometry.
 import type {Point} from '../core/types';
 import {DUNGEON_TILE_SIZE,type ProceduralDungeonResult,type DungeonTile} from './proceduralDungeon';

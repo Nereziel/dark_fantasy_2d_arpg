@@ -1,4 +1,4 @@
-// MIT — #207 B2b2. One session owns the immutable roster plan
+// GPL-3.0-only — #207 B2b2. One session owns the immutable roster plan
 // and all live ordinary + mandatory hunt actors, independent of activation.
 import {planWildernessPopulation,type WildernessPopulation} from './wildernessPopulation';
 import {planQuestPopulation,questKillCredits,type QuestPopulation} from './questPopulation';

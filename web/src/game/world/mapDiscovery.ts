@@ -1,5 +1,5 @@
 /**
- * Pure, world-instance-scoped map exploration and fog projection (GPL-3.0-only).
+ * Pure, world-instance-scoped map exploration and fog projection (MIT).
  * No UI, Phaser, persistent storage, hidden global RNG or world authority.
  * A caller must provide the player's verified actual position, never a click goal.
  */

@@ -1,4 +1,4 @@
-// GPL-3.0-only — Wave F / Agent 28 / Prompt 23.
+// MIT — Wave F / Agent 28 / Prompt 23.
 // Pure projection of the authoritative wilderness; no spawning, renderer or save writes.
 import type { Point } from '../core/types';
 import { CAMP, CRYPT_GATE } from './generator';
