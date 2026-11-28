@@ -1360,6 +1360,7 @@
         {#each rosterUnits as unit (unit.actor.id)}
           <button
             data-enemy-id={unit.actor.id}
+            data-enemy-alive={String(unit.actor.alive)}
             data-enemy-distance={Math.round(Math.hypot(unit.actor.x-view.player.x,unit.actor.y-view.player.y))}
             class:targeted={unit.actor.id === view.selectedTargetId}
             class:bossTarget={unit.actor.id === 'crypt_lord-4' || isOptionalDungeonBoss(view.dungeonId,view.dungeonStage,unit.actor.id) || !!view.miniBossStates?.[unit.actor.id]}
