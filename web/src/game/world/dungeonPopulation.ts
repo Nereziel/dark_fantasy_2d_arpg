@@ -1,0 +1,66 @@
+// GPL-3.0-only — #207 C1. Finite, per-instance dungeon rosters.
+// All guards and arena actors are allocated before combat, never by a timer.
+import {ACT_I_DUNGEON_IDS,buildActIDungeonInterior,dungeonInteriorSeed,type ActIDungeonId} from './actIDungeonEntrances';
+import {buildCryptWorld,CRYPT_RUNTIME_BOSS_POSITIONS} from './dungeonRuntime';
+import type {WorldLayout} from './generator';
+import {ACTOR_RADIUS,canOccupy,findPath} from './navigation';
+import {createCryptPack,type EnemyUnit} from '../enemies/enemies';
+import {createOptionalDungeonPack} from '../enemies/optionalDungeonEncounters';
+
+export interface DungeonPopulationPlan {
+  readonly worldSeed:number;
+  readonly interiorSeed:number;
+  readonly dungeonId:ActIDungeonId;
+  readonly layout:WorldLayout;
+  /** Compatibility IDs and roles are retained for existing reward/boss rules.
+   * These are spatial encounter groups, not spawning waves. */
+  readonly guards:readonly EnemyUnit[];
+  readonly bossGroup:readonly EnemyUnit[];
+}
+
+export function planDungeonPopulation(seed:number,id:ActIDungeonId,level:number):DungeonPopulationPlan{
+  const interiorSeed=dungeonInteriorSeed(seed,id);
+  if(!Number.isSafeInteger(level)||level<1||level>100)throw new RangeError('Invalid dungeon population level');
+  const crypt=id==='crypt'?buildCryptWorld(seed):null;
+  const interior=crypt?.dungeon??buildActIDungeonInterior(seed,id);
+  const combat=interior.encounterSpawns.find(s=>s.kind==='combat');
+  const elite=interior.encounterSpawns.find(s=>s.kind==='elite');
+  const event=interior.rooms.find(r=>r.type==='event');
+  if(!combat||!elite||!event)throw new RangeError('Incomplete dungeon encounter geometry');
+  const layout:WorldLayout=crypt?.layout??{
+    seed,camp:{...interior.playerSpawn},obstacles:interior.obstacles.map(o=>({...o})),
+    encounterPositions:[combat.position,elite.position,event.center].map(p=>({...p}))
+  };
+  // The story boss still uses the existing Hollow King arena contract.
+  const bossPositions=(crypt?CRYPT_RUNTIME_BOSS_POSITIONS:
+    [interior.bossSpawn,...interior.bossGuardSpawns]).map(p=>({...p}));
+  if(layout.encounterPositions.length!==3||bossPositions.length!==3)throw new RangeError('Incomplete dungeon roster');
+  const guards=id==='crypt'?createCryptPack(0,level,layout.encounterPositions)
+    :createOptionalDungeonPack(id,0,level,layout.encounterPositions);
+  const bossGroup=id==='crypt'?createCryptPack(1,level,bossPositions)
+    :createOptionalDungeonPack(id,1,level,bossPositions);
+  const units=[...guards,...bossGroup];
+  if(new Set(units.map(u=>u.actor.id)).size!==units.length||units.some(u=>
+    !canOccupy(u.actor,ACTOR_RADIUS,layout.obstacles)
+    ||findPath(layout.camp,u.actor,ACTOR_RADIUS,layout.obstacles).length===0))
+    throw new RangeError('Unsafe dungeon population');
+  return {worldSeed:seed,interiorSeed,dungeonId:id,layout,guards,bossGroup};
+}
+
+/** One owner per world instance. Dungeon ID scopes existing actor IDs, so a
+ * skeleton in one dungeon never aliases a skeleton in another. Returning
+ * arrays contain the authoritative actors, not newly allocated copies.
+ * The simulation will use spatial activation and explicit boss mechanics. */
+export class ActIDungeonPopulation {
+  private readonly rosters:ReadonlyMap<ActIDungeonId,DungeonPopulationPlan>;
+  constructor(readonly seed:number,level:number){
+    this.rosters=new Map(ACT_I_DUNGEON_IDS.map(id=>[id,planDungeonPopulation(seed,id,level)]));
+  }
+  units(id:ActIDungeonId):EnemyUnit[]{
+    const plan=this.rosters.get(id);
+    if(!plan)throw new RangeError('Unknown dungeon population');
+    return [...plan.guards,...plan.bossGroup];
+  }
+  snapshot(id:ActIDungeonId):EnemyUnit[]{return structuredClone(this.units(id));}
+  cleared(id:ActIDungeonId):boolean{return this.units(id).every(u=>!u.actor.alive);}
+}
