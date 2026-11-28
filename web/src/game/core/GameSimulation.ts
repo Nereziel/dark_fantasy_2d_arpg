@@ -78,6 +78,7 @@ import { villageSanctuaries, inVillageSanctuary, type VillageSanctuary } from '.
 import { buildCryptWorld, CRYPT_RUNTIME_BOSS_POSITIONS } from '../world/dungeonRuntime';
 import { planOptionalDungeonEntry, planOptionalDungeonExit, type OptionalDungeonVisit } from '../world/optionalDungeonVisit';
 import { ActIDungeonPopulation } from '../world/dungeonPopulation';
+import {canEngagePopulationTarget} from '../world/populationCombat';
 import type { PopulationViewport } from '../world/populationLifecycle';
 import type { DungeonCombatArchive } from './types';
 import { ACT_I_DUNGEON_IDS, type ActIDungeonId, planActIDungeonEntrances, type ActIDungeonEntrance } from '../world/actIDungeonEntrances';
@@ -4061,14 +4062,17 @@ export class GameSimulation {
     const {origin, patrolSlot:index} = home;
     const role = enemyArchetype(actor.type);
     const sanctuary = this.inSettlementSafety();
-    const target = sanctuary ? null : this.player;
+    const territory=this.finiteZone?this.finiteWilderness!.combatIndex.get(actor.id):undefined;
+    const target = sanctuary||(territory&&!canEngagePopulationTarget(territory,actor,this.player))?null:this.player;
+    const aggro=territory?Math.min(def.aggro,territory.leashRadius):def.aggro;
+    const sameGroup=(other:EnemyUnit)=>!territory||this.finiteWilderness!.combatIndex.get(other.actor.id)===territory;
     const toPlayer = distance(actor, this.player);
     const lineOfSight = hasLineOfSight(actor, this.player, this.world.obstacles);
     const abilityCooldowns = unit.abilityCooldowns ?? (unit.abilityCooldowns = {});
     const actions = monsterActions(actor.type);
     const ready = (action: MonsterAction): boolean =>
       (abilityCooldowns[action.id] ?? 0) <= 0;
-    const allies = this.units.filter(u => u !== unit && u.actor.alive
+    const allies = (target?this.units:[]).filter(u => u !== unit && u.actor.alive&&sameGroup(u)
       && (!this.finiteZone || distance(actor,u.actor)<=400)).map(u => ({
       ...u.actor,
       lineOfSight: hasLineOfSight(actor, u.actor, this.world.obstacles),
@@ -4078,21 +4082,21 @@ export class GameSimulation {
     // Heal first when an ally is critically injured; defensive buffs are secondary.
     const healSkill = actions.find(action => action.kind === 'heal');
     const urgentHeal = !!healSkill && this.units.some(other =>
-      other !== unit && other.actor.alive
+      other !== unit && other.actor.alive&&sameGroup(other)
       && other.actor.health / other.actor.maxHealth < 0.88
       && distance(actor, other.actor) <= healSkill.range);
     // Buffs are committed as simulation statuses, not cosmetic renderer effects.
     // Damaging frenzy uses the same canonical damageDealt modifier as Cursed.
-    const buff = !urgentHeal && target && toPlayer <= def.aggro && unit.cooldown <= 0
+    const buff = !urgentHeal && target && toPlayer <= aggro && unit.cooldown <= 0
       ? actions.find(action => action.kind === 'buff' && ready(action)
-        && this.units.some(u => u !== unit && u.actor.alive
+        && this.units.some(u => u !== unit && u.actor.alive&&sameGroup(u)
           && distance(actor, u.actor) <= action.range)) : undefined;
     if (buff && buff.statusId) {
       const base = statusRule(buff.statusId, buff.statusMagnitude, buff.statusDuration);
       const rule = buff.buffType === 'damageBonus'
         ? { ...base, modifiers: { moveSpeed: 1, damageDealt: 1 } } : base;
       for (const ally of this.units) {
-        if (!ally.actor.alive || distance(actor, ally.actor) > buff.range) continue;
+        if (!ally.actor.alive || !sameGroup(ally) || distance(actor, ally.actor) > buff.range) continue;
         this.statusEffects.enemies[ally.actor.id] = applyStatus(
           this.statusEffects.enemies[ally.actor.id] ?? [], rule,
           actor.id, monsterStatusImmunities(ally.actor.type));
@@ -4130,10 +4134,10 @@ export class GameSimulation {
     const decision = planEnemyBehavior({
       actor, origin, target, allies,
       config: {
-        archetypeId: role, aggroRange: def.aggro,
+        archetypeId: role, aggroRange: aggro,
         attackRange: def.attackRange,
         preferredDistance: Math.min(def.preferredRange, def.attackRange),
-        leashRange: Math.max(profile.leashRange, def.aggro + 100),
+        leashRange: territory?territory.leashRadius+distance(origin,territory.anchor):Math.max(profile.leashRange, def.aggro + 100),
         specialRange: role === 'healer' ? (healSkill?.range ?? 220)
           : role === 'ambusher' ? Math.min(def.aggro, 230)
             : Math.min(def.aggro, Math.max(def.attackRange, 230)),
