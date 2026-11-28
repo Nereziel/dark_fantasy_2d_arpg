@@ -861,7 +861,10 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   // Optional discoveries are permitted when the hero actually passed near
   // them. Record the *discovered set*, not an invalid zero-marker assumption.
   const sessionBeforeSave=await game.getAttribute('data-world-session');
-  const deadBeforeSave=await page.locator('.enemy-roster button[data-enemy-id^="population-"][disabled]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-enemy-id')).sort());
+  // Disabled controls also include living enemies while a modal pauses the game.
+  // Compare authoritative life flags and identity, independent of pause state.
+  const ordinaryBeforeSave=await page.locator('.enemy-roster button[data-enemy-id^="population-"]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-enemy-id')).sort());
+  const deadBeforeSave=await page.locator('.enemy-roster button[data-enemy-id^="population-"][data-enemy-alive="false"]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-enemy-id')).sort());
   expect(deadBeforeSave.length).toBeGreaterThanOrEqual(3);
   const optionalBeforeSave = await map.locator('[data-marker-kind="optionalPoi"]')
     .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-map-marker')).sort());
@@ -902,8 +905,10 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await continueGame(page);
   await openGuideFromMenu(page);
   await expect(game).toHaveAttribute('data-world-session',sessionBeforeSave!);
-  const deadAfterResume=await page.locator('.enemy-roster button[data-enemy-id^="population-"][disabled]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-enemy-id')).sort());
+  const deadAfterResume=await page.locator('.enemy-roster button[data-enemy-id^="population-"][data-enemy-alive="false"]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-enemy-id')).sort());
   expect(deadAfterResume).toEqual(deadBeforeSave);
+  const ordinaryAfterResume=await page.locator('.enemy-roster button[data-enemy-id^="population-"]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-enemy-id')).sort());
+  expect(ordinaryAfterResume).toEqual(ordinaryBeforeSave);
   await expect(guide.getByTestId('onboarding-xp')).toHaveText(progressBeforeSave);
   await expect(page.locator('.hud-details span')).toHaveText(hudBeforeSave);
   await expect(journalProgress).toHaveText(objectiveBeforeSave);
