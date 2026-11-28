@@ -7,12 +7,14 @@ import type {WildernessRuntimeWorld} from './wildernessRuntime';
 import type {QuestLedger} from '../quests/questDialogue';
 import type {PopulationSnapshot} from './populationSnapshot';
 import type {Obstacle} from './navigation';
+import {createPopulationCombatIndex,type PopulationCombatPolicy} from './populationCombat';
 
 export class ActIWildernessSession {
   readonly ordinary:WildernessPopulation;
   readonly hunt:QuestPopulation;
   readonly manifest:PopulationRoster;
   readonly population:WildernessPopulationSession;
+  readonly combatIndex:ReadonlyMap<string,PopulationCombatPolicy>;
   private readonly obstacles:readonly Obstacle[];
   /** Caller supplies a unique instance token, NOT the seed or hero ID.
    * Retain it for same-instance resume; new game gets a new token. */
@@ -24,6 +26,7 @@ export class ActIWildernessSession {
     this.hunt=planQuestPopulation(world,this.ordinary);
     this.manifest={seed:this.ordinary.seed,groups:[...this.ordinary.groups,this.hunt]};
     this.population=new WildernessPopulationSession(this.manifest,level);
+    this.combatIndex=createPopulationCombatIndex(this.ordinary,this.hunt,world.layout.camp);
   }
   snapshot():PopulationSnapshot{
     return {seed:this.manifest.seed,sessionId:this.sessionId,enemies:this.population.snapshot()};
