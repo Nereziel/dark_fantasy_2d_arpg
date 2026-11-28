@@ -1,4 +1,4 @@
-// GPL-3.0-only — single character ledger for story and local quests.
+// MIT — single character ledger for story and local quests.
 import { ACT_I_QUEST_CATALOG, createActIQuestLedger } from './actIQuestChain';
 import { VILLAGE_QUEST_CATALOG } from './villageQuests';
 import { createQuestLedger, validateQuestCatalog, validateQuestLedger, type QuestCatalog,

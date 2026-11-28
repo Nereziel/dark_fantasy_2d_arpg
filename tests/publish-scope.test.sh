@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GPL-3.0-only. Exercise the real scope script in an isolated git repository.
+# MIT. Exercise the real scope script in an isolated git repository.
 set -euo pipefail
 script="$(cd "$(dirname "$0")/.." && pwd)/.github/actions/publish-scope.sh"
 tmp=$(mktemp -d)

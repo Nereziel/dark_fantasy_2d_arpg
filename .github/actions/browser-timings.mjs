@@ -1,4 +1,4 @@
-// GPL-3.0-only. Read Playwright's JSON report, including retry attempts.
+// MIT. Read Playwright's JSON report, including retry attempts.
 import { existsSync, readFileSync, appendFileSync } from 'node:fs';
 
 const [path, lane = 'browser'] = process.argv.slice(2);

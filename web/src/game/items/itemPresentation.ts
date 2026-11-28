@@ -1,4 +1,4 @@
-// GPL-3.0-only — item detail presentation, no changes to item or combat rules.
+// MIT — item detail presentation, no changes to item or combat rules.
 import type { Item } from '../data/items';
 
 export type ItemBaseProperty = { key: 'damage' | 'armor' | 'block'; value: string };

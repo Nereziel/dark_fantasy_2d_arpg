@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GPL-3.0-only — conservative classification of exact checked-out Git trees.
+# MIT — conservative classification of exact checked-out Git trees.
 # All six quick browser shards, typecheck, build and unit tests remain mandatory.
 set -euo pipefail
 quick='{"include":[{"lane":"quick-1","shard":"1/6"},{"lane":"quick-2","shard":"2/6"},{"lane":"quick-3","shard":"3/6"},{"lane":"quick-4","shard":"4/6"},{"lane":"quick-5","shard":"5/6"},{"lane":"quick-6","shard":"6/6"}]}'
