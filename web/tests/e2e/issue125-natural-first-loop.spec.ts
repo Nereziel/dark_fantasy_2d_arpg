@@ -607,7 +607,7 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
       || !frame.targets.some(target => !target.king);
     const live = roster.locator('button:not([disabled])');
     const candidates=preferKing?live.filter({hasText:'The Hollow King'}):live.filter({hasNotText:'The Hollow King'});
-    const selected=candidates.filter({has:page.locator('span.roster-label')}).and(roster.locator('[aria-pressed="true"]'));
+    const selected=candidates.and(roster.locator('[aria-pressed="true"]'));
     const candidate=await selected.count()?selected.first():await nearestRosterTarget(candidates);
     const pressed=await candidate.count()?await candidate.getAttribute('aria-pressed')==='true':null;
     // Keep enough Faith for Healing Light + Divine Shield (27 + 32).
@@ -841,6 +841,8 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   // Optional discoveries are permitted when the hero actually passed near
   // them. Record the *discovered set*, not an invalid zero-marker assumption.
   const sessionBeforeSave=await game.getAttribute('data-world-session');
+  const deadBeforeSave=await page.locator('.enemy-roster button[data-enemy-id^="population-"][disabled]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-enemy-id')).sort());
+  expect(deadBeforeSave.length).toBeGreaterThanOrEqual(3);
   const optionalBeforeSave = await map.locator('[data-marker-kind="optionalPoi"]')
     .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-map-marker')).sort());
   await map.getByTestId('map-close').click();
@@ -880,6 +882,8 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await continueGame(page);
   await openGuideFromMenu(page);
   await expect(game).toHaveAttribute('data-world-session',sessionBeforeSave!);
+  const deadAfterResume=await page.locator('.enemy-roster button[data-enemy-id^="population-"][disabled]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-enemy-id')).sort());
+  expect(deadAfterResume).toEqual(deadBeforeSave);
   await expect(guide.getByTestId('onboarding-xp')).toHaveText(progressBeforeSave);
   await expect(page.locator('.hud-details span')).toHaveText(hudBeforeSave);
   await expect(journalProgress).toHaveText(objectiveBeforeSave);
