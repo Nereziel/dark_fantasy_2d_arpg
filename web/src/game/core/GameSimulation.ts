@@ -78,6 +78,7 @@ import { villageSanctuaries, inVillageSanctuary, type VillageSanctuary } from '.
 import { buildCryptWorld, CRYPT_RUNTIME_BOSS_POSITIONS } from '../world/dungeonRuntime';
 import { planOptionalDungeonEntry, planOptionalDungeonExit, type OptionalDungeonVisit } from '../world/optionalDungeonVisit';
 import { ActIDungeonPopulation } from '../world/dungeonPopulation';
+import type { PopulationViewport } from '../world/populationLifecycle';
 import type { DungeonCombatArchive } from './types';
 import { ACT_I_DUNGEON_IDS, type ActIDungeonId, planActIDungeonEntrances, type ActIDungeonEntrance } from '../world/actIDungeonEntrances';
 import { projectDiscoveredDungeonEntrances } from '../world/dungeonPortalPresentation';
@@ -351,6 +352,16 @@ export class GameSimulation {
   private finiteWilderness: ActIWildernessSession | null = null;
   private wildernessCombat: GameSnapshot['wildernessCombat'];
   private finiteDungeons:ActIDungeonPopulation|null=null;
+  private populationCamera:{visible:PopulationViewport;halfX:number;halfY:number}|null=null;
+  get finitePopulationEnabled():boolean{return this.finiteWilderness!==null;}
+  /** Presentation supplies world-space camera bounds, never actor state. */
+  setPopulationCamera(context:{visible:PopulationViewport;halfX:number;halfY:number}|null):void{
+    if(context===null){this.populationCamera=null;return;}
+    const {visible:b,halfX,halfY}=context;
+    if(!b||![b.minX,b.minY,b.maxX,b.maxY,halfX,halfY].every(Number.isFinite)
+      ||b.minX>b.maxX||b.minY>b.maxY||halfX<=0||halfY<=0)return;
+    this.populationCamera={visible:{...b},halfX,halfY};
+  }
   private dungeonCombat=new Map<ActIDungeonId,Omit<DungeonCombatArchive,'enemies'>>();
   private selectedTargetId: string | null = null;
   private quest: QuestProgress = freshQuest();
@@ -560,9 +571,17 @@ export class GameSimulation {
     if(!this.finiteZone)return this.units;
     const population=this.finiteWilderness!.population;
     const {x,y}=this.player;
-    const pins=[this.selectedTargetId,this.attackTarget,...Object.keys(this.statusEffects.enemies)]
+    const pins=[this.selectedTargetId,this.attackTarget,...Object.keys(this.statusEffects.enemies),
+      ...this.projectiles.map(p=>p.sourceId),...this.summons.map(s=>s.targetId)]
       .filter((id):id is string=>id!==null);
-    population.refresh({player:this.player,visible:{minX:x-600,maxX:x+600,minY:y-450,maxY:y+450},pinnedMemberIds:pins});
+    const camera=this.populationCamera;
+    const hx=camera?.halfX??600,hy=camera?.halfY??450;
+    const b=camera?.visible;
+    // Union the previous camera view with the current hero-centred destination
+    // even after movement/waypoint travel inside a fixed simulation step.
+    population.refresh({player:this.player,visible:{minX:Math.min(b?.minX??x-hx,x-hx),
+      maxX:Math.max(b?.maxX??x+hx,x+hx),minY:Math.min(b?.minY??y-hy,y-hy),
+      maxY:Math.max(b?.maxY??y+hy,y+hy)},pinnedMemberIds:pins});
     const canonical=new Set(population.allUnits().map(u=>u.actor.id));
     return [...population.activeUnits(),...this.units.filter(u=>!canonical.has(u.actor.id))];
   }
@@ -5130,7 +5149,7 @@ export class GameSimulation {
     return true;
   }
 
-  snapshot(): GameSnapshot {
+  snapshot(includeArchives=true): GameSnapshot {
     const focus = this.focusedUnit;
     const status = this.paused ? 'paused' : !this.player.alive ? 'dead'
       : this.attackTarget || this.pendingSkill || this.warriorAction || this.warriorPending
@@ -5151,9 +5170,9 @@ export class GameSimulation {
       enemyIntent: focus.intent ? { ...focus.intent } : null,
       enemyCooldown: focus.cooldown,
       enemies: this.units.map(cloneUnit),
-      ...(this.finiteWilderness?{wildernessPopulation:this.finiteWilderness.snapshot()}:{}),
-      ...(this.wildernessCombat?{wildernessCombat:structuredClone(this.wildernessCombat)}:{}),
-      ...(this.finiteDungeons?{dungeonPopulation:this.snapshotDungeonPopulation()}:{}),
+      ...(includeArchives&&this.finiteWilderness?{wildernessPopulation:this.finiteWilderness.snapshot()}:{}),
+      ...(includeArchives&&this.wildernessCombat?{wildernessCombat:structuredClone(this.wildernessCombat)}:{}),
+      ...(includeArchives&&this.finiteDungeons?{dungeonPopulation:this.snapshotDungeonPopulation()}:{}),
       selectedTargetId: this.selectedTargetId,
       wave: this.wave,
       respawnTimer: this.respawnTimer,
@@ -5821,6 +5840,7 @@ export class GameSimulation {
 
   reset(classId: ClassId = 'WARRIOR', seed = this.world.seed): void {
     this.finiteWilderness=null;
+    this.populationCamera=null;
     this.finiteDungeons=null;
     this.dungeonCombat.clear();
     this.wildernessCombat=undefined;
