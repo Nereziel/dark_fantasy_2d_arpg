@@ -15,7 +15,7 @@ export interface PopulationSnapshot {
  * No partial roster, duplicate, foreign actor or summoned actor may be restored.
  * Return detached records in canonical order, or reject the whole input. */
 export function validatedPopulationUnits(raw:unknown,canonical:readonly EnemyUnit[],
-  obstacles:readonly Obstacle[]):EnemyUnit[]|null{
+  obstacles:readonly Obstacle[], extraAbility:(u:EnemyUnit,id:string)=>boolean=()=>false):EnemyUnit[]|null{
   if(!Array.isArray(raw)||raw.length!==canonical.length)return null;
   const expected=new Map(canonical.map(u=>[u.actor.id,u.actor.type]));
   const seen=new Map<string,EnemyUnit>();
@@ -31,14 +31,14 @@ export function validatedPopulationUnits(raw:unknown,canonical:readonly EnemyUni
       ||a.alive!==(a.health>0)||!canOccupy(a,ACTOR_RADIUS,obstacles)
       ||!validIntent(u.intent)
       ||(u.intent!==null&&(u.intent.abilityId!==undefined
-        ? !monsterAction(a.type,u.intent.abilityId)
+        ? !monsterAction(a.type,u.intent.abilityId)&&!extraAbility(u,u.intent.abilityId)
         : u.intent.pattern!==ENEMY_DEFINITIONS[a.type].attack))
       ||!Number.isFinite(u.cooldown)||u.cooldown<0||u.cooldown>20
       ||!Array.isArray(u.effects)||u.effects.length>8||!u.effects.every(isActiveEffect))return null;
     if(u.abilityCooldowns!==undefined&&(!u.abilityCooldowns
       ||typeof u.abilityCooldowns!=='object'||Array.isArray(u.abilityCooldowns)
       ||Object.entries(u.abilityCooldowns).some(([id,cd])=>
-        !monsterAction(a.type,id)||!Number.isFinite(cd)||cd<0||cd>30)))return null;
+        (!monsterAction(a.type,id)&&!extraAbility(u,id))||!Number.isFinite(cd)||cd<0||cd>30)))return null;
     const e=u.elite;
     if(e!==undefined&&(!e||!validateEliteSet(e.modifiers)||e.modifiers.length===0
       ||!Array.isArray(e.visualTags)||e.visualTags.length>15

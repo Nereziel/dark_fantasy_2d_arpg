@@ -5,7 +5,8 @@ import {buildCryptWorld,CRYPT_RUNTIME_BOSS_POSITIONS} from './dungeonRuntime';
 import type {WorldLayout} from './generator';
 import {ACTOR_RADIUS,canOccupy,findPath} from './navigation';
 import {createCryptPack,type EnemyUnit} from '../enemies/enemies';
-import {createOptionalDungeonPack} from '../enemies/optionalDungeonEncounters';
+import {validatedPopulationUnits} from './populationSnapshot';
+import {createOptionalDungeonPack,optionalDungeonBossAction,canResolveOptionalDungeonBossAction} from '../enemies/optionalDungeonEncounters';
 
 export interface DungeonPopulationPlan {
   readonly worldSeed:number;
@@ -62,5 +63,27 @@ export class ActIDungeonPopulation {
     return [...plan.guards,...plan.bossGroup];
   }
   snapshot(id:ActIDungeonId):EnemyUnit[]{return structuredClone(this.units(id));}
+  restore(id:ActIDungeonId,raw:unknown):boolean{
+    const plan=this.rosters.get(id);
+    if(!plan)return false;
+    const live=this.units(id);
+    const next=validatedPopulationUnits(raw,live,plan.layout.obstacles,(u,ability)=>{
+      const action=optionalDungeonBossAction(id==='crypt'?undefined:id,1,u.actor.id);
+      if(!action||action.id!==ability)return false;
+      if(u.intent?.abilityId!==ability)return true;
+      return u.intent.pattern===action.attack&&u.intent.radius===action.areaRadius
+        &&u.intent.total===action.windup&&canResolveOptionalDungeonBossAction(action,u.actor,u.intent,plan.layout.obstacles);
+    });
+    if(!next)return false;
+    for(const [i,u] of live.entries()){
+      const v=next[i]!;
+      Object.assign(u.actor,v.actor);
+      u.intent=v.intent;u.cooldown=v.cooldown;u.effects=v.effects;
+      delete u.summoned;
+      if(v.elite)u.elite=v.elite;else delete u.elite;
+      if(v.abilityCooldowns)u.abilityCooldowns=v.abilityCooldowns;else delete u.abilityCooldowns;
+    }
+    return true;
+  }
   cleared(id:ActIDungeonId):boolean{return this.units(id).every(u=>!u.actor.alive);}
 }
