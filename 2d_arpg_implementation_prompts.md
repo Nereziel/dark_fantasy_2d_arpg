@@ -28,10 +28,10 @@ These requirements apply to **all 63 prompts**, including earlier integrated fea
 
 ## Project licensing and third-party material
 
-- All original Aether & Ruin code, graphics, animation, audio, narrative, game data, documentation, and CS/EN translations are licensed **GPL-3.0-only** as stated in the root `LICENSE` and `README.md`.
+- Project-owned software and technical documentation are MIT; explicitly identified original game content is reserved under `LICENSE-ASSETS.md`. Legacy HTML remains GPL-3.0-only. Earlier license grants remain valid.
 - Third-party libraries, fonts, and assets **retain their own licenses**; do not silently relicense, remove copyright notices, or include content of unknown provenance. Maintain `THIRD_PARTY_LICENSES.md` as dependencies and artwork change.
-- When creating `web/package.json`, set `"license": "GPL-3.0-only"`. Record package-specific and asset-specific third-party notices separately; package metadata does not override dependency licenses.
-- Preserve editable/source forms of original asset files where available, and satisfy GPLv3 corresponding-source obligations when distributing the game.
+- When creating `web/package.json`, set `"license": "SEE LICENSE IN ../LICENSE-ASSETS.md"` for the mixed-license private client. Record package-specific and asset-specific third-party notices separately; package metadata does not override dependency licenses.
+- Preserve editable/source forms of original assets where available and satisfy the actual license obligations of each distributed component, including GPLv3 obligations for legacy GPL distributions.
 - Licensing-only changes to `LICENSE`, `THIRD_PARTY_LICENSES.md`, and `README.md` must not trigger a new GitHub Pages deployment unless deployed game content also changes.
 
 ## Required Technology Stack
