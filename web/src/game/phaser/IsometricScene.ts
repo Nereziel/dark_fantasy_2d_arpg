@@ -20,6 +20,7 @@ import { buildCryptWorld } from '../world/dungeonRuntime';
 import { planOptionalDungeonDecorations } from '../world/optionalDungeonDecorations';
 import { IsometricGroundLayer } from './isometricGroundLayer';
 import { groundCameraEnvelope } from './isometricGroundResidency';
+import { actorResident, populationCameraContext } from './isometricPopulationViewport';
 import { staticPaintBounds, staticPaintVisible } from './isometricStaticCulling';
 import type { IsometricRect } from './isometricProjection';
 import { wildernessGroundLayout, cryptGroundLayout } from './isometricTerrain';
@@ -92,6 +93,7 @@ export class IsometricScene extends Phaser.Scene {
   private readonly actors = new Map<string, Phaser.GameObjects.Graphics>();
   private readonly sprites = new Map<string, Phaser.GameObjects.Sprite>();
   private readonly lastEnemyPositions = new Map<string, Point>();
+  private actorEnvelope:IsometricRect|null=null;
   private readonly facingMemory = new Map<string, { point: Point; facing: IsometricFacing }>();
   private obstacles: readonly Obstacle[] = [];
   private seed: number | undefined;
@@ -108,7 +110,7 @@ export class IsometricScene extends Phaser.Scene {
     this.warnings = this.add.graphics().setDepth(-90);
     this.missiles = this.add.graphics().setDepth(9000);
     this.healthBars = this.add.graphics().setDepth(9100);
-    const state = this.bridge.snapshot();
+    const state = this.bridge.presentationSnapshot();
     this.rebuild(state);
     const p = project(state.player);
     this.focusRing = this.add.graphics().setDepth(9340);
@@ -143,6 +145,8 @@ export class IsometricScene extends Phaser.Scene {
       this.actors.clear();
       this.sprites.clear();
       this.lastEnemyPositions.clear();
+      this.actorEnvelope=null;
+      this.bridge.setPopulationCamera(null);
       this.enemyPresentation.clear();
       this.facingMemory.clear();
       this.npcPresets.clear();
@@ -162,6 +166,8 @@ export class IsometricScene extends Phaser.Scene {
         delete this.game.canvas.dataset.buildingCount;
         delete this.game.canvas.dataset.staticLayers;
         delete this.game.canvas.dataset.staticVisibleLayers;
+        delete this.game.canvas.dataset.enemyResidentCount;
+        delete this.game.canvas.dataset.enemyRosterCount;
         delete this.game.canvas.dataset.worldLabels;
         delete this.game.canvas.dataset.npcMarkers;
         delete this.game.canvas.dataset.npcLabels;
@@ -275,6 +281,23 @@ export class IsometricScene extends Phaser.Scene {
     this.updateCutaway(state.player);
   }
 
+  /** Phaser camera scroll is unzoomed; compute the effective ground view
+   * around its centre. At the current fixed zoom this equals the scroll rect. */
+  private projectedCameraView():IsometricRect|null{
+    const c=this.cameras.main;
+    if(c.width<=0||c.height<=0||!Number.isFinite(c.zoom)||c.zoom<=0)return null;
+    const width=c.width/c.zoom,height=c.height/c.zoom;
+    return {x:c.scrollX+(c.width-width)/2,y:c.scrollY+(c.height-height)/2,width,height};
+  }
+  private syncPopulationCamera():void{
+    const view=this.projectedCameraView();
+    if(this.bridge.finitePopulationEnabled&&view)
+      this.bridge.setPopulationCamera(populationCameraContext(view,ORIGIN));
+  }
+  private enemyResident(id:string,position:Readonly<Point>):boolean{
+    return !this.bridge.finitePopulationEnabled||!this.actorEnvelope
+      ||actorResident(project(position),this.actorEnvelope,this.sprites.has('ENEMY/'+id));
+  }
   private syncGround(follow: Readonly<Point>): void {
     const camera = this.cameras.main;
     // Read-only camera diagnostics for browser acceptance.
@@ -285,10 +308,11 @@ export class IsometricScene extends Phaser.Scene {
     // The isometric camera has fixed zoom=1, no rotation, and follows the hero.
     // Include both current scroll and the destination to cover follow lag.
     if (camera.width <= 0 || camera.height <= 0) return;
-    const envelope = groundCameraEnvelope({
-      x: camera.scrollX, y: camera.scrollY,
-      width: camera.width, height: camera.height
-    }, follow);
+    const view=this.projectedCameraView();
+    if(!view)return;
+    const envelope = groundCameraEnvelope(view, follow);
+    this.actorEnvelope=envelope;
+    this.syncPopulationCamera();
     this.ground.sync(envelope);
     // Only render visibility changes. Keep every occluder and its alpha,
     // including hidden layers, for authoritative presentation/picking order.
@@ -348,14 +372,14 @@ export class IsometricScene extends Phaser.Scene {
   }
 
   private captured(): boolean {
-    return this.bridge.snapshot().paused || !!document.querySelector(
+    return this.bridge.presentationSnapshot().paused || !!document.querySelector(
       '.inventory-overlay, .character-sheet-backdrop, .npc-dialog-shield, .trade-overlay, .modal-shield');
   }
 
   private pick(pointer: Phaser.Input.Pointer) {
     return pickIsometricPointer({
       projected: this.cameras.main.getWorldPoint(pointer.x, pointer.y), origin: ORIGIN,
-      uiCaptured: this.captured(), targets: this.targets(this.bridge.snapshot()),
+      uiCaptured: this.captured(), targets: this.targets(this.bridge.presentationSnapshot()),
       occluders: this.opaqueOccluders,
       canWalk: point => canOccupy(point, ACTOR_RADIUS, this.obstacles)
     });
@@ -377,7 +401,7 @@ export class IsometricScene extends Phaser.Scene {
     const cursors = { move: 'crosshair', hostile: 'crosshair', talk: 'pointer', loot: 'grab',
       interact: 'pointer', blocked: 'not-allowed', ui: 'default' } as const;
     this.game.canvas.style.cursor = label ? 'grab' : cursors[cursorForContext(context)];
-    if (!pointer.isDown || this.captured() || !this.bridge.snapshot().player.alive) {
+    if (!pointer.isDown || this.captured() || !this.bridge.presentationSnapshot().player.alive) {
       this.release(); return;
     }
     const destination = this.held.update(ground, this.time.now);
@@ -391,7 +415,7 @@ export class IsometricScene extends Phaser.Scene {
     // Touch on the passive map always means ground movement, not activation
     // of an NPC, portal, enemy or loot hidden underneath the overlay. This
     // preserves the first tap for movement and lets App recognize a double tap.
-    if(pointer.wasTouch&&action==='PRIMARY'&&this.bridge.snapshot().zone==='wilderness'){
+    if(pointer.wasTouch&&action==='PRIMARY'&&this.bridge.presentationSnapshot().zone==='wilderness'){
       const canvasRect=this.game.canvas.getBoundingClientRect();
       const mini=document.querySelector('[data-minimap="active"]')?.getBoundingClientRect();
       const x=canvasRect.left+pointer.x*canvasRect.width/Math.max(1,this.scale.width);
@@ -422,7 +446,7 @@ export class IsometricScene extends Phaser.Scene {
     if (context.kind === 'NPC' && townEntry(context.id)?.capability !== 'existing') {
       this.bridge.command({ type: 'interactTown', entryId: context.id });
     } else if(context.kind==='INTERACTABLE'&&context.id==='story-evidence'){
-      const state=this.bridge.snapshot();
+      const state=this.bridge.presentationSnapshot();
       if(state.canInspectStoryEvidence)this.bridge.command({type:'inspectStoryEvidence'});
       else if(state.storyEvidence)this.bridge.command({type:'move',destination:state.storyEvidence.position});
     } else if (context.kind === 'INTERACTABLE' && context.id.startsWith('env.')) {
@@ -439,7 +463,7 @@ export class IsometricScene extends Phaser.Scene {
   private lootLabelAt(pointer:Phaser.Input.Pointer):string|null {
     if(getWorldHud().loot==='off'||this.captured())return null;
     const p=this.cameras.main.getWorldPoint(pointer.x,pointer.y);
-    const visible=this.bridge.visibleGroundLoot(this.bridge.snapshot());
+    const visible=this.bridge.visibleGroundLoot(this.bridge.presentationSnapshot());
     for(const drop of visible){
       const label=this.worldLabels.get('loot/'+drop.id);
       if(label?.visible&&label.getBounds().contains(p.x,p.y))return drop.id;
@@ -683,6 +707,7 @@ export class IsometricScene extends Phaser.Scene {
         this.combatArea(projectCombatCircle(intent, intent.radius, ORIGIN),
           0xe96569, 0.12 + progress * 0.24);
       }
+      if(!this.enemyResident(unit.actor.id,unit.actor))continue;
       const bar = combatHealthBar(unit.actor, unit.actor.health, unit.actor.maxHealth, ORIGIN);
       this.healthBars.fillStyle(0x080a10, 0.9).fillRect(bar.x, bar.y, bar.width, bar.height);
       this.healthBars.fillStyle(unit.elite ? 0xd2ab64 : 0xa3494c)
@@ -735,7 +760,7 @@ export class IsometricScene extends Phaser.Scene {
       this.enemyPresentation.clear();
       return;
     }
-    const state = this.bridge.snapshot();
+    const state = this.bridge.presentationSnapshot();
     if (state.zone !== this.zone || state.worldSeed !== this.seed || state.dungeonId!==this.dungeonId) return;
     this.enemyPresentation.record(event, state.enemies, this.time.now);
     if(event.type==='cryptTrapWindup'){
@@ -831,8 +856,9 @@ export class IsometricScene extends Phaser.Scene {
   }
 
   update(_time: number, delta: number): void {
+    this.syncPopulationCamera();
     this.bridge.tick(delta);
-    const state = this.bridge.snapshot();
+    const state = this.bridge.presentationSnapshot();
     if (state.worldSeed !== this.seed || state.zone !== this.zone || state.dungeonId!==this.dungeonId) {
       this.release();
       this.rebuild(state);
@@ -872,8 +898,13 @@ export class IsometricScene extends Phaser.Scene {
     const npcVisuals:Record<string,NpcVisualPreset>={};
     const propVisuals:Record<string,PropPreset>={};
     const cryptEventKeys=new Map((state.cryptInteractables??[]).map(p=>[p.id,p.eventKey]));
+    let residentEnemies=0;
     for (const t of this.targets(state)) {
       if (t.alive === false) continue;
+      if(t.kind==='ENEMY'){
+        if(!this.enemyResident(t.id,t.position))continue;
+        residentEnemies++;
+      }
       const key = t.kind + '/' + t.id;
       visible.add(key);
       const unit = enemies.get(t.id);
@@ -911,6 +942,7 @@ export class IsometricScene extends Phaser.Scene {
     // Defeat visuals are renderer-only. They never enter targets(), navigation,
     // collision, health bars or loot selection and expire after a short sequence.
     for (const death of this.enemyPresentation.deaths(this.time.now)) {
+      if(!this.enemyResident(death.actor.id,death.actor))continue;
       const key = 'ENEMY/' + death.actor.id;
       visible.add(key);
       this.sprite(key, death.actor.type, death.actor, death.pose, death.frame);
@@ -938,6 +970,8 @@ export class IsometricScene extends Phaser.Scene {
     for (const id of this.lastEnemyPositions.keys()) {
       if (!visible.has('ENEMY/' + id)) this.lastEnemyPositions.delete(id);
     }
+    this.game.canvas.dataset.enemyResidentCount=String(residentEnemies);
+    this.game.canvas.dataset.enemyRosterCount=String(state.enemies.length);
     this.renderCombat(state);
     this.updateWorldLabels(state);
     this.updateImpacts();
