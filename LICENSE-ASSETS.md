@@ -4,7 +4,7 @@ Copyright (c) 2026 Nereziel, to the extent of applicable rights.
 
 ## MIT software
 
-Project-owned software, algorithms, procedural rendering/audio implementation, tests, tools and technical documentation in this revision are licensed under [MIT](LICENSE), except the explicitly listed exclusions below. The MIT grant is not restricted by this document. Third-party material retains its original terms.
+Project-owned software, algorithms, procedural rendering/audio implementation, tests, tools and technical documentation in this revision are licensed under [MIT](LICENSE), except the explicitly listed exclusions below. The MIT grant is not restricted by this document. For project-owned software covered by this grant, any remaining historical GPL-only headers in this revision refer to the previous grant and do not limit the additional MIT grant; they remain valid for prior revisions. This clarification does not apply to third-party or excluded legacy material. Historical agent instructions are archival; current licensing follows this document and AGENTS.md. Third-party material retains its original terms.
 
 ## Reserved game content
 
