@@ -2,12 +2,19 @@ import {test,expect} from '@playwright/test';
 import {openCharacterCreation,enterWorld,returnToMenu,continueGame} from './character-menu';
 test('finite playtest opens a new instance only on application reload',async({page})=>{
   test.setTimeout(60_000);
+  await page.setViewportSize({width:800,height:600});
   await page.goto('./?population=finite');
   await page.locator('#menu-language').selectOption('en');
   await openCharacterCreation(page,'Finite Session');
   await enterWorld(page);
   const game=page.locator('.game-screen');
   await expect(game).toHaveAttribute('data-population-mode','finite');
+  const canvas=page.locator('canvas[data-renderer="isometric-preview"]');
+  await expect.poll(async()=>{
+    const total=Number(await canvas.getAttribute('data-enemy-roster-count'));
+    const resident=Number(await canvas.getAttribute('data-enemy-resident-count'));
+    return total>3&&resident<total;
+  }).toBe(true);
   const seed=await game.getAttribute('data-world-seed');
   const instance=await game.getAttribute('data-world-session');
   expect(instance).toMatch(/^[a-z0-9-]+$/);
