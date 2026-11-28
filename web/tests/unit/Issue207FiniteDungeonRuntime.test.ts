@@ -39,10 +39,19 @@ describe('#207 finite dungeon runtime',()=>{
     runtime.hitPlayer(1000000);sim.command({type:'respawn'});
     expect(sim.snapshot().zone).toBe('wilderness');
     const saved=sim.snapshot();
+    const forged=structuredClone(saved);
+    forged.dungeonPopulation!.mine.enemies[0]!.actor.id='foreign-guard';
+    expect(sim.restore(forged)).toBe(false);
+    expect(sim.snapshot()).toEqual(saved);
     expect(sim.restore(saved)).toBe(true);
     runtime.changeZone(visit);
     expect(sim.snapshot().enemies).toEqual(before);
-    expect(sim.restore(sim.snapshot())).toBe(true);
+    const active=sim.snapshot();
+    const conflicting=structuredClone(active);
+    conflicting.enemies[1]!.actor.health-=1;
+    expect(sim.restore(conflicting)).toBe(false);
+    expect(sim.snapshot()).toEqual(active);
+    expect(sim.restore(active)).toBe(true);
   });
   it('clears once without a second wave or additional clear reward',()=>{
     const {sim,runtime}=fixture();
