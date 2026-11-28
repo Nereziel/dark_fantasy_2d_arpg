@@ -15,6 +15,11 @@ import { planWorldEvents } from '../../src/game/world/worldEvents';
 import { WAYPOINT_IDS, waypointDefinition, planWaypointTravel } from '../../src/game/world/waypointTravel';
 import { planOptionalDungeonFeatures } from '../../src/game/world/optionalDungeonFeatures';
 import { ACTOR_RADIUS, canOccupy, findPath } from '../../src/game/world/navigation';
+import { ActIWildernessSession } from '../../src/game/world/actIWildernessSession';
+import { MAX_WILDERNESS_GROUPS, populationReservations } from '../../src/game/world/wildernessPopulation';
+import { HUNT_MEMBER_IDS } from '../../src/game/world/questPopulation';
+import { chunkId, chunkForPoint } from '../../src/game/world/chunkStreaming';
+import { validEnemyType } from '../../src/game/enemies/enemies';
 
 /**
  * Run many extra deterministic seeds locally:
@@ -68,7 +73,97 @@ function criticalPath(
   }
 }
 
+/** Validate the actual session manifest rather than only legacy encounter
+ * anchors. The same test runs for the quick sample and extended sweep. */
+function validateFinitePopulation(world:ReturnType<typeof buildWilderness>):{groups:number;actors:number;terrainKinds:number}{
+  const {layout}=world;
+  const distance=(a:{x:number;y:number},b:{x:number;y:number})=>Math.hypot(a.x-b.x,a.y-b.y);
+  const session=new ActIWildernessSession(world,1,'seed-sweep');
+  const groups=session.ordinary.groups,hunt=session.hunt;
+  const all=session.population.allUnits();
+  const ordinary=groups.flatMap(g=>g.members);
+  const members=[...ordinary,...hunt.members];
+  expect(session.manifest.seed).toBe(layout.seed);
+  expect(groups.length,'Too few ordinary groups').toBeGreaterThanOrEqual(6);
+  expect(groups.length).toBeLessThanOrEqual(MAX_WILDERNESS_GROUPS);
+  const terrainKinds=new Set(groups.map(g=>g.terrainId)).size;
+  expect(terrainKinds,'Insufficient biome diversity').toBeGreaterThanOrEqual(2);
+  expect(new Set(groups.map(g=>g.id)).size).toBe(groups.length);
+  expect(new Set(groups.map(g=>g.homeChunkId)).size).toBe(groups.length);
+  const reservations=populationReservations(world);
+  for(const [i,g] of groups.entries()){
+    expect(g.terrainId).not.toBe('town_clearing');
+    expect(g.members.length).toBeGreaterThanOrEqual(2);
+    expect(g.members.length).toBeLessThanOrEqual(4);
+    expect(chunkId(chunkForPoint(g.anchor)!)).toBe(g.homeChunkId);
+    criticalPath(layout.seed,'wilderness',g.id,layout.camp,g.anchor,layout.obstacles);
+    for(const prior of groups.slice(0,i))
+      expect(distance(prior.anchor,g.anchor),g.id+' group separation').toBeGreaterThanOrEqual(160);
+    for(const point of [g.anchor,...g.members.map(m=>m.spawn)]){
+      const conflict=reservations.find(r=>distance(point,r.position)<r.radius);
+      expect(conflict,g.id+' protected location overlap '+JSON.stringify(point)).toBeUndefined();
+    }
+    for(const m of g.members){
+      expect(chunkId(chunkForPoint(m.spawn)!)).toBe(g.homeChunkId);
+      expect(distance(g.anchor,m.spawn)).toBeLessThanOrEqual(g.territoryRadius);
+      criticalPath(layout.seed,'wilderness',m.id+'-local',g.anchor,m.spawn,layout.obstacles);
+    }
+  }
+  expect(hunt.members.map(m=>m.id)).toEqual([...HUNT_MEMBER_IDS]);
+  const feature=world.features.find(f=>f.id==='act1.tainted_beasts')!;
+  expect(hunt.anchor).toEqual(feature.position);
+  const huntReservations=reservations.filter(r=>!(r.position.x===hunt.anchor.x
+    &&r.position.y===hunt.anchor.y&&r.radius===feature.radius+80));
+  for(const m of hunt.members){
+    expect(m.type).toBe('corruptedBoar');
+    expect(distance(hunt.anchor,m.spawn)).toBeLessThanOrEqual(hunt.territoryRadius);
+    expect(huntReservations.find(r=>distance(m.spawn,r.position)<r.radius),
+      m.id+' protected location overlap').toBeUndefined();
+    if(distance(hunt.anchor,m.spawn)>0)
+      criticalPath(layout.seed,'wilderness',m.id+'-local',hunt.anchor,m.spawn,layout.obstacles);
+  }
+  expect(new Set(members.map(m=>m.id)).size).toBe(members.length);
+  expect(all).toHaveLength(members.length);
+  expect(session.population.activeUnits()).toEqual([]);
+  for(const [i,m] of members.entries()){
+    expect(validEnemyType(m.type)).toBe(true);
+    criticalPath(layout.seed,'wilderness',m.id,layout.camp,m.spawn,layout.obstacles);
+    for(const prior of members.slice(0,i))
+      expect(distance(prior.spawn,m.spawn),m.id+' member separation').toBeGreaterThanOrEqual(ACTOR_RADIUS*2+8);
+    const u=all[i]!;
+    expect(u.actor).toMatchObject({id:m.id,type:m.type,...m.spawn,alive:true,level:1});
+    expect(u.actor.health).toBeGreaterThan(0);
+    expect(u.actor.health).toBe(u.actor.maxHealth);
+  }
+  return {groups:groups.length,actors:all.length,terrainKinds};
+}
+
 describe('Issue #113 — renderer-free Act I procedural seed sweep', () => {
+  it(`validates complete finite wilderness populations for ${suiteSeeds.length} seeds`,()=>{
+    const failures:{seed:number;reason:string}[]=[];
+    const coverage:{seed:number;groups:number;actors:number;terrainKinds:number}[]=[];
+    for(const seed of suiteSeeds){
+      try{
+        checkedSeed(seed,'wilderness',()=>{
+          const world=buildWilderness(seed);
+          coverage.push({seed,...validateFinitePopulation(world)});
+        });
+      }catch(error){
+        failures.push({seed,reason:error instanceof Error?error.message:String(error)});
+      }
+    }
+    console.info('[Act I finite population coverage] '+JSON.stringify({
+      total:suiteSeeds.length,complete:coverage.length,
+      minGroups:coverage.length?Math.min(...coverage.map(c=>c.groups)):null,
+      maxGroups:coverage.length?Math.max(...coverage.map(c=>c.groups)):null,
+      minActors:coverage.length?Math.min(...coverage.map(c=>c.actors)):null,
+      maxActors:coverage.length?Math.max(...coverage.map(c=>c.actors)):null,
+      minTerrainKinds:coverage.length?Math.min(...coverage.map(c=>c.terrainKinds)):null,
+      failures
+    }));
+    if(failures.length)throw Error('Act I finite population invariant failures: '+JSON.stringify(failures));
+  },Math.max(30000,suiteSeeds.length*2000));
+
   it(`validates wilderness roads, town services, quests and encounters for ${suiteSeeds.length} seeds`, () => {
     const missing: {seed:number; stage:'topology'|'population'; villages:string[]}[]=[];
     const failures:{seed:number;reason:string}[]=[];
