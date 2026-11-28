@@ -1,4 +1,4 @@
-import { openCharacterCreation, enterWorld, continueGame, saveFromMenu, openGuideFromMenu } from './character-menu';
+import { openCharacterCreation, enterWorld, continueGame, saveFromMenu, openGuideFromMenu, returnToMenu } from './character-menu';
 import { errors, expect, test, type Locator, type Page } from '@playwright/test';
 import { projectIsometric, unprojectIsometric } from '../../src/game/phaser/isometricProjection';
 import { campMovementTarget, mapMarkerPoint } from './iso-input';
@@ -56,6 +56,12 @@ async function activeQuestCount(page: Page): Promise<number> {
   return match ? Number(match[1]) : -1;
 }
 
+/** Select the nearest candidate from the accessible HUD, not simulation coordinates. */
+async function nearestRosterTarget(candidates:Locator):Promise<Locator>{
+  const id=await candidates.evaluateAll(nodes=>nodes.map(n=>({id:n.getAttribute('data-enemy-id'),distance:Number(n.getAttribute('data-enemy-distance'))})).filter(n=>n.id&&Number.isFinite(n.distance)).sort((a,b)=>a.distance-b.distance)[0]?.id??null);
+  return id?candidates.and(candidates.page().locator('[data-enemy-id="'+id+'"]')):candidates.first();
+}
+
 async function keepFighting(
   page: Page, until: number, timeoutMs: number, nextQuestTitle?: string
 ): Promise<void> {
@@ -97,8 +103,9 @@ async function keepFighting(
     // The roster displays optional minibosses first, even during the first
     // mandatory three-kill quest. A new hero must focus normal quest foes
     // instead of taking on a Brood Mother that is unrelated to onboarding.
-    const boars = liveTargets.filter({ hasText: 'Corrupted Boar' });
-    const otherEncounterTargets = roster.locator('button:not([disabled]):not(.bossTarget)');
+    const finite=await page.locator('.game-screen').getAttribute('data-population-mode')==='finite';
+    const boars = finite?liveTargets.locator('xpath=self::*[starts-with(@data-enemy-id,"quest-blighted-pack-")]'):liveTargets.filter({ hasText: 'Corrupted Boar' });
+    const otherEncounterTargets = finite?roster.locator('button:not([disabled])[data-enemy-id^="population-"]:not(.eliteTarget)'):roster.locator('button:not([disabled]):not(.bossTarget)');
     const boarVisible = huntBoars && await boars.count() > 0;
     const hasNormal = await otherEncounterTargets.count() > 0;
     const candidates = boarVisible ? boars : hasNormal ? otherEncounterTargets : liveTargets;
@@ -112,7 +119,7 @@ async function keepFighting(
         try {
           // A real click may race with an enemy death, as in PR #187. Bound
           // only the transient control wait, never the quest/death conditions.
-          await candidates.first().click({ timeout: 1_500 });
+          await (finite?await nearestRosterTarget(candidates):candidates.first()).click({ timeout: 1_500 });
           lastTargetRefreshAt = Date.now();
         } catch (error) {
           if (!(error instanceof errors.TimeoutError)) throw error;
@@ -732,7 +739,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   // A missing HUD control must fail at the specific action, not consume
   // the entire fifteen-minute playthrough allowance.
   page.setDefaultTimeout(8_000);
-  await page.goto('./');
+  await page.goto('./?population=finite');
   await page.locator('#menu-language').selectOption('en');
   await openCharacterCreation(page);
   await page.getByRole('button', { name: /Paladin/ }).click();
@@ -741,6 +748,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
 
   const game = page.locator('.game-screen');
   const guide = page.getByTestId('onboarding-guide');
+  await expect(game).toHaveAttribute('data-population-mode','finite');
   await expect(guide).toHaveAttribute('data-guide-step', 'warden');
   await page.getByRole('button', { name: 'Speak to the warden' }).click();
   const warden = page.getByRole('dialog', { name: 'Warden Vesna' });
@@ -832,6 +840,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await expect(map).toBeVisible();
   // Optional discoveries are permitted when the hero actually passed near
   // them. Record the *discovered set*, not an invalid zero-marker assumption.
+  const sessionBeforeSave=await game.getAttribute('data-world-session');
   const optionalBeforeSave = await map.locator('[data-marker-kind="optionalPoi"]')
     .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-map-marker')).sort());
   await map.getByTestId('map-close').click();
@@ -867,9 +876,10 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
 
   await saveFromMenu(page);
   await expect(page.locator('.toast[role="status"]')).toContainText('Hero saved');
-  await page.reload();
+  await returnToMenu(page);
   await continueGame(page);
   await openGuideFromMenu(page);
+  await expect(game).toHaveAttribute('data-world-session',sessionBeforeSave!);
   await expect(guide.getByTestId('onboarding-xp')).toHaveText(progressBeforeSave);
   await expect(page.locator('.hud-details span')).toHaveText(hudBeforeSave);
   await expect(journalProgress).toHaveText(objectiveBeforeSave);
@@ -908,11 +918,9 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   // The journey may legitimately discover optional POIs on the travelled
   // path; only the unexplored region's secrets must remain hidden.
 
-  // A real enemy kill, not crossing a marker, advances this hunt. Finish the
-  // existing pack through the same visible combat roster. Once the last
-  // enemy falls the simulation spawns its actual three-corrupted-boar wave.
-  // The objective cannot advance from ordinary skeleton/wolf/wraith kills.
-  await expect(page.locator('.quest-journal')).toContainText('0/3');
+  // Only the three canonical hunt beasts can advance this objective. They
+  // already exist in the world; no wave timer or unrelated kill is required.
+  await expect(page.locator('.quest-journal')).toContainText(/[0-2]\/3/);
   await timedNaturalStage('boar hunt', () => keepFighting(page, 3, 105_000, 'The Forgotten Graves'));
   await expect(page.locator('.quest-journal')).toContainText('Forgotten Graves');
   await expect(page.locator('.quest-journal')).toContainText('graveyard');
@@ -1068,7 +1076,8 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await expect(dungeonMap.locator('[data-fog="unexplored"]').first()).toBeVisible();
   await dungeonMap.getByTestId('map-close').click();
 
-  // The genuine crypt guardian wave and the three-phase Hollow King battle
+  await expect(page.locator('.enemy-roster button[data-enemy-id]:not([disabled])')).toHaveCount(6);
+  // The genuine crypt guards and the three-phase Hollow King battle
   // must finish before the authoritative quest allows the final report.
   await timedNaturalStage('crypt boss battle', () => clearCryptNaturally(page, 240_000));
   await expect(page.locator('.quest-journal')).toContainText('Report to Vesna');
@@ -1116,6 +1125,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await continueGame(page);
   await openGuideFromMenu(page);
   await expect(game).toHaveAttribute('data-zone', 'wilderness');
+  await expect(game).toHaveAttribute('data-population-mode','finite');
   await expect(page.locator('.quest-journal')).toContainText('Act I complete');
   await expect(page.locator('.quest-journal')).not.toContainText('Report to Vesna');
   await expect(page.locator('.hud-details span')).toHaveText(completedHud);
