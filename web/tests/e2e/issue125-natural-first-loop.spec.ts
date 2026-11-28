@@ -104,7 +104,7 @@ async function keepFighting(
     // mandatory three-kill quest. A new hero must focus normal quest foes
     // instead of taking on a Brood Mother that is unrelated to onboarding.
     const finite=await page.locator('.game-screen').getAttribute('data-population-mode')==='finite';
-    const boars = finite?liveTargets.locator('xpath=self::*[starts-with(@data-enemy-id,"quest-blighted-pack-")]'):liveTargets.filter({ hasText: 'Corrupted Boar' });
+    const boars = finite?liveTargets.and(roster.locator('[data-enemy-id^="quest-blighted-pack-"]')):liveTargets.filter({ hasText: 'Corrupted Boar' });
     const otherEncounterTargets = finite?roster.locator('button:not([disabled])[data-enemy-id^="population-"]:not(.eliteTarget)'):roster.locator('button:not([disabled]):not(.bossTarget)');
     const boarVisible = huntBoars && await boars.count() > 0;
     const hasNormal = await otherEncounterTargets.count() > 0;
@@ -113,7 +113,7 @@ async function keepFighting(
       .locator('button.targeted.bossTarget:not([disabled])').count() > 0;
     const refreshTarget = targetingOptional || (huntBoars
       && (Date.now() - lastTargetRefreshAt > 10_000
-      || (boarVisible && await activeTarget.filter({ hasText: 'Corrupted Boar' }).count() === 0)));
+      || (boarVisible && await activeTarget.and(boars).count() === 0)));
     if (await activeTarget.count() === 0 || achieved !== previousCount || refreshTarget) {
       if (await candidates.count()) {
         try {
@@ -605,11 +605,11 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
     else if (healthRatio >= 0.85 || shieldActive) focusRegeneratingKing = true;
     const preferKing = focusRegeneratingKing && kings.length > 0
       || !frame.targets.some(target => !target.king);
-    const candidateState = frame.targets.find(target => target.king === preferKing) ?? frame.targets[0];
     const live = roster.locator('button:not([disabled])');
-    const candidate = preferKing ? live.filter({ hasText: 'The Hollow King' }).first()
-      : live.filter({ hasNotText: 'The Hollow King' }).first();
-    const pressed = candidateState?.pressed ?? null;
+    const candidates=preferKing?live.filter({hasText:'The Hollow King'}):live.filter({hasNotText:'The Hollow King'});
+    const selected=candidates.filter({has:page.locator('span.roster-label')}).and(roster.locator('[aria-pressed="true"]'));
+    const candidate=await selected.count()?selected.first():await nearestRosterTarget(candidates);
+    const pressed=await candidate.count()?await candidate.getAttribute('aria-pressed')==='true':null;
     // Keep enough Faith for Healing Light + Divine Shield (27 + 32).
     // Smite and Holy Strike use the actual default slots 6 and 2.
     if (!action && !resumeAttack && Date.now() >= resumeAfter
@@ -893,7 +893,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await inventory.locator('.close-button').click();
   await expect(game).toHaveAttribute('data-zone', 'wilderness');
 
-  // Reloaded map must still reveal only discovered locations. The active
+  // Resumed live map must still reveal only discovered locations. The active
   // story hint cannot accidentally turn future quest markers into spoilers.
   await guide.getByRole('button', { name: 'View discovered map' }).click();
   await expect(map).toBeVisible();
