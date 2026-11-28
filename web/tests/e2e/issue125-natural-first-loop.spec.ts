@@ -69,6 +69,9 @@ async function keepFighting(
   const roster = page.locator('.enemy-roster');
   let previousCount = -1;
   let lastTargetRefreshAt = 0;
+  let resumeAfter=0,resumeAttack=false;
+  const game=page.locator('.game-screen');
+  const recent:string[]=[];
   while (Date.now() < deadline) {
     const journal = await page.locator('.quest-journal').innerText();
     // The starter hunt is NPC-gated and stays at 3/3. Act I boar kills,
@@ -78,24 +81,41 @@ async function keepFighting(
       : (await activeQuestCount(page)) >= until) return;
     const achieved = await activeQuestCount(page);
     if (await page.getByTestId('death-overlay').count()) {
-      throw new Error('Natural quest playthrough: the hero died before ' + until + '/3 kills');
+      throw new Error('Natural quest playthrough: hero died before '+until+'/3 kills; seed='
+        +await game.getAttribute('data-world-seed')+'; player='+await game.getAttribute('data-player-x')+','
+        +await game.getAttribute('data-player-y')+'; roster='+await roster.innerText()+'; recent='+recent.join(' | '));
     }
 
     // A dialogue pauses the simulation; fail at the actual UI blocker rather
     // than misreporting a navigation/combat timeout forty-five seconds later.
     const openDialog = page.getByRole('dialog');
     if (await openDialog.count()) throw new Error('Unexpected modal during natural combat: ' + await openDialog.first().innerText());
-    const current = await page.locator('.vital-top').first().innerText();
-    const hp = current.match(/(\d+)\s*\/\s*(\d+)/);
-    if (hp && Number(hp[1]) / Number(hp[2]) < 0.67) {
-      const healingLight = page.locator('[data-paladin-ability="healingLight"]');
-      if (await healingLight.isEnabled()) {
-        await healingLight.click();
-      } else {
-        const potion = page.getByTestId('use-potion');
-        if (await potion.isEnabled()) await potion.click();
-      }
+    const vitals=await game.evaluate(root=>{
+      const ready=(selector:string)=>{const b=root.querySelector<HTMLButtonElement>(selector);return !!b&&!b.disabled;};
+      const nodes=Array.from(root.querySelectorAll<HTMLElement>('.vital-panel .vital-top'));
+      const ratio=(text:string)=>{const m=text.match(/(\d+)\s*\/\s*(\d+)/);return m?[Number(m[1]),Number(m[2])]:null;};
+      return {hp:ratio(nodes[0]?.innerText??''),faith:ratio(nodes.at(-1)?.innerText??''),
+        shieldActive:nodes.some(n=>n.innerText.includes('Shield')),
+        heal:ready('[data-paladin-ability="healingLight"]'),
+        shield:ready('[data-paladin-ability="divineShield"]'),
+        smite:ready('[data-paladin-ability="smite"]'),
+        strike:ready('[data-paladin-ability="holyStrike"]'),
+        potion:ready('[data-testid="use-potion"]')};
+    });
+    const hp=vitals.hp?vitals.hp[0]!/vitals.hp[1]!:1;
+    let action='';
+    // Ordinary shortcuts avoid a moving control racing against the death overlay.
+    if(hp<0.75&&vitals.potion){await page.keyboard.press('q');action='potion';}
+    if(hp<0.85&&vitals.heal){await page.keyboard.press('4');action+=' heal';resumeAfter=Date.now()+850;resumeAttack=true;}
+    else if(hp<0.92&&!vitals.shieldActive&&vitals.shield){await page.keyboard.press('3');action+=' shield';resumeAfter=Date.now()+850;resumeAttack=true;}
+    else if(!action&&!resumeAttack&&Date.now()>=resumeAfter&&hp>=0.85&&(vitals.faith?.[0]??0)>=83
+      &&await roster.locator('button.targeted:not([disabled])').count()){
+      if(vitals.smite){await page.keyboard.press('6');action='smite';}
+      else if(vitals.strike){await page.keyboard.press('2');action='strike';}
+      if(action){resumeAfter=Date.now()+850;resumeAttack=true;}
     }
+    recent.push('HP='+vitals.hp?.join('/')+' Faith='+vitals.faith?.join('/')+' '+action+' count='+achieved);
+    if(recent.length>16)recent.shift();
 
     const activeTarget = roster.locator('button.targeted:not([disabled])');
     const huntBoars = nextQuestTitle !== undefined;
@@ -114,23 +134,23 @@ async function keepFighting(
     const refreshTarget = targetingOptional || (huntBoars
       && (Date.now() - lastTargetRefreshAt > 10_000
       || (boarVisible && await activeTarget.and(boars).count() === 0)));
-    if (await activeTarget.count() === 0 || achieved !== previousCount || refreshTarget) {
+    if (Date.now()>=resumeAfter&&(resumeAttack||await activeTarget.count() === 0 || achieved !== previousCount || refreshTarget)) {
       if (await candidates.count()) {
         try {
           // A real click may race with an enemy death, as in PR #187. Bound
           // only the transient control wait, never the quest/death conditions.
           await (finite?await nearestRosterTarget(candidates):candidates.first()).click({ timeout: 1_500 });
           lastTargetRefreshAt = Date.now();
+          resumeAttack=false;
         } catch (error) {
           if (!(error instanceof errors.TimeoutError)) throw error;
         }
       }
     }
     previousCount = achieved;
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(150);
   }
   const rosterText = await roster.innerText();
-  const game = page.locator('.game-screen');
   throw new Error('Natural quest playthrough timed out at ' +
     await activeQuestCount(page) + '/3 kills; target ' + until
     + '; active quest: ' + (await page.locator('.quest-journal').innerText())
