@@ -5293,6 +5293,7 @@ export class GameSimulation {
         if(finiteDungeon){
           if(s.dungeonStage!==1||s.wave!==1||s.respawnTimer!==0||!Array.isArray(s.enemies))return false;
           const active=s.dungeonPopulation[currentDungeonId];
+          if(currentDungeonId==='crypt'&&!active.hollowKing)return false;
           const expected=JSON.stringify(restoredDungeons.units(currentDungeonId).map(cloneUnit));
           const ids=new Set(restoredDungeons.units(currentDungeonId).map(u=>u.actor.id));
           const activeStatuses=Object.fromEntries(Object.entries(s.statusEffects?.enemies??{}).filter(([key])=>ids.has(key)));
