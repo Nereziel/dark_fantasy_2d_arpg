@@ -92,22 +92,23 @@ async function keepFighting(
     if (await openDialog.count()) throw new Error('Unexpected modal during natural combat: ' + await openDialog.first().innerText());
     const vitals=await game.evaluate(root=>{
       const ready=(selector:string)=>{const b=root.querySelector<HTMLButtonElement>(selector);return !!b&&!b.disabled;};
-      const nodes=Array.from(root.querySelectorAll<HTMLElement>('.vital-panel .vital-top'));
+      const text=(selector:string)=>(root.querySelector<HTMLElement>(selector)?.innerText??'');
       const ratio=(text:string)=>{const m=text.match(/(\d+)\s*\/\s*(\d+)/);return m?[Number(m[1]),Number(m[2])]:null;};
-      return {hp:ratio(nodes[0]?.innerText??''),faith:ratio(nodes.at(-1)?.innerText??''),
-        shieldActive:nodes.some(n=>n.innerText.includes('Shield')),
+      return {hp:ratio(text('.health-meter .vital-top strong')),faith:ratio(text('.resource-meter .vital-top strong')),
+        shieldActive:!!root.querySelector('.health-meter .resource-label'),
         heal:ready('[data-paladin-ability="healingLight"]'),
         shield:ready('[data-paladin-ability="divineShield"]'),
         smite:ready('[data-paladin-ability="smite"]'),
         strike:ready('[data-paladin-ability="holyStrike"]'),
         potion:ready('[data-testid="use-potion"]')};
     });
-    const hp=vitals.hp?vitals.hp[0]!/vitals.hp[1]!:1;
+    if(!vitals.hp||!vitals.faith)throw new Error('Missing visible health or Faith meter in natural combat');
+    const hp=vitals.hp[0]!/vitals.hp[1]!;
     let action='';
     // Ordinary shortcuts avoid a moving control racing against the death overlay.
     if(hp<0.75&&vitals.potion){await page.keyboard.press('q');action='potion';}
-    if(hp<0.85&&vitals.heal){await page.keyboard.press('4');action+=' heal';resumeAfter=Date.now()+850;resumeAttack=true;}
-    else if(hp<0.92&&!vitals.shieldActive&&vitals.shield){await page.keyboard.press('3');action+=' shield';resumeAfter=Date.now()+850;resumeAttack=true;}
+    if(hp<0.85&&vitals.heal&&(!resumeAttack||hp<0.55)){await page.keyboard.press('4');action+=' heal';resumeAfter=Date.now()+850;resumeAttack=true;}
+    else if(hp<0.92&&!vitals.shieldActive&&vitals.shield&&!resumeAttack){await page.keyboard.press('3');action+=' shield';resumeAfter=Date.now()+850;resumeAttack=true;}
     else if(!action&&!resumeAttack&&Date.now()>=resumeAfter&&hp>=0.85&&(vitals.faith?.[0]??0)>=83
       &&await roster.locator('button.targeted:not([disabled])').count()){
       if(vitals.smite){await page.keyboard.press('6');action='smite';}
@@ -552,7 +553,6 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
       const button = root.querySelector<HTMLButtonElement>(selector);
       return !!button && !button.disabled;
     };
-    const vitals = Array.from(root.querySelectorAll<HTMLElement>('.vital-panel .vital-top'));
     const ratio = (value: string) => {
       const match = value.match(/(\d+)\s*\/\s*(\d+)/);
       return match ? [Number(match[1]), Number(match[2])] : null;
@@ -563,9 +563,9 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
       warning: text('.dungeon-panel .king-warning'), phase: text('.dungeon-panel .king-phase'),
       roster: text('.enemy-roster').replaceAll('\n', ' '),
       dead: !!root.querySelector('[data-testid="death-overlay"]'),
-      hp: ratio(vitals[0]?.innerText ?? ''),
-      faith: ratio(vitals[vitals.length - 1]?.innerText ?? ''),
-      shieldActive: vitals.some(node => node.innerText.includes('Shield')),
+      hp: ratio(text('.health-meter .vital-top strong')),
+      faith: ratio(text('.resource-meter .vital-top strong')),
+      shieldActive: !!root.querySelector('.health-meter .resource-label'),
       potion: ready('[data-testid="use-potion"]'),
       heal: ready('[data-paladin-ability="healingLight"]'),
       shield: ready('[data-paladin-ability="divineShield"]'),
@@ -591,7 +591,10 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
         + '; dungeon=' + frame.chamber + '; roster=' + frame.roster
         + '; recent=' + recent.join(' | '));
     }
-    const healthRatio = frame.hp && frame.hp[1]! > 0 ? frame.hp[0]! / frame.hp[1]! : 0;
+    if (!frame.hp || !frame.faith || frame.hp[1]! <= 0 || frame.faith[1]! <= 0) {
+      throw new Error('Missing visible health or Faith meter in crypt combat');
+    }
+    const healthRatio = frame.hp[0]! / frame.hp[1]!;
     const shieldActive = frame.shieldActive;
     const warning = frame.warning;
     const damageWarning = warning !== '' && !warning.includes('Raise the Dead');
@@ -606,10 +609,10 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
       await page.keyboard.press('q');
       action = 'potion';
     }
-    if (healthRatio < 0.82 && frame.heal) {
+    if (healthRatio < 0.82 && frame.heal && (!resumeAttack || healthRatio < 0.55)) {
       await page.keyboard.press('4');
       action += ' heal';
-    } else if (!shieldActive && (damageWarning || healthRatio < 0.85) && frame.shield) {
+    } else if (!shieldActive && (damageWarning || (healthRatio < 0.85 && !resumeAttack)) && frame.shield) {
       await page.keyboard.press('3');
       action += ' shield';
     } else if (!shieldActive && damageWarning && evadedWarning !== warningName
@@ -631,8 +634,11 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
     // cooldown readings. Selection can change or die during any await; never
     // perform a second blocking attribute read on a changing selected locator.
     const candidates=frame.targets.filter(target=>target.king===preferKing&&target.id);
-    const chosen=candidates.find(target=>target.pressed)
-      ??[...candidates].sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id))[0];
+    const nearest=[...candidates].sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id))[0];
+    const selected=candidates.find(target=>target.pressed);
+    // Finish a nearby threat before chasing a distant selected guard. A
+    // modest distance margin avoids switching between equally close foes.
+    const chosen=selected && (!nearest || selected.distance <= nearest.distance+80) ? selected : nearest;
     const pressed=chosen?.pressed??null;
     // Keep enough Faith for Healing Light + Divine Shield (27 + 32).
     // Smite and Holy Strike use the actual default slots 6 and 2.
@@ -653,7 +659,8 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
     recent.push('HP=' + (frame.hp?.join('/') ?? '?') + ', Faith=' + (frame.faith?.join('/') ?? '?')
       + ', shield=' + shieldActive + ', warning=' + warning + ', action=' + action
       + ', regenFocus=' + focusRegeneratingKing + ', resume=' + resumeAttack
-      + ', phase=' + frame.phase + ', target=' + (chosen?.id??'none'));
+      + ', phase=' + frame.phase + ', target=' + (chosen?.id??'none')
+      + ', distance=' + (chosen?.distance??'?') + ', pressed=' + pressed);
     if (recent.length > 20) recent.shift();
     if (frame.roster !== previousRoster) {
       previousRoster = frame.roster;
