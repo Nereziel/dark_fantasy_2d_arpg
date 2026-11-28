@@ -471,6 +471,10 @@ export class GameSimulation {
     }catch{return false;}
     this.finiteDungeons=dungeons;
     this.dungeonCombat.clear();
+    for(const [i,id] of ACT_I_DUNGEON_IDS.entries()){
+      const rng=new SeededRng(((this.world.seed^0x44554e47^Math.imul(i+1,0x9e3779b9))>>>0)||1);
+      this.decorateElite(dungeons.units(id)[3]!,2,rng);
+    }
     this.finiteWilderness=session;
     const storyBoss=this.units.find(u=>u.actor.id==='morrow_gravebound');
     this.units=session.population.allUnits();
@@ -1228,6 +1232,7 @@ export class GameSimulation {
     if (reward && this.gold > Number.MAX_SAFE_INTEGER - reward.gold) return false;
     const previous = this.quest;
     const previousHunt=this.questStatus('blighted_pack');
+    const previousKing=this.questStatus('crypt_lord_fallen');
     this.actILedger = transition.ledger;
     const first = this.actILedger.quests[0];
     const legacy = first && firstQuestFromLedger({ quests: [first] });
@@ -1250,6 +1255,9 @@ export class GameSimulation {
     }
     if(previous.status!=='active'&&this.quest.status==='active')this.reconcileFiniteStarter();
     if(previousHunt!=='active'&&this.questStatus('blighted_pack')==='active')this.reconcileFiniteHunt();
+    if(previousKing!=='active'&&this.questStatus('crypt_lord_fallen')==='active'
+      &&this.finiteDungeons?.units('crypt').some(u=>u.actor.id==='crypt_lord-4'&&!u.actor.alive&&u.actor.health===0))
+      this.storyEvent('crypt_lord_fallen','crypt_lord_slain','crypt_lord_defeat');
     return true;
   }
 
@@ -4354,7 +4362,7 @@ export class GameSimulation {
     this.hollowKingHazardDelays.clear();
     this.wave = 0;
     this.units = destination === 'crypt'
-      ? (this.optionalVisit
+      ? (this.finiteDungeons?this.finiteDungeons.units(this.currentDungeonId):this.optionalVisit
         ? createOptionalDungeonPack(this.optionalVisit.identity.dungeonId,0,this.level,this.world.encounterPositions)
         : createCryptPack(0, this.level, this.world.encounterPositions))
       : this.wildernessUnits();
@@ -4878,7 +4886,8 @@ export class GameSimulation {
       }
       this.hollowKingAddActors.clear();
       this.hollowKingHazardDelays.clear();
-      this.units.splice(this.dungeonCanonicalCount);
+      const retired=this.units.splice(this.dungeonCanonicalCount);
+      for(const add of retired)delete this.statusEffects.enemies[add.actor.id];
     }
     const mini = this.miniBossStates.get(unit.actor.id);
     if (mini && !this.defeatedMiniBossIds.has(mini.bossId)) {
@@ -5285,6 +5294,9 @@ export class GameSimulation {
           if(s.dungeonStage!==1||s.wave!==1||s.respawnTimer!==0||!Array.isArray(s.enemies))return false;
           const active=s.dungeonPopulation[currentDungeonId];
           const expected=JSON.stringify(restoredDungeons.units(currentDungeonId).map(cloneUnit));
+          const ids=new Set(restoredDungeons.units(currentDungeonId).map(u=>u.actor.id));
+          const activeStatuses=Object.fromEntries(Object.entries(s.statusEffects?.enemies??{}).filter(([key])=>ids.has(key)));
+          if(JSON.stringify(active.statuses)!==JSON.stringify(activeStatuses))return false;
           if(!restoredDungeons.restore(currentDungeonId,s.enemies.slice(0,6))
             ||JSON.stringify(restoredDungeons.units(currentDungeonId).map(cloneUnit))!==expected
             ||active.cleared!==s.dungeonCleared||JSON.stringify(active.hollowKing)!==JSON.stringify(s.hollowKing??null))return false;
