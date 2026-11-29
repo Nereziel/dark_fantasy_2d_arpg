@@ -13,10 +13,11 @@ export function questTravelLeg(current:QuestArea,destination:QuestArea):QuestLeg
 const cell=(p:Point)=>'fog/'+Math.floor(p.x/MAP_CELL_SIZE)+'/'+Math.floor(p.y/MAP_CELL_SIZE);
 /** No unexplored coordinates in the emitted route. Only a continuous known
  * prefix, never a straight fallback through obstacles or unknown geometry. */
-export function knownQuestRoute(from:Point,to:Point,obstacles:readonly Obstacle[],revealed:readonly string[],path?:readonly Point[]):Point[]{
+export function knownQuestRoute(from:Point,to:Point,obstacles:readonly Obstacle[],revealed:readonly string[],path?:readonly Point[],
+  navigation: { canOccupy: typeof canOccupy; findPath: typeof findPath }={canOccupy,findPath}):Point[]{
   const known=new Set(revealed);
   if(!known.has(cell(from)))return [];
-  const points=path??findPath(from,to,ACTOR_RADIUS,obstacles);
+  const points=path??navigation.findPath(from,to,ACTOR_RADIUS,obstacles);
   if(!points.length)return [];
   const route:Point[]=[{...from}];
   let a=from;
@@ -35,7 +36,7 @@ export function knownQuestRoute(from:Point,to:Point,obstacles:readonly Obstacle[
     const point=(t:number)=>({x:a.x+dx*t,y:a.y+dy*t});
     for(let i=1;i<ts.length;i++){
       const before=ts[i-1]!,after=ts[i]!,mid=point((before+after)/2),end=point(after);
-      if(!known.has(cell(mid))||!canOccupy(mid,ACTOR_RADIUS,obstacles)||!canOccupy(end,ACTOR_RADIUS,obstacles))
+      if(!known.has(cell(mid))||!navigation.canOccupy(mid,ACTOR_RADIUS,obstacles)||!navigation.canOccupy(end,ACTOR_RADIUS,obstacles))
         return route.length>1?route:[];
       if(!known.has(cell(end))){
         const safe=point(Math.max(before,after-1e-6));
@@ -71,8 +72,9 @@ export function publicDungeonMinimapWalls(dungeon:ProceduralDungeonResult):MapVi
 export function projectDungeonMap(state:MapDiscoveryState,world:MapWorldInput,player:Point,
   obstacles:readonly Obstacle[],hint:MapQuestHint|null,mode:'world'|'minimap',
   options:Pick<MapProjectionOptions,'zoom'|'center'>,area:Exclude<QuestArea,'wilderness'>,
-  route:readonly Point[]=[],localWalls:readonly MapViewport[]=obstacles):MapProjection|null{
-  const base=projectMap(state,world,player,hint?[hint]:[],{...options,mode,trackedQuestId:hint?.id});
+  route:readonly Point[]=[],localWalls:readonly MapViewport[]=obstacles,
+  project:typeof projectMap=projectMap):MapProjection|null{
+  const base=project(state,world,player,hint?[hint]:[],{...options,mode,trackedQuestId:hint?.id});
   if(!base.ok)return null;
   const p=base.value;
   const walls:MapViewport[]=[];

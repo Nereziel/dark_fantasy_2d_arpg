@@ -3,8 +3,9 @@
 import type {Point} from '../core/types';
 import type {EnemyType} from '../enemies/enemies';
 import {CAMP_RADIUS} from './generator';
-import {ACTOR_RADIUS,canOccupy,findPath} from './navigation';
-import {createChunkIndex,chunkForPoint,chunkId,chunkSeed,type ChunkId} from './chunkStreaming';
+import {ACTOR_RADIUS} from './navigation';
+import type {ChunkId} from './chunkStreaming';
+import {createRegionSpatialContext} from './areaSpatialContext';
 import {getTownManifest} from './townManifest';
 import {WORLD_OBJECTS} from './interactables';
 import {planActIDungeonEntrances} from './actIDungeonEntrances';
@@ -85,14 +86,16 @@ export function populationReservations(world:WildernessRuntimeWorld):PopulationR
  * centers and a fixed finite local offset search replace random retries.
  * Invalid or incomplete slots are skipped, never spawned in unsafe terrain. */
 export function planWildernessPopulation(world:WildernessRuntimeWorld):WildernessPopulation{
+  const {chunks:spatialChunks,navigation}=createRegionSpatialContext(world.terrain,world.layout.camp);
+  const {createChunkIndex,chunkForPoint,chunkId,chunkSeed}=spatialChunks;
   const index=createChunkIndex(world);
   const {layout,features}=world;
   const reservations=populationReservations(world);
   const groups:PopulationGroup[]=[];
   const occupied:Point[]=[];
   const safe=(p:Point)=>reservations.every(r=>distance(p,r.position)>=r.radius)
-    &&canOccupy(p,ACTOR_RADIUS,layout.obstacles);
-  const reachable=(from:Point,to:Point)=>findPath(from,to,ACTOR_RADIUS,layout.obstacles).length>0;
+    &&navigation.canOccupy(p,ACTOR_RADIUS,layout.obstacles);
+  const reachable=(from:Point,to:Point)=>navigation.findPath(from,to,ACTOR_RADIUS,layout.obstacles).length>0;
   // Stable per-chunk priority avoids always filling the northwest first.
   const chunks=[...index.chunks].sort((a,b)=>
     mix(chunkSeed(index.seed,a.id)^0x504f5055)-mix(chunkSeed(index.seed,b.id)^0x504f5055)
