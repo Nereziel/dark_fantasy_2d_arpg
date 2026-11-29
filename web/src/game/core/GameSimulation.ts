@@ -5504,7 +5504,7 @@ export class GameSimulation {
       || (!s.player.alive && (s.rogueStealthSeconds??0)>0)
       || !validRogueTraps(s.rogueTraps ?? [])
       || (s.rogueTraps??[]).some(t=>t.ownerId!=='hero'
-        || t.zone!==s.zone || !this.areaNavigation.canOccupy(t,ACTOR_RADIUS,layout.obstacles))
+        || t.zone!==s.zone || !incomingNavigation.canOccupy(t,ACTOR_RADIUS,layout.obstacles))
       || (s.rogueNextTrapSequence!==undefined
         && (!Number.isSafeInteger(s.rogueNextTrapSequence)
           || s.rogueNextTrapSequence<1 || s.rogueNextTrapSequence>100000001
@@ -5525,14 +5525,14 @@ export class GameSimulation {
       || (s.classId==='NECROMANCER'
         && (s.summons??[]).some(a=>a.kind==='demon'))
       || (s.summons??[]).some(a=>a.ownerId!=='hero'||a.zone!==s.zone
-        || !this.areaNavigation.canOccupy(a,ACTOR_RADIUS,layout.obstacles)
+        || !incomingNavigation.canOccupy(a,ACTOR_RADIUS,layout.obstacles)
         || !s.player.alive)
       || (s.summons??[]).filter(a=>a.kind==='golem').length>1
       || (s.summons??[]).filter(a=>a.kind==='skeleton').length>4
       || (s.summons??[]).length>5
       // Corpse source may already have been removed by a later wave respawn.
       || (s.corpses??[]).some(c=>c.zone!==s.zone
-        || !this.areaNavigation.canOccupy(c,0,layout.obstacles))
+        || !incomingNavigation.canOccupy(c,0,layout.obstacles))
       || (s.nextSummonSequence!==undefined
         && (!Number.isSafeInteger(s.nextSummonSequence)
           || s.nextSummonSequence<1 || s.nextSummonSequence>100000001
@@ -5715,7 +5715,7 @@ export class GameSimulation {
         ...(s.itemFlags !== undefined ? { flags: s.itemFlags } : {}) })
       || !Array.isArray(s.groundLoot) || s.groundLoot.length > 100
       || !s.groundLoot.every(loot => !!loot && typeof loot.id === 'string'
-        && this.areaNavigation.canOccupy(loot, 0, layout.obstacles) && isItem(loot.item))
+        && incomingNavigation.canOccupy(loot, 0, layout.obstacles) && isItem(loot.item))
       || s.resource > applyTalentStats(
         deriveStats(s.classId, s.equipment, s.level),
         s.classId === 'WARRIOR' ? (s.talentRanks ?? {}) : {}
