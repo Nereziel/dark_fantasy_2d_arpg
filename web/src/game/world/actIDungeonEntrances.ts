@@ -1,7 +1,7 @@
 // MIT — pure entrance and interior contracts; runtime owns transitions.
 import type { Point } from '../core/types';
 import { CRYPT_GATE } from './generator';
-import { ACTOR_RADIUS, canOccupy, findMovementPath } from './navigation';
+import { ACTOR_RADIUS, createZoneNavigation } from './navigation';
 import { ACT_I_DUNGEON_ENTRANCE_SPACING } from './wildernessFeatures';
 import { generateProceduralDungeon, type ProceduralDungeonResult } from './proceduralDungeon';
 import type { WildernessRuntimeWorld } from './wildernessRuntime';
@@ -42,8 +42,9 @@ export function dungeonInteriorSeed(seed:number,id:unknown):number{
 export function planActIDungeonEntrances(world:WildernessRuntimeWorld):ActIDungeonEntrance[]{
   const {layout}=world;
   if(!validSeed(layout.seed))throw new RangeError('Invalid Act I world seed');
-  const reachable=(p:Readonly<Point>)=>canOccupy(p,ACTOR_RADIUS,layout.obstacles)
-    &&findMovementPath(layout.camp,p,ACTOR_RADIUS,layout.obstacles).length>0;
+  const navigation=createZoneNavigation(world.terrain);
+  const reachable=(p:Readonly<Point>)=>navigation.canOccupy(p,ACTOR_RADIUS,layout.obstacles)
+    &&navigation.findMovementPath(layout.camp,p,ACTOR_RADIUS,layout.obstacles).length>0;
   const entries:ActIDungeonEntrance[]=[];
   const append=(id:ActIDungeonId,theme:DungeonTheme,p:Readonly<Point>,sourceId:string,required=false)=>{
     if(!reachable(p)||entries.some(e=>Math.hypot(e.position.x-p.x,e.position.y-p.y)<ACT_I_DUNGEON_ENTRANCE_SPACING))return false;
