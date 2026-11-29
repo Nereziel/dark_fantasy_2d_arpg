@@ -1,4 +1,4 @@
-import { openCharacterCreation, enterWorld, continueGame, saveFromMenu, openGuideFromMenu } from './character-menu';
+import { openCharacterCreation, enterWorld, continueGame, saveFromMenu, openGuideFromMenu, returnToMenu } from './character-menu';
 import { errors, expect, test, type Locator, type Page } from '@playwright/test';
 import { projectIsometric, unprojectIsometric } from '../../src/game/phaser/isometricProjection';
 import { campMovementTarget, mapMarkerPoint } from './iso-input';
@@ -56,6 +56,12 @@ async function activeQuestCount(page: Page): Promise<number> {
   return match ? Number(match[1]) : -1;
 }
 
+/** Select the nearest candidate from the accessible HUD, not simulation coordinates. */
+async function nearestRosterTarget(candidates:Locator):Promise<Locator>{
+  const id=await candidates.evaluateAll(nodes=>nodes.map(n=>({id:n.getAttribute('data-enemy-id'),distance:Number(n.getAttribute('data-enemy-distance'))})).filter(n=>n.id&&Number.isFinite(n.distance)).sort((a,b)=>a.distance-b.distance)[0]?.id??null);
+  return id?candidates.and(candidates.page().locator('[data-enemy-id="'+id+'"]')):candidates.first();
+}
+
 async function keepFighting(
   page: Page, until: number, timeoutMs: number, nextQuestTitle?: string
 ): Promise<void> {
@@ -63,6 +69,9 @@ async function keepFighting(
   const roster = page.locator('.enemy-roster');
   let previousCount = -1;
   let lastTargetRefreshAt = 0;
+  let resumeAfter=0,resumeAttack=false;
+  const game=page.locator('.game-screen');
+  const recent:string[]=[];
   while (Date.now() < deadline) {
     const journal = await page.locator('.quest-journal').innerText();
     // The starter hunt is NPC-gated and stays at 3/3. Act I boar kills,
@@ -72,24 +81,42 @@ async function keepFighting(
       : (await activeQuestCount(page)) >= until) return;
     const achieved = await activeQuestCount(page);
     if (await page.getByTestId('death-overlay').count()) {
-      throw new Error('Natural quest playthrough: the hero died before ' + until + '/3 kills');
+      throw new Error('Natural quest playthrough: hero died before '+until+'/3 kills; seed='
+        +await game.getAttribute('data-world-seed')+'; player='+await game.getAttribute('data-player-x')+','
+        +await game.getAttribute('data-player-y')+'; roster='+await roster.innerText()+'; recent='+recent.join(' | '));
     }
 
     // A dialogue pauses the simulation; fail at the actual UI blocker rather
     // than misreporting a navigation/combat timeout forty-five seconds later.
     const openDialog = page.getByRole('dialog');
     if (await openDialog.count()) throw new Error('Unexpected modal during natural combat: ' + await openDialog.first().innerText());
-    const current = await page.locator('.vital-top').first().innerText();
-    const hp = current.match(/(\d+)\s*\/\s*(\d+)/);
-    if (hp && Number(hp[1]) / Number(hp[2]) < 0.67) {
-      const healingLight = page.locator('[data-paladin-ability="healingLight"]');
-      if (await healingLight.isEnabled()) {
-        await healingLight.click();
-      } else {
-        const potion = page.getByTestId('use-potion');
-        if (await potion.isEnabled()) await potion.click();
-      }
+    const vitals=await game.evaluate(root=>{
+      const ready=(selector:string)=>{const b=root.querySelector<HTMLButtonElement>(selector);return !!b&&!b.disabled;};
+      const text=(selector:string)=>(root.querySelector<HTMLElement>(selector)?.innerText??'');
+      const ratio=(text:string)=>{const m=text.match(/(\d+)\s*\/\s*(\d+)/);return m?[Number(m[1]),Number(m[2])]:null;};
+      return {hp:ratio(text('.health-meter .vital-top strong')),faith:ratio(text('.resource-meter .vital-top strong')),
+        shieldActive:!!root.querySelector('.health-meter .resource-label'),
+        heal:ready('[data-paladin-ability="healingLight"]'),
+        shield:ready('[data-paladin-ability="divineShield"]'),
+        smite:ready('[data-paladin-ability="smite"]'),
+        strike:ready('[data-paladin-ability="holyStrike"]'),
+        potion:ready('[data-testid="use-potion"]')};
+    });
+    if(!vitals.hp||!vitals.faith)throw new Error('Missing visible health or Faith meter in natural combat');
+    const hp=vitals.hp[0]!/vitals.hp[1]!;
+    let action='';
+    // Ordinary shortcuts avoid a moving control racing against the death overlay.
+    if(hp<0.75&&vitals.potion){await page.keyboard.press('q');action='potion';}
+    if(hp<0.85&&vitals.heal&&(!resumeAttack||hp<0.55)){await page.keyboard.press('4');action+=' heal';resumeAfter=Date.now()+850;resumeAttack=true;}
+    else if(hp<0.92&&!vitals.shieldActive&&vitals.shield&&!resumeAttack){await page.keyboard.press('3');action+=' shield';resumeAfter=Date.now()+850;resumeAttack=true;}
+    else if(!action&&!resumeAttack&&Date.now()>=resumeAfter&&hp>=0.85&&(vitals.faith?.[0]??0)>=83
+      &&await roster.locator('button.targeted:not([disabled])').count()){
+      if(vitals.smite){await page.keyboard.press('6');action='smite';}
+      else if(vitals.strike){await page.keyboard.press('2');action='strike';}
+      if(action){resumeAfter=Date.now()+850;resumeAttack=true;}
     }
+    recent.push('HP='+vitals.hp?.join('/')+' Faith='+vitals.faith?.join('/')+' '+action+' count='+achieved);
+    if(recent.length>16)recent.shift();
 
     const activeTarget = roster.locator('button.targeted:not([disabled])');
     const huntBoars = nextQuestTitle !== undefined;
@@ -97,8 +124,9 @@ async function keepFighting(
     // The roster displays optional minibosses first, even during the first
     // mandatory three-kill quest. A new hero must focus normal quest foes
     // instead of taking on a Brood Mother that is unrelated to onboarding.
-    const boars = liveTargets.filter({ hasText: 'Corrupted Boar' });
-    const otherEncounterTargets = roster.locator('button:not([disabled]):not(.bossTarget)');
+    const finite=await page.locator('.game-screen').getAttribute('data-population-mode')==='finite';
+    const boars = finite?liveTargets.and(roster.locator('[data-enemy-id^="quest-blighted-pack-"]')):liveTargets.filter({ hasText: 'Corrupted Boar' });
+    const otherEncounterTargets = finite?roster.locator('button:not([disabled])[data-enemy-id^="population-"]:not(.eliteTarget)'):roster.locator('button:not([disabled]):not(.bossTarget)');
     const boarVisible = huntBoars && await boars.count() > 0;
     const hasNormal = await otherEncounterTargets.count() > 0;
     const candidates = boarVisible ? boars : hasNormal ? otherEncounterTargets : liveTargets;
@@ -106,24 +134,24 @@ async function keepFighting(
       .locator('button.targeted.bossTarget:not([disabled])').count() > 0;
     const refreshTarget = targetingOptional || (huntBoars
       && (Date.now() - lastTargetRefreshAt > 10_000
-      || (boarVisible && await activeTarget.filter({ hasText: 'Corrupted Boar' }).count() === 0)));
-    if (await activeTarget.count() === 0 || achieved !== previousCount || refreshTarget) {
+      || (boarVisible && await activeTarget.and(boars).count() === 0)));
+    if (Date.now()>=resumeAfter&&(resumeAttack||await activeTarget.count() === 0 || achieved !== previousCount || refreshTarget)) {
       if (await candidates.count()) {
         try {
           // A real click may race with an enemy death, as in PR #187. Bound
           // only the transient control wait, never the quest/death conditions.
-          await candidates.first().click({ timeout: 1_500 });
+          await (finite?await nearestRosterTarget(candidates):candidates.first()).click({ timeout: 1_500 });
           lastTargetRefreshAt = Date.now();
+          resumeAttack=false;
         } catch (error) {
           if (!(error instanceof errors.TimeoutError)) throw error;
         }
       }
     }
     previousCount = achieved;
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(150);
   }
   const rosterText = await roster.innerText();
-  const game = page.locator('.game-screen');
   throw new Error('Natural quest playthrough timed out at ' +
     await activeQuestCount(page) + '/3 kills; target ' + until
     + '; active quest: ' + (await page.locator('.quest-journal').innerText())
@@ -323,6 +351,14 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
   const lastSteps: string[] = [];
   const journal = page.locator('.quest-journal');
   let inspectAttempts = 0;
+  const miniEvidence = page.locator('[data-minimap="active"] [data-map-mode="minimap"] [data-map-marker="act1.evidence_lead"]');
+  const rememberEvidence = async (marker: Locator) => {
+    knownEvidence = await mapMarkerPoint(marker);
+    bestDistance = Infinity;
+    stalled = 0;
+    detours = 0;
+    ticks = 0;
+  };
   // A survey route can cross the interaction radius without ending there.
   // Stop by the normal Shift hold-position binding before using the real
   // button. The simulation still checks proximity and quest prerequisites.
@@ -396,6 +432,9 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
     }
     // A player can consult the discovered-only map. Do not inspect the
     // generator, reveal fog, or read undiscovered target coordinates.
+    // The minimap already projects discovered markers in the local viewport.
+    // Use that ordinary player information immediately, without a modal round trip.
+    if (!knownEvidence && await miniEvidence.isVisible()) await rememberEvidence(miniEvidence);
     if (!knownEvidence && Date.now() >= nextMapCheck) {
       // The onboarding guide can disappear after its last milestone. The
       // ordinary HUD map remains available throughout the wilderness.
@@ -407,11 +446,7 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
       if (await marker.count()) {
         // Read the visible marker's world anchor, not its local SVG glyph.
         // Missing attributes fail immediately instead of becoming Number(null)=0.
-        knownEvidence = await mapMarkerPoint(marker);
-        bestDistance = Infinity;
-        stalled = 0;
-        detours = 0;
-        ticks = 0;
+        await rememberEvidence(marker);
       }
       await map.getByTestId('map-close').click();
       nextMapCheck = Date.now() + 10_000;
@@ -425,7 +460,7 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
     const distanceBefore = Math.hypot(currentX - destination.x, currentY - destination.y);
     bestDistance = Math.min(bestDistance, distanceBefore);
     let waypoint = destination;
-    if (stalled >= 2 && distanceBefore > 32) {
+    if (stalled >= 2 && (knownEvidence !== null || distanceBefore > 32)) {
       // After a blocked direct attempt, sample distinct points around the
       // objective, alternating with a new direct attempt. Do not oscillate
       // between two relative offsets as in seed 546989644.
@@ -433,7 +468,11 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
       if (attempt % 2 === 0) {
         const turn = Math.floor(attempt / 2);
         const angle = turn * Math.PI * (3 - Math.sqrt(5));
-        const radius = Math.min(360, 110 + 45 * Math.floor(turn / 4));
+        // Once discovered, inspect range may still be blocked by a wall.
+        // Sample nearer sides first instead of walking far past the objective.
+        const radius = knownEvidence
+          ? Math.min(200, 55 + 35 * Math.floor(turn / 4))
+          : Math.min(360, 110 + 45 * Math.floor(turn / 4));
         waypoint = {
           x: Math.max(120, Math.min(2080, destination.x + Math.cos(angle) * radius)),
           y: Math.max(140, Math.min(1250, destination.y + Math.sin(angle) * radius))
@@ -452,6 +491,12 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
     while (Date.now() < observationDeadline) {
       await page.waitForTimeout(300);
       if (await inspectIfInReach()) return;
+      if (!knownEvidence && await miniEvidence.isVisible()) {
+        await rememberEvidence(miniEvidence);
+        // Replan from the current position to the discovered target rather
+        // than finish the obsolete survey waypoint.
+        break;
+      }
       if (await page.getByTestId('death-overlay').count()) {
         throw new Error('Natural Act I evidence search: hero died during movement; seed='
           + await game.getAttribute('data-world-seed'));
@@ -478,7 +523,7 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
       stalled++;
     }
     ticks++;
-    if (!knownEvidence && (distanceAfter < 32 || ticks >= 9 || detours >= 4)) {
+    if (!knownEvidence && (distanceAfter < 32 || ticks >= 5 || detours >= 2)) {
       index = (index + 1) % waypoints.length;
       ticks = 0;
       stalled = 0;
@@ -525,7 +570,6 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
       const button = root.querySelector<HTMLButtonElement>(selector);
       return !!button && !button.disabled;
     };
-    const vitals = Array.from(root.querySelectorAll<HTMLElement>('.vital-panel .vital-top'));
     const ratio = (value: string) => {
       const match = value.match(/(\d+)\s*\/\s*(\d+)/);
       return match ? [Number(match[1]), Number(match[2])] : null;
@@ -536,15 +580,17 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
       warning: text('.dungeon-panel .king-warning'), phase: text('.dungeon-panel .king-phase'),
       roster: text('.enemy-roster').replaceAll('\n', ' '),
       dead: !!root.querySelector('[data-testid="death-overlay"]'),
-      hp: ratio(vitals[0]?.innerText ?? ''),
-      faith: ratio(vitals[vitals.length - 1]?.innerText ?? ''),
-      shieldActive: vitals.some(node => node.innerText.includes('Shield')),
+      hp: ratio(text('.health-meter .vital-top strong')),
+      faith: ratio(text('.resource-meter .vital-top strong')),
+      shieldActive: !!root.querySelector('.health-meter .resource-label'),
       potion: ready('[data-testid="use-potion"]'),
       heal: ready('[data-paladin-ability="healingLight"]'),
       shield: ready('[data-paladin-ability="divineShield"]'),
       smite: ready('[data-paladin-ability="smite"]'),
       strike: ready('[data-paladin-ability="holyStrike"]'),
       targets: live.map(button => ({
+        id: button.getAttribute('data-enemy-id')??'',
+        distance: Number(button.getAttribute('data-enemy-distance')),
         king: button.innerText.includes('The Hollow King'),
         regenerating: button.innerText.includes('Regenerating'),
         pressed: button.getAttribute('aria-pressed') === 'true'
@@ -562,7 +608,10 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
         + '; dungeon=' + frame.chamber + '; roster=' + frame.roster
         + '; recent=' + recent.join(' | '));
     }
-    const healthRatio = frame.hp && frame.hp[1]! > 0 ? frame.hp[0]! / frame.hp[1]! : 0;
+    if (!frame.hp || !frame.faith || frame.hp[1]! <= 0 || frame.faith[1]! <= 0) {
+      throw new Error('Missing visible health or Faith meter in crypt combat');
+    }
+    const healthRatio = frame.hp[0]! / frame.hp[1]!;
     const shieldActive = frame.shieldActive;
     const warning = frame.warning;
     const damageWarning = warning !== '' && !warning.includes('Raise the Dead');
@@ -577,10 +626,10 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
       await page.keyboard.press('q');
       action = 'potion';
     }
-    if (healthRatio < 0.82 && frame.heal) {
+    if (healthRatio < 0.82 && frame.heal && (!resumeAttack || healthRatio < 0.55)) {
       await page.keyboard.press('4');
       action += ' heal';
-    } else if (!shieldActive && (damageWarning || healthRatio < 0.85) && frame.shield) {
+    } else if (!shieldActive && (damageWarning || (healthRatio < 0.85 && !resumeAttack)) && frame.shield) {
       await page.keyboard.press('3');
       action += ' shield';
     } else if (!shieldActive && damageWarning && evadedWarning !== warningName
@@ -598,11 +647,16 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
     else if (healthRatio >= 0.85 || shieldActive) focusRegeneratingKing = true;
     const preferKing = focusRegeneratingKing && kings.length > 0
       || !frame.targets.some(target => !target.king);
-    const candidateState = frame.targets.find(target => target.king === preferKing) ?? frame.targets[0];
-    const live = roster.locator('button:not([disabled])');
-    const candidate = preferKing ? live.filter({ hasText: 'The Hollow King' }).first()
-      : live.filter({ hasNotText: 'The Hollow King' }).first();
-    const pressed = candidateState?.pressed ?? null;
+    // Choose an immutable ID from the same HUD frame as the health and
+    // cooldown readings. Selection can change or die during any await; never
+    // perform a second blocking attribute read on a changing selected locator.
+    const candidates=frame.targets.filter(target=>target.king===preferKing&&target.id);
+    const nearest=[...candidates].sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id))[0];
+    const selected=candidates.find(target=>target.pressed);
+    // Finish a nearby threat before chasing a distant selected guard. A
+    // modest distance margin avoids switching between equally close foes.
+    const chosen=selected && (!nearest || selected.distance <= nearest.distance+80) ? selected : nearest;
+    const pressed=chosen?.pressed??null;
     // Keep enough Faith for Healing Light + Divine Shield (27 + 32).
     // Smite and Holy Strike use the actual default slots 6 and 2.
     if (!action && !resumeAttack && Date.now() >= resumeAfter
@@ -622,7 +676,8 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
     recent.push('HP=' + (frame.hp?.join('/') ?? '?') + ', Faith=' + (frame.faith?.join('/') ?? '?')
       + ', shield=' + shieldActive + ', warning=' + warning + ', action=' + action
       + ', regenFocus=' + focusRegeneratingKing + ', resume=' + resumeAttack
-      + ', phase=' + frame.phase);
+      + ', phase=' + frame.phase + ', target=' + (chosen?.id??'none')
+      + ', distance=' + (chosen?.distance??'?') + ', pressed=' + pressed);
     if (recent.length > 20) recent.shift();
     if (frame.roster !== previousRoster) {
       previousRoster = frame.roster;
@@ -634,11 +689,12 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
         + await game.getAttribute('data-player-y') + '; roster='
         + frame.roster + '; dungeon=' + frame.chamber + '; recent=' + recent.join(' | '));
     }
-    if (pressed !== null && Date.now() >= resumeAfter
+    if (chosen && Date.now() >= resumeAfter
       && !(damageWarning && !shieldActive && evadedWarning === warningName)
       && (resumeAttack || !pressed || Date.now() - lastTargetAt > 10_000)) {
       try {
-        await candidate.click({ timeout: 1_500 });
+        // Only the real click may race with a death or summon retirement.
+        await roster.locator('button[data-enemy-id="'+chosen.id+'"]:not([disabled])').click({ timeout: 750 });
         lastTargetAt = Date.now();
         resumeAttack = false;
       } catch (error) {
@@ -732,7 +788,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   // A missing HUD control must fail at the specific action, not consume
   // the entire fifteen-minute playthrough allowance.
   page.setDefaultTimeout(8_000);
-  await page.goto('./');
+  await page.goto('./?population=finite');
   await page.locator('#menu-language').selectOption('en');
   await openCharacterCreation(page);
   await page.getByRole('button', { name: /Paladin/ }).click();
@@ -741,6 +797,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
 
   const game = page.locator('.game-screen');
   const guide = page.getByTestId('onboarding-guide');
+  await expect(game).toHaveAttribute('data-population-mode','finite');
   await expect(guide).toHaveAttribute('data-guide-step', 'warden');
   await page.getByRole('button', { name: 'Speak to the warden' }).click();
   const warden = page.getByRole('dialog', { name: 'Warden Vesna' });
@@ -832,6 +889,12 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await expect(map).toBeVisible();
   // Optional discoveries are permitted when the hero actually passed near
   // them. Record the *discovered set*, not an invalid zero-marker assumption.
+  const sessionBeforeSave=await game.getAttribute('data-world-session');
+  // Disabled controls also include living enemies while a modal pauses the game.
+  // Compare authoritative life flags and identity, independent of pause state.
+  const ordinaryBeforeSave=await page.locator('.enemy-roster button[data-enemy-id^="population-"]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-enemy-id')).sort());
+  const deadBeforeSave=await page.locator('.enemy-roster button[data-enemy-id^="population-"][data-enemy-alive="false"]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-enemy-id')).sort());
+  expect(deadBeforeSave.length).toBeGreaterThanOrEqual(3);
   const optionalBeforeSave = await map.locator('[data-marker-kind="optionalPoi"]')
     .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-map-marker')).sort());
   await map.getByTestId('map-close').click();
@@ -867,9 +930,14 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
 
   await saveFromMenu(page);
   await expect(page.locator('.toast[role="status"]')).toContainText('Hero saved');
-  await page.reload();
+  await returnToMenu(page);
   await continueGame(page);
   await openGuideFromMenu(page);
+  await expect(game).toHaveAttribute('data-world-session',sessionBeforeSave!);
+  const deadAfterResume=await page.locator('.enemy-roster button[data-enemy-id^="population-"][data-enemy-alive="false"]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-enemy-id')).sort());
+  expect(deadAfterResume).toEqual(deadBeforeSave);
+  const ordinaryAfterResume=await page.locator('.enemy-roster button[data-enemy-id^="population-"]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-enemy-id')).sort());
+  expect(ordinaryAfterResume).toEqual(ordinaryBeforeSave);
   await expect(guide.getByTestId('onboarding-xp')).toHaveText(progressBeforeSave);
   await expect(page.locator('.hud-details span')).toHaveText(hudBeforeSave);
   await expect(journalProgress).toHaveText(objectiveBeforeSave);
@@ -883,7 +951,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await inventory.locator('.close-button').click();
   await expect(game).toHaveAttribute('data-zone', 'wilderness');
 
-  // Reloaded map must still reveal only discovered locations. The active
+  // Resumed live map must still reveal only discovered locations. The active
   // story hint cannot accidentally turn future quest markers into spoilers.
   await guide.getByRole('button', { name: 'View discovered map' }).click();
   await expect(map).toBeVisible();
@@ -908,11 +976,9 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   // The journey may legitimately discover optional POIs on the travelled
   // path; only the unexplored region's secrets must remain hidden.
 
-  // A real enemy kill, not crossing a marker, advances this hunt. Finish the
-  // existing pack through the same visible combat roster. Once the last
-  // enemy falls the simulation spawns its actual three-corrupted-boar wave.
-  // The objective cannot advance from ordinary skeleton/wolf/wraith kills.
-  await expect(page.locator('.quest-journal')).toContainText('0/3');
+  // Only the three canonical hunt beasts can advance this objective. They
+  // already exist in the world; no wave timer or unrelated kill is required.
+  await expect(page.locator('.quest-journal')).toContainText(/[0-2]\/3/);
   await timedNaturalStage('boar hunt', () => keepFighting(page, 3, 105_000, 'The Forgotten Graves'));
   await expect(page.locator('.quest-journal')).toContainText('Forgotten Graves');
   await expect(page.locator('.quest-journal')).toContainText('graveyard');
@@ -1068,7 +1134,8 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await expect(dungeonMap.locator('[data-fog="unexplored"]').first()).toBeVisible();
   await dungeonMap.getByTestId('map-close').click();
 
-  // The genuine crypt guardian wave and the three-phase Hollow King battle
+  await expect(page.locator('.enemy-roster button[data-enemy-id]:not([disabled])')).toHaveCount(6);
+  // The genuine crypt guards and the three-phase Hollow King battle
   // must finish before the authoritative quest allows the final report.
   await timedNaturalStage('crypt boss battle', () => clearCryptNaturally(page, 240_000));
   await expect(page.locator('.quest-journal')).toContainText('Report to Vesna');
@@ -1116,6 +1183,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await continueGame(page);
   await openGuideFromMenu(page);
   await expect(game).toHaveAttribute('data-zone', 'wilderness');
+  await expect(game).toHaveAttribute('data-population-mode','finite');
   await expect(page.locator('.quest-journal')).toContainText('Act I complete');
   await expect(page.locator('.quest-journal')).not.toContainText('Report to Vesna');
   await expect(page.locator('.hud-details span')).toHaveText(completedHud);
