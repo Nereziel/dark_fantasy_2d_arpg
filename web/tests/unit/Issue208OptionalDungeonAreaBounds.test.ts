@@ -3,7 +3,9 @@
 // handcrafted interiors are consumer fixtures, not generator acceptance.
 import { describe, expect, it, vi } from 'vitest';
 import { GameSimulation } from '../../src/game/core/GameSimulation';
-import type { GameSnapshot } from '../../src/game/core/types';
+import type { GameSnapshot, Point } from '../../src/game/core/types';
+import type { Obstacle } from '../../src/game/world/navigation';
+import { planOptionalDungeonEntry } from '../../src/game/world/optionalDungeonVisit';
 import { buildWilderness } from '../../src/game/world/wildernessRuntime';
 import { planActIDungeonEntrances } from '../../src/game/world/actIDungeonEntrances';
 
@@ -132,5 +134,36 @@ describe('#208 optional dungeon runtime area geometry', () => {
     expect(outside.player).toMatchObject(entry.returnPosition);
     expect(outside.worldSeed).toBe(inside.worldSeed);
     expect(outside.questLedger).toEqual(inside.questLedger);
+  });
+});
+
+describe('#208 optional dungeon entry uses the owning exterior', () => {
+  // Consumer-only world fixture: keep real feature identities and move the
+  // authored cave anchor, not the entrance resolver or reach validation.
+  function worldAt(width: number, height: number, position: Point, obstacles: Obstacle[] = []) {
+    const base = buildWilderness(42);
+    const layout = { ...base.layout, obstacles };
+    return { ...base, layout, terrain: { ...base.terrain, width, height, layout },
+      features: base.features.map(f => f.id === 'wild.poi.3' ? { ...f, position } : f) };
+  }
+  it('accepts a reachable authored cave entry beyond both legacy edges', () => {
+    const at = { x: 3000, y: 2000 }, world = worldAt(6600, 4200, at);
+    expect(planActIDungeonEntrances(world).find(e => e.id === 'cave')?.position).toEqual(at);
+    const visit = planOptionalDungeonEntry(world, 'cave', { x: 2940, y: 2000, alive: true });
+    expect(visit?.identity).toEqual({ worldSeed: 42, dungeonId: 'cave' });
+    expect(visit?.returnPosition).toEqual(at);
+    expect(visit?.layout.camp).toEqual({ x: 4120, y: 2620 });
+  });
+  it('rejects a near actor outside the owning smaller exterior', () => {
+    const at = { x: 1760, y: 300 }, world = worldAt(1800, 1280, at);
+    expect(planActIDungeonEntrances(world).find(e => e.id === 'cave')?.position).toEqual(at);
+    expect(planOptionalDungeonEntry(world, 'cave', { x: 1810, y: 300, alive: true })).toBeNull();
+  });
+  it('preserves the wall-separated entry rejection in a large exterior', () => {
+    const at = { x: 3000, y: 2000 }, world = worldAt(6600, 4200, at, [
+      { id: 'entry-wall', x: 2965, y: 1980, width: 10, height: 40 }
+    ]);
+    expect(planActIDungeonEntrances(world).find(e => e.id === 'cave')?.position).toEqual(at);
+    expect(planOptionalDungeonEntry(world, 'cave', { x: 2940, y: 2000, alive: true })).toBeNull();
   });
 });
