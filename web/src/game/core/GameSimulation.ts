@@ -48,7 +48,7 @@ import {
   type ActiveEffect, type ActiveEffects, type Cooldowns, type SkillSlot
 } from '../skills/skills';
 import {
-  ENEMY_DEFINITIONS, PACK_SIZE, createPack, createBlightedPack, createCryptPack, validEnemyType, validIntent,
+  ENEMY_DEFINITIONS, PACK_SIZE, createPack, createBlightedPack, createCryptPack, validEnemyType, validIntentInBounds,
   packTypesForWave, enemyArchetype,
   type EnemyIntent, type EnemySnapshot, type EnemyUnit
 } from '../enemies/enemies';
@@ -68,7 +68,7 @@ import { getEnemyArchetype } from '../enemies/archetypeCatalog';
 import { defaultHotbarLayout, validateHotbarLayout } from '../input/hotbarRegistry';
 import { copyBuildPresets, emptyBuildPresets, isBuildPresetIndex, validateBuildPresets,
   type BuildPresetSlots } from '../progression/buildPresets';
-import { ACTOR_RADIUS, WORLD_WIDTH, WORLD_HEIGHT, canOccupy, canApproachAttackDirectly, findAttackApproachPath, findPath, findMovementPath, movementSegmentClear, findPickupPath, hasLineOfSight, moveActor, resolveReachableDestination, type Obstacle } from '../world/navigation';
+import { ACTOR_RADIUS, WORLD_WIDTH, WORLD_HEIGHT, type Obstacle } from '../world/navigation';
 import {
   CAMP, CAMP_RADIUS, CRYPT_GATE, CRYPT_EXIT, CRYPT_BOSS_POSITIONS,
   type WorldLayout
@@ -186,7 +186,7 @@ function cloneUnit(unit: EnemyUnit): EnemyUnit {
       visualTags: [...unit.elite.visualTags] } } : {})
   };
 }
-function validTransientAim(value: unknown): value is SkillAim {
+function validTransientAim(value: unknown, bounds: {width:number;height:number}): value is SkillAim {
   if (!value || typeof value !== 'object') return false;
   const aim = value as Partial<SkillAim>;
   if (aim.mode === 'SELF') return true;
@@ -196,7 +196,7 @@ function validTransientAim(value: unknown): value is SkillAim {
   if (aim.mode === 'AREA' || aim.mode === 'GROUND_POSITION') {
     const point = (aim as { position?: Point }).position;
     return !!point && Number.isFinite(point.x) && Number.isFinite(point.y)
-      && point.x >= 0 && point.y >= 0 && point.x <= 2200 && point.y <= 1400;
+      && point.x >= 0 && point.y >= 0 && point.x <= bounds.width && point.y <= bounds.height;
   }
   if (aim.mode === 'DIRECTION') {
     const point = (aim as { direction?: Point }).direction;
@@ -206,11 +206,12 @@ function validTransientAim(value: unknown): value is SkillAim {
   return false;
 }
 
-function validActor(actor: ActorSnapshot, id: string, obstacles: readonly Obstacle[]): boolean {
+function validActor(actor: ActorSnapshot, id: string, obstacles: readonly Obstacle[],
+  navigation: ReturnType<typeof createInteriorSpatialContext>['navigation']): boolean {
   return !!actor && actor.id === id
     && [actor.x, actor.y, actor.health, actor.maxHealth].every(Number.isFinite)
     && actor.maxHealth > 0 && actor.health >= 0 && actor.health <= actor.maxHealth
-    && canOccupy(actor, ACTOR_RADIUS, obstacles)
+    && navigation.canOccupy(actor, ACTOR_RADIUS, obstacles)
     && actor.alive === (actor.health > 0);
 }
 
@@ -219,7 +220,7 @@ function validActor(actor: ActorSnapshot, id: string, obstacles: readonly Obstac
  * are resolved on fixed ticks; the Phaser scene only visualizes snapshots.
  */
 
-function validWaveBState(s: GameSnapshot): boolean {
+function validWaveBState(s: GameSnapshot, bounds: {width:number;height:number}): boolean {
   if (s.warriorCooldowns !== undefined && (!s.warriorCooldowns ||
     Object.entries(s.warriorCooldowns).some(([id, n]) =>
       !getWarriorAbility(id) || !Number.isFinite(n) || n! < 0 || n! > 360))) return false;
@@ -267,7 +268,7 @@ function validWaveBState(s: GameSnapshot): boolean {
           ? action.slot !== null : !isSkillSlot(action.slot))
       || typeof action.targetId !== 'string' && action.targetId !== null
       || (typeof action.targetId === 'string' && action.targetId.length > 128)
-      || (action.aim !== undefined && !validTransientAim(action.aim))
+      || (action.aim !== undefined && !validTransientAim(action.aim, bounds))
       || timeline.actionId !== (action.kind === 'basic' ? 'basicAttack'
         : action.paladinAbilityId !== undefined
           ? getPaladinAbility(action.paladinAbilityId)?.id
@@ -388,6 +389,9 @@ export class GameSimulation {
   private pendingCryptPropId: string | null = null;
   private regionSpatial = createRegionSpatialContext({width:WORLD_WIDTH,height:WORLD_HEIGHT},CAMP);
   private interiorSpatial = createInteriorSpatialContext({width:WORLD_WIDTH,height:WORLD_HEIGHT});
+  private get areaNavigation() {
+    return (this.zone === 'wilderness' ? this.regionSpatial : this.interiorSpatial).navigation;
+  }
   private worldIndex: ChunkIndex | null = null;
   private worldFacts: WorldFactLedger | null = null;
   private mapWorld: MapWorldInput | null = null;
@@ -820,7 +824,7 @@ export class GameSimulation {
         ||!this.mapDiscovery?.discoveredLandmarkIds.includes(plan.id)
         ||distance(this.player,plan.position)>plan.triggerRadius
         ||!plan.enemySpawns.every(spawn=>
-          canOccupy(spawn.position,ACTOR_RADIUS,this.world.obstacles))
+          this.areaNavigation.canOccupy(spawn.position,ACTOR_RADIUS,this.world.obstacles))
         ||this.groundLoot.length>92)continue;
       this.activeWorldEventId=plan.id;
       for(const [index,spawn] of plan.enemySpawns.entries()) {
@@ -878,7 +882,7 @@ export class GameSimulation {
       const free=this.inventory.findIndex(slot=>slot===null);
       if(free>=0){this.inventory[free]=item;grantedId=item.id;}
       else if(this.groundLoot.length<100
-        && canOccupy(plan.position,0,this.world.obstacles)){
+        && this.areaNavigation.canOccupy(plan.position,0,this.world.obstacles)){
         this.groundLoot.push({id:itemId,x:plan.position.x,y:plan.position.y,item});
         this.events.push({type:'loot',id:itemId});
         grantedId=item.id;
@@ -1031,7 +1035,7 @@ export class GameSimulation {
     const prop = this.cryptInteractables().find(candidate => candidate.id === this.pendingCryptPropId);
     if (!prop) { this.pendingCryptPropId = null; return; }
     if (distance(this.player, prop.position) > prop.reach
-      || (this.optionalVisit && !hasLineOfSight(this.player,prop.position,this.world.obstacles))) return;
+      || (this.optionalVisit && !this.areaNavigation.hasLineOfSight(this.player,prop.position,this.world.obstacles))) return;
     this.pendingCryptPropId = null;
     if (this.optionalVisit) {
       const plan=planOptionalDungeonFeatures(this.optionalVisit.interior,this.optionalVisit.identity.dungeonId);
@@ -1104,7 +1108,7 @@ export class GameSimulation {
   private follow(actor: Point, target: Point, speed: number, dt: number,
     stop = 0, autoRoute = false): void {
     if (actor !== this.player) {
-      moveToward(actor, target, speed, dt, stop, this.world.obstacles);
+      moveToward(actor, target, speed, dt, stop, this.world.obstacles, false, this.areaNavigation);
       return;
     }
     if (this.immobilized) { this.movementSpeed = 0; return; }
@@ -1116,7 +1120,7 @@ export class GameSimulation {
       this.autoFollowPlan = null;
       const left = Math.max(0, distance(actor, target) - stop);
       this.movementSpeed = nextMoveSpeed(this.movementSpeed, speed, left, dt);
-      moveToward(actor, target, this.movementSpeed, dt, stop, this.world.obstacles);
+      moveToward(actor, target, this.movementSpeed, dt, stop, this.world.obstacles, false, this.areaNavigation);
       if (left <= 0.01) this.movementSpeed = 0;
       return;
     }
@@ -1138,7 +1142,7 @@ export class GameSimulation {
       || staleFinal) {
       this.autoFollowPlan = {
         world: this.world, goal: { ...target }, stop,
-        points: findPath(actor, target, ACTOR_RADIUS, this.world.obstacles),
+        points: this.areaNavigation.findPath(actor, target, ACTOR_RADIUS, this.world.obstacles),
         stalledTicks: 0
       };
     }
@@ -1154,7 +1158,7 @@ export class GameSimulation {
     const left = Math.max(0, distance(actor, waypoint) - reach);
     this.movementSpeed = nextMoveSpeed(this.movementSpeed, speed, left, dt);
     const previous = { ...actor };
-    moveToward(actor, waypoint, this.movementSpeed, dt, reach, this.world.obstacles);
+    moveToward(actor, waypoint, this.movementSpeed, dt, reach, this.world.obstacles, false, this.areaNavigation);
     if (plan.points.length > 1 && distance(actor, waypoint) <= 8) {
       plan.points.shift();
     }
@@ -1162,7 +1166,7 @@ export class GameSimulation {
     // regenerate the route from the real position, not the old wall corner.
     if (left > 8 && distance(actor, previous) < 0.05) {
       if (++plan.stalledTicks >= 12) {
-        plan.points = findPath(actor, target, ACTOR_RADIUS, this.world.obstacles);
+        plan.points = this.areaNavigation.findPath(actor, target, ACTOR_RADIUS, this.world.obstacles);
         plan.goal = { ...target };
         plan.stalledTicks = 0;
       }
@@ -1180,7 +1184,7 @@ export class GameSimulation {
     if(left<=0){this.movementSpeed=0;return;}
     this.autoFollowPlan=null;
     this.movementSpeed=Math.min(speed,this.movementSpeed+850*dt);
-    moveToward(this.player,target,this.movementSpeed,dt,stop,this.world.obstacles);
+    moveToward(this.player,target,this.movementSpeed,dt,stop,this.world.obstacles,false,this.areaNavigation);
   }
 
   /** Auto melee attacks can take a short normal-speed step during windup.
@@ -1195,7 +1199,7 @@ export class GameSimulation {
     if(!action||action.targetId!==this.attackTarget||action.timeline.phase!=='windup')return false;
     const target=this.units.find(u=>u.actor.alive&&u.actor.id===action.targetId)?.actor;
     // Never chase through a wall during a committed swing.
-    if(!target||!canApproachAttackDirectly(this.player,target,40,this.world.obstacles))return false;
+    if(!target||!this.areaNavigation.canApproachAttackDirectly(this.player,target,40,this.world.obstacles))return false;
     const haste=getStatusModifiers(this.statusEffects.player).moveSpeed??0;
     const speed=PLAYER_SPEED*(this.currentStats().moveSpeed/100)*Math.max(.25,Math.min(1.6,1+haste));
     this.pursueDirect(target,36,speed,dt);
@@ -1205,7 +1209,7 @@ export class GameSimulation {
   /** Cache only obstructed basic-attack approaches. */
   private followAttackApproach(target: EnemySnapshot, range: number, speed: number, dt: number): void {
     if (this.immobilized) { this.movementSpeed = 0; return; }
-    if (canApproachAttackDirectly(this.player, target, range, this.world.obstacles)) {
+    if (this.areaNavigation.canApproachAttackDirectly(this.player, target, range, this.world.obstacles)) {
       this.attackApproachPlan = null;
       this.pursueDirect(target, Math.max(0,range-4), speed,dt);
       return;
@@ -1216,7 +1220,7 @@ export class GameSimulation {
       || cached.stalledTicks >= 15 || (!cached.points.length && cached.retryTicks >= 30)) {
       this.attackApproachPlan = {
         world: this.world, targetId: target.id, goal: { x: target.x, y: target.y }, range,
-        points: findAttackApproachPath(this.player, target, range, this.world.obstacles),
+        points: this.areaNavigation.findAttackApproachPath(this.player, target, range, this.world.obstacles),
         stalledTicks: 0, retryTicks: 0
       };
     }
@@ -1343,7 +1347,7 @@ export class GameSimulation {
       || this.questStatus('seal_of_rot') !== 'active') return false;
     const marker = this.storyFeatures.find(feature => feature.id === 'act1.evidence_lead');
     return !!marker && distance(this.player, marker.position) <= marker.radius + 18
-      && hasLineOfSight(this.player,marker.position,this.world.obstacles);
+      && this.areaNavigation.hasLineOfSight(this.player,marker.position,this.world.obstacles);
   }
 
   private discoverStoryLocations(): void {
@@ -1398,7 +1402,7 @@ export class GameSimulation {
         continue;
       }
       if (distance(this.player, marker.position) > 320 || (!this.finiteZone && this.wildernessExtraSlots >= 2)
-        || !canOccupy(marker.position, ACTOR_RADIUS, this.world.obstacles)) continue;
+        || !this.areaNavigation.canOccupy(marker.position, ACTOR_RADIUS, this.world.obstacles)) continue;
       const def = getMiniBossDefinition(placement.id);
       const state = createMiniBossState(placement.id, placement.id);
       if (!def || !state) continue;
@@ -1437,7 +1441,7 @@ export class GameSimulation {
       const add = action.add;
       // The planner reserves the ID until the authoritative actor is retired.
       if (this.units.length >= this.dungeonCanonicalCount + 2
-        || !canOccupy(add.position, ACTOR_RADIUS, this.world.obstacles)) {
+        || !this.areaNavigation.canOccupy(add.position, ACTOR_RADIUS, this.world.obstacles)) {
         this.hollowKingAddActors.set(add.id, '');
       } else {
         const base = ENEMY_DEFINITIONS.skeleton;
@@ -1582,7 +1586,7 @@ export class GameSimulation {
         actor.health = hp.health;
       } else if (action.kind === 'summon') {
         if ((this.zone === 'wilderness' ? this.wildernessExtraSlots >= 2 : this.units.length >= this.dungeonCanonicalCount + 2)
-          || !canOccupy(action.point, ACTOR_RADIUS, this.world.obstacles)) continue;
+          || !this.areaNavigation.canOccupy(action.point, ACTOR_RADIUS, this.world.obstacles)) continue;
         const def = ENEMY_DEFINITIONS[action.enemyType];
         this.units.push({
           actor: { id: this.nextEnemySummonId(), type: action.enemyType, level:1,
@@ -1591,7 +1595,7 @@ export class GameSimulation {
           summoned: true, intent: null, cooldown: 0.7, effects: [], abilityCooldowns: {}
         });
       } else if (action.kind === 'move') {
-        const path = findPath(actor, action.point, ACTOR_RADIUS, this.world.obstacles);
+        const path = this.areaNavigation.findPath(actor, action.point, ACTOR_RADIUS, this.world.obstacles);
         if (path.length) this.follow(actor, path[0]!, ENEMY_DEFINITIONS[actor.type].speed, dt, 65);
       }
     }
@@ -1893,7 +1897,7 @@ export class GameSimulation {
       const unit = len > 0.001 ? { x: delta.x / len, y: delta.y / len } : { x: 1, y: 0 };
       const goal = { x: this.player.x + unit.x * 115, y: this.player.y + unit.y * 115 };
       const before = { ...this.player };
-      moveActor(this.player, goal, 115, ACTOR_RADIUS, this.world.obstacles);
+      this.areaNavigation.moveActor(this.player, goal, 115, ACTOR_RADIUS, this.world.obstacles);
       if (distance(before, this.player) < 1) return;
       this.evadeCooldown = 2.5;
       this.warriorPending = null;
@@ -2061,7 +2065,7 @@ export class GameSimulation {
       this.classAction=null;
       this.warriorPending=null;
       const route=distance(this.player,object.position)>object.reach
-        ? findPath(this.player,object.position,ACTOR_RADIUS,this.world.obstacles):[];
+        ? this.areaNavigation.findPath(this.player,object.position,ACTOR_RADIUS,this.world.obstacles):[];
       if(distance(this.player,object.position)>object.reach&&!route.length)return;
       this.movePath=route;
       this.attackTarget=null;
@@ -2209,14 +2213,14 @@ export class GameSimulation {
     if (command.type === 'move') {
       if (!Number.isFinite(command.destination.x) || !Number.isFinite(command.destination.y)) return;
       if (this.holdPosition) return;
-      const target = resolveReachableDestination(
+      const target = this.areaNavigation.resolveReachableDestination(
         this.player, command.destination, ACTOR_RADIUS, this.world.obstacles
       );
       if (!target) return;
       this.warriorPending = null;
       this.warriorAction = null;
       this.classAction = null;
-      const route = findMovementPath(this.player, target, ACTOR_RADIUS, this.world.obstacles);
+      const route = this.areaNavigation.findMovementPath(this.player, target, ACTOR_RADIUS, this.world.obstacles);
       if (!route.length) return;
       this.movePath = route;
       this.attackTarget = null;
@@ -2255,7 +2259,7 @@ export class GameSimulation {
         return;
       }
       this.pickupTarget = { id: loot.id,
-        path: findPickupPath(this.player, loot, PICKUP_RANGE, this.world.obstacles) };
+        path: this.areaNavigation.findPickupPath(this.player, loot, PICKUP_RANGE, this.world.obstacles) };
       this.movePath = [];
       this.attackTarget = null;
       this.pendingSkill = null;
@@ -2771,7 +2775,7 @@ export class GameSimulation {
       const gap = distance(unit.actor, this.player);
       const travel = Math.min(plan.pullDistance, Math.max(0, gap - ACTOR_RADIUS * 2 - 4));
       if (travel > 0) {
-        moveActor(unit.actor, this.player, travel, ACTOR_RADIUS, this.world.obstacles);
+        this.areaNavigation.moveActor(unit.actor, this.player, travel, ACTOR_RADIUS, this.world.obstacles);
       }
     }
     for (const status of plan.statuses) {
@@ -2811,9 +2815,9 @@ export class GameSimulation {
             x: this.player.x + aim.direction.x * travel,
             y: this.player.y + aim.direction.y * travel
           };
-          moveActor(this.player, goal, travel, ACTOR_RADIUS, this.world.obstacles);
+          this.areaNavigation.moveActor(this.player, goal, travel, ACTOR_RADIUS, this.world.obstacles);
         } else if (target) {
-          moveActor(this.player, target.actor,
+          this.areaNavigation.moveActor(this.player, target.actor,
             Math.min(170, Math.max(0, distance(this.player, target.actor) - 52)),
             ACTOR_RADIUS, this.world.obstacles);
         }
@@ -2827,7 +2831,7 @@ export class GameSimulation {
         : hitTarget && distance(this.player, hitTarget.actor) <= (id === 'charge' ? 82 : ability.range) + 0.5
           ? [hitTarget] : [];
       // Basic swings still need line of sight at the actual impact tick.
-      if(id==='basicAttack' && target && !hasLineOfSight(this.player,target.actor,this.world.obstacles))victims.length=0;
+      if(id==='basicAttack' && target && !this.areaNavigation.hasLineOfSight(this.player,target.actor,this.world.obstacles))victims.length=0;
       for (const unit of victims) {
         const power = ability.condition
           && unit.actor.health / unit.actor.maxHealth <= ability.condition.threshold
@@ -3007,12 +3011,12 @@ export class GameSimulation {
       ||!aimCursor||!createRogueTrap('hero',this.rogueNextTrapSequence,
         this.zone,aimCursor,this.world.obstacles)))return;
     if(id==='shadowStep' && (!target
-      ||!planRogueStep(this.player,target.actor,spell.range,this.world.obstacles)))return;
+      ||!planRogueStep(this.player,target.actor,spell.range,this.world.obstacles,this.areaNavigation)))return;
     const plan=planRogueCast(id,{
       energy:this.resource,cooldowns:this.rogueCooldowns,origin:this.player,
       targetId:target?.actor.id??null,targetPosition:target?.actor??null,
       targetAlive:!!target?.actor.alive,
-      targetVisible:!!target&&hasLineOfSight(this.player,target.actor,this.world.obstacles),
+      targetVisible:!!target&&this.areaNavigation.hasLineOfSight(this.player,target.actor,this.world.obstacles),
       cursor:aimCursor??null
     });
     if(!plan.ok)return;
@@ -3050,7 +3054,7 @@ export class GameSimulation {
     if(id==='backstab'&&targetId){
       const enemy=this.units.find(u=>u.actor.alive&&u.actor.id===targetId);
       if(!enemy || distance(this.player,enemy.actor)>skill.range
-        || !hasLineOfSight(this.player,enemy.actor,this.world.obstacles))return;
+        || !this.areaNavigation.hasLineOfSight(this.player,enemy.actor,this.world.obstacles))return;
       const face=enemy.intent
         ?{x:enemy.intent.x-enemy.actor.x,y:enemy.intent.y-enemy.actor.y}
         :{x:this.player.x-enemy.actor.x,y:this.player.y-enemy.actor.y};
@@ -3076,7 +3080,7 @@ export class GameSimulation {
       const enemy=this.units.find(u=>u.actor.alive&&u.actor.id===targetId);
       if(!enemy)return;
       const destination=planRogueStep(this.player,enemy.actor,skill.range,
-        this.world.obstacles);
+        this.world.obstacles,this.areaNavigation);
       if(!destination)return;
       this.player.x=destination.x;this.player.y=destination.y;
       this.movePath=[];this.attackTarget=null;
@@ -3095,7 +3099,7 @@ export class GameSimulation {
     }else if(id==='fanOfKnives'){
       for(const enemy of [...this.aliveEnemies]){
         if(distance(this.player,enemy.actor)>skill.radius
-          ||!hasLineOfSight(this.player,enemy.actor,this.world.obstacles))continue;
+          ||!this.areaNavigation.hasLineOfSight(this.player,enemy.actor,this.world.obstacles))continue;
         const damage=this.applyDamage(skill.power,enemy,'physical');
         if(damage>0&&enemy.actor.alive)
           this.applyCanonicalStatus('enemy','bleeding','hero',4,
@@ -3155,9 +3159,9 @@ export class GameSimulation {
       essence:this.resource,cooldowns:this.necroCooldowns,
       origin:this.player,targetId:target?.actor.id??null,
       targetPosition:target?.actor??null,targetAlive:!!target?.actor.alive,
-      targetVisible:!!(target && hasLineOfSight(this.player,target.actor,this.world.obstacles)),
+      targetVisible:!!(target && this.areaNavigation.hasLineOfSight(this.player,target.actor,this.world.obstacles)),
       corpseAvailable:!!corpse && distance(this.player,corpse) <= spell.range
-        && hasLineOfSight(this.player,corpse,this.world.obstacles),
+        && this.areaNavigation.hasLineOfSight(this.player,corpse,this.world.obstacles),
       cursor:cursor ? {x:cursor.x,y:cursor.y} : null
     });
     if (!plan.ok) return;
@@ -3198,13 +3202,13 @@ export class GameSimulation {
     } else if (id==='corpseExplosion' && aim?.mode==='GROUND_POSITION'){
       const corpse=chooseCorpseToken(this.corpses,this.zone,aim.position,90);
       if(!corpse || distance(this.player,corpse)>spell.range
-        || !hasLineOfSight(this.player,corpse,this.world.obstacles)) return;
+        || !this.areaNavigation.hasLineOfSight(this.player,corpse,this.world.obstacles)) return;
       const remaining=consumeCorpseToken(this.corpses,corpse.enemyId);
       if(!remaining)return;
       this.corpses=[...remaining];
       for(const enemy of [...this.aliveEnemies]){
         if(distance(enemy.actor,corpse)>spell.radius*(1+talents.necroCorpseRadius)
-          || !hasLineOfSight(corpse,enemy.actor,this.world.obstacles))continue;
+          || !this.areaNavigation.hasLineOfSight(corpse,enemy.actor,this.world.obstacles))continue;
         const damage=this.applyDamage(spell.power,enemy,'shadow');
         if(damage>0&&enemy.actor.alive)
           this.applyCanonicalStatus('enemy','poisoned','hero',
@@ -3213,7 +3217,7 @@ export class GameSimulation {
     } else if (id==='bloodDrain' && targetId){
       const target=this.units.find(u=>u.actor.id===targetId&&u.actor.alive);
       if(!target || distance(this.player,target.actor)>spell.range
-        || !hasLineOfSight(this.player,target.actor,this.world.obstacles))return;
+        || !this.areaNavigation.hasLineOfSight(this.player,target.actor,this.world.obstacles))return;
       const damage=this.applyDamage(spell.power,target,'shadow');
       if(damage>0 && this.player.alive)
         this.player.health=resolveHealing(this.player.health,this.player.maxHealth,
@@ -3221,7 +3225,7 @@ export class GameSimulation {
     } else if(id==='curse' && targetId){
       const target=this.units.find(u=>u.actor.id===targetId&&u.actor.alive);
       if(!target || distance(this.player,target.actor)>spell.range
-        || !hasLineOfSight(this.player,target.actor,this.world.obstacles))return;
+        || !this.areaNavigation.hasLineOfSight(this.player,target.actor,this.world.obstacles))return;
       this.applyCanonicalStatus('enemy','cursed','hero',0.25,
         spell.duration*(1+talents.necroCurseDuration),target);
       this.applyCanonicalStatus('enemy','vulnerable','hero',0.12,
@@ -3229,7 +3233,7 @@ export class GameSimulation {
     } else if(id==='deathNova'){
       for(const enemy of [...this.aliveEnemies]){
         if(distance(this.player,enemy.actor)>spell.radius*(1+talents.necroNovaRadius)
-          || !hasLineOfSight(this.player,enemy.actor,this.world.obstacles))continue;
+          || !this.areaNavigation.hasLineOfSight(this.player,enemy.actor,this.world.obstacles))continue;
         const damage=this.applyDamage(spell.power,enemy,'poison');
         if(damage>0&&enemy.actor.alive)
           this.applyCanonicalStatus('enemy','poisoned','hero',4,spell.duration,enemy);
@@ -3259,7 +3263,7 @@ export class GameSimulation {
       soul:this.resource,cooldowns:this.warlockCooldowns,origin:this.player,
       targetId:target?.actor.id??null,targetPosition:target?.actor??null,
       targetAlive:!!target?.actor.alive,
-      targetVisible:!!(target&&hasLineOfSight(this.player,target.actor,this.world.obstacles))
+      targetVisible:!!(target&&this.areaNavigation.hasLineOfSight(this.player,target.actor,this.world.obstacles))
     });
     if(!plan.ok)return;
     this.resource=plan.soulAfter;
@@ -3311,7 +3315,7 @@ export class GameSimulation {
     if(id==='hellfire'){
       for(const enemy of [...this.aliveEnemies]){
         if(distance(this.player,enemy.actor)>spell.radius*(1+talents.warlockHellfireRadius)
-          ||!hasLineOfSight(this.player,enemy.actor,this.world.obstacles))continue;
+          ||!this.areaNavigation.hasLineOfSight(this.player,enemy.actor,this.world.obstacles))continue;
         const dealt=this.applyDamage(spell.power,enemy,'fire');
         if(dealt>0&&enemy.actor.alive)
           this.applyCanonicalStatus('enemy','burning','hero',
@@ -3324,7 +3328,7 @@ export class GameSimulation {
       u.actor.id===targetId&&u.actor.alive):undefined;
     // Impact recheck prevents hits through walls, out of range, or on dead targets.
     if(!target||distance(this.player,target.actor)>spell.range
-      ||!hasLineOfSight(this.player,target.actor,this.world.obstacles))return;
+      ||!this.areaNavigation.hasLineOfSight(this.player,target.actor,this.world.obstacles))return;
     if(id==='shadowBolt'){
       const dealt=this.applyDamage(spell.power*(1+talents.warlockBoltDamage),target,'shadow');
       if(dealt>0&&this.player.alive && talents.warlockBoltLeech>0)
@@ -3390,8 +3394,8 @@ export class GameSimulation {
       cursor: position ?? null, targetId: target?.actor.id ?? null,
       targetPosition: target?.actor ?? null, targetAlive: !!target?.actor.alive,
       destinationWalkable: !!(position && spell.kind === 'mobility'
-        && planMageTeleport(this.player, position, spell.range, this.world.obstacles)),
-      bounds: { width: WORLD_WIDTH, height: WORLD_HEIGHT }
+        && planMageTeleport(this.player, position, spell.range, this.world.obstacles, ACTOR_RADIUS, this.areaNavigation)),
+      bounds: this.areaNavigation.bounds
     });
     if (!plan.ok) return;
     this.resource = plan.manaAfter;
@@ -3458,7 +3462,7 @@ export class GameSimulation {
       if (zone) this.mageZones.push(zone);
     } else if (id === 'teleport' && aim?.mode === 'GROUND_POSITION') {
       const destination = planMageTeleport(this.player, aim.position,
-        spell.range, this.world.obstacles);
+        spell.range, this.world.obstacles, ACTOR_RADIUS, this.areaNavigation);
       if (!destination) return;
       this.player.x = destination.x;
       this.player.y = destination.y;
@@ -3735,7 +3739,7 @@ export class GameSimulation {
         shot.y += (shot.target.y - shot.y) / length * travel;
       }
       shot.remaining -= dt;
-      const blocked = !canOccupy(shot, 3, this.world.obstacles);
+      const blocked = !this.areaNavigation.canOccupy(shot, 3, this.world.obstacles);
       const landed = distance(shot, shot.target) < 3;
       if (!blocked && !landed && shot.remaining > 0) {
         remaining.push(shot);
@@ -3817,7 +3821,7 @@ export class GameSimulation {
         const target = this.units.find(unit =>
           unit.actor.id === action.targetId && unit.actor.alive);
         if (target && distance(this.player, target.actor) <= this.rogueAttackRange() + 10
-          && hasLineOfSight(this.player,target.actor,this.world.obstacles)) {
+          && this.areaNavigation.hasLineOfSight(this.player,target.actor,this.world.obstacles)) {
           this.applyDamage(1, target);
           if (this.classId === 'PALADIN') {
             this.resource = Math.min(this.currentStats().maxResource,this.resource+5);
@@ -3853,7 +3857,7 @@ export class GameSimulation {
     if (skill.kind === 'dash' && aim?.mode === 'DIRECTION') {
       const length = Math.hypot(aim.direction.x, aim.direction.y);
       const dx = aim.direction.x / length, dy = aim.direction.y / length;
-      moveActor(this.player, {
+      this.areaNavigation.moveActor(this.player, {
         x: this.player.x + dx * Math.min(skill.range, 170),
         y: this.player.y + dy * Math.min(skill.range, 170)
       }, Math.min(skill.range, 170), ACTOR_RADIUS, this.world.obstacles);
@@ -4073,7 +4077,7 @@ export class GameSimulation {
     const aggro=territory?Math.min(def.aggro,territory.leashRadius):def.aggro;
     const sameGroup=(other:EnemyUnit)=>!territory||this.finiteWilderness!.combatIndex.get(other.actor.id)===territory;
     const toPlayer = distance(actor, this.player);
-    const lineOfSight = hasLineOfSight(actor, this.player, this.world.obstacles);
+    const lineOfSight = this.areaNavigation.hasLineOfSight(actor, this.player, this.world.obstacles);
     const abilityCooldowns = unit.abilityCooldowns ?? (unit.abilityCooldowns = {});
     const actions = monsterActions(actor.type);
     const ready = (action: MonsterAction): boolean =>
@@ -4081,8 +4085,8 @@ export class GameSimulation {
     const allies = (target?this.units:[]).filter(u => u !== unit && u.actor.alive&&sameGroup(u)
       && (!this.finiteZone || distance(actor,u.actor)<=400)).map(u => ({
       ...u.actor,
-      lineOfSight: hasLineOfSight(actor, u.actor, this.world.obstacles),
-      reachable: findPath(actor, u.actor, ACTOR_RADIUS, this.world.obstacles).length > 0
+      lineOfSight: this.areaNavigation.hasLineOfSight(actor, u.actor, this.world.obstacles),
+      reachable: this.areaNavigation.findPath(actor, u.actor, ACTOR_RADIUS, this.world.obstacles).length > 0
     }));
 
     // Heal first when an ally is critically injured; defensive buffs are secondary.
@@ -4132,7 +4136,7 @@ export class GameSimulation {
       return;
     }
 
-    const travel = target ? findPath(actor, target, ACTOR_RADIUS, this.world.obstacles) : [];
+    const travel = target ? this.areaNavigation.findPath(actor, target, ACTOR_RADIUS, this.world.obstacles) : [];
     const patrol = {
       x: origin.x + (index % 2 === 0 ? 36 : -36),
       y: origin.y + (index === 1 ? 26 : -26)
@@ -4156,10 +4160,10 @@ export class GameSimulation {
       lineOfSight,
       navigation: {
         targetReachable: target === null || travel.length > 0,
-        originReachable: findPath(actor, origin, ACTOR_RADIUS, this.world.obstacles).length > 0,
+        originReachable: this.areaNavigation.findPath(actor, origin, ACTOR_RADIUS, this.world.obstacles).length > 0,
         repositionReachable: true,
         retreatReachable: true,
-        patrolReachable: canOccupy(patrol, ACTOR_RADIUS, this.world.obstacles)
+        patrolReachable: this.areaNavigation.canOccupy(patrol, ACTOR_RADIUS, this.world.obstacles)
       },
       patrolTarget: patrol
     });
@@ -4168,7 +4172,7 @@ export class GameSimulation {
       const ally = this.units.find(u => u.actor.id === decision.targetId && u.actor.alive);
       if (ally && healSkill && ready(healSkill) && unit.cooldown <= 0
         && distance(actor, ally.actor) <= healSkill.range
-        && hasLineOfSight(actor, ally.actor, this.world.obstacles)) {
+        && this.areaNavigation.hasLineOfSight(actor, ally.actor, this.world.obstacles)) {
         const healed = resolveHealing(ally.actor.health, ally.actor.maxHealth, healSkill.damage);
         ally.actor.health = healed.health;
         this.statusEffects.enemies[ally.actor.id] = dispelStatuses(
@@ -4193,8 +4197,8 @@ export class GameSimulation {
     }
     if ('destination' in decision) {
       const dest = decision.destination;
-      if (!canOccupy(dest, ACTOR_RADIUS, this.world.obstacles)) return;
-      const route = findPath(actor, dest, ACTOR_RADIUS, this.world.obstacles);
+      if (!this.areaNavigation.canOccupy(dest, ACTOR_RADIUS, this.world.obstacles)) return;
+      const route = this.areaNavigation.findPath(actor, dest, ACTOR_RADIUS, this.world.obstacles);
       if (!route.length) return;
       const point = route[0]!;
       const slowed = getStatusModifiers(this.statusEffects.enemies[actor.id] ?? []).moveSpeed ?? 0;
@@ -4246,7 +4250,7 @@ export class GameSimulation {
       if (intent.pattern === 'leap') {
         // The optional boss charge requires the entire swept segment to be clear.
         // Other monsters retain their existing landing behavior.
-        if (canOccupy(intent, ACTOR_RADIUS, this.world.obstacles)) {
+        if (this.areaNavigation.canOccupy(intent, ACTOR_RADIUS, this.world.obstacles)) {
           actor.x = intent.x;
           actor.y = intent.y;
         }
@@ -4258,7 +4262,7 @@ export class GameSimulation {
         return;
       }
       const hit = distance(this.player, intent) <= intent.radius
-        && (!special || hasLineOfSight(actor,this.player,this.world.obstacles))
+        && (!special || this.areaNavigation.hasLineOfSight(actor,this.player,this.world.obstacles))
         && (baseDamage <= 0 || this.dealPlayerDamage(baseDamage * (unit.elite?.damageMultiplier ?? 1),
           intent.pattern === 'leap' && !action ? 'poison' : 'physical', actor.id));
       if (hit && action?.statusId && this.player.alive) {
@@ -4273,7 +4277,7 @@ export class GameSimulation {
 
     if (bossAction && unit.cooldown <= 0 && (unit.abilityCooldowns?.[bossAction.id] ?? 0) <= 0
       && distance(actor,this.player) <= bossAction.range
-      && hasLineOfSight(actor,this.player,this.world.obstacles)
+      && this.areaNavigation.hasLineOfSight(actor,this.player,this.world.obstacles)
       && canResolveOptionalDungeonBossAction(bossAction,actor,this.player,this.world.obstacles)) {
       this.beginMonsterAttack(unit,bossAction);
       return;
@@ -4293,7 +4297,7 @@ export class GameSimulation {
         x: actor.x + (actor.x - this.player.x) / dist * speed * dt,
         y: actor.y + (actor.y - this.player.y) / dist * speed * dt
       };
-      moveActor(actor, retreat, speed * dt, ACTOR_RADIUS, this.world.obstacles);
+      this.areaNavigation.moveActor(actor, retreat, speed * dt, ACTOR_RADIUS, this.world.obstacles);
     }
     // Formation spacing prevents all mobs from collapsing into one sprite.
     for (const other of this.units) {
@@ -4304,7 +4308,7 @@ export class GameSimulation {
           x: actor.x + (actor.x - other.actor.x) / delta * 8,
           y: actor.y + (actor.y - other.actor.y) / delta * 8
         };
-        moveActor(actor, retreat, Math.min(8, speed * dt * 0.65), ACTOR_RADIUS, this.world.obstacles);
+        this.areaNavigation.moveActor(actor, retreat, Math.min(8, speed * dt * 0.65), ACTOR_RADIUS, this.world.obstacles);
       }
     }
     if (unit.cooldown > 0 || distance(actor, this.player) > def.attackRange) return;
@@ -4338,12 +4342,12 @@ export class GameSimulation {
     const optional = this.pendingDungeonEntrance;
     if (distance(this.player,this.portalPosition) > (optional || this.optionalVisit ? 72 : 78)) return false;
     if (optional) {
-      if (!hasLineOfSight(this.player,optional.position,this.world.obstacles)) return false;
+      if (!this.areaNavigation.hasLineOfSight(this.player,optional.position,this.world.obstacles)) return false;
       const visit = planOptionalDungeonEntry(buildWilderness(this.world.seed),optional.id,this.player);
       if (!visit) { this.pendingPortal=false; this.pendingDungeonEntrance=null; return false; }
       this.changeZone(visit);
     } else {
-      if (this.optionalVisit && !hasLineOfSight(this.player,this.portalPosition,this.world.obstacles)) return false;
+      if (this.optionalVisit && !this.areaNavigation.hasLineOfSight(this.player,this.portalPosition,this.world.obstacles)) return false;
       this.changeZone();
     }
     return true;
@@ -4590,7 +4594,7 @@ export class GameSimulation {
         this.events.push({ type: 'townInteraction', entryId: entry.id, role: entry.role });
       } else {
         // A resident behind a wall may be within nominal range but not reachable.
-        const reach = townEntry(entry.id) || hasLineOfSight(this.player,entry.position,this.world.obstacles)
+        const reach = townEntry(entry.id) || this.areaNavigation.hasLineOfSight(this.player,entry.position,this.world.obstacles)
           ? Math.max(1, entry.interactionRange - 10) : 1;
         this.follow(this.player, entry.position, speed, dt, reach, true);
       }
@@ -4608,7 +4612,7 @@ export class GameSimulation {
       const prop = this.cryptInteractables().find(p => p.id === this.pendingCryptPropId);
       if (!prop) this.pendingCryptPropId = null;
       else if (distance(this.player, prop.position) <= prop.reach
-        && (!this.optionalVisit || hasLineOfSight(this.player,prop.position,this.world.obstacles))) this.tryInteractCrypt();
+        && (!this.optionalVisit || this.areaNavigation.hasLineOfSight(this.player,prop.position,this.world.obstacles))) this.tryInteractCrypt();
       else this.follow(this.player, prop.position, speed, dt, this.optionalVisit ? 0 : Math.max(6, prop.reach - 12), true);
     } else if(this.pendingEnvironmentId) {
       const object=planEnvironmentInteraction(this.pendingEnvironmentId,
@@ -4635,8 +4639,8 @@ export class GameSimulation {
       else if (target && distance(this.player, target.actor) > WARRIOR_ABILITIES[pending.id].range) {
         if (this.holdPosition || this.immobilized) this.warriorPending = null;
         else {
-          const route = hasLineOfSight(this.player, target.actor, this.world.obstacles)
-            ? [] : findPath(this.player, target.actor, ACTOR_RADIUS, this.world.obstacles);
+          const route = this.areaNavigation.hasLineOfSight(this.player, target.actor, this.world.obstacles)
+            ? [] : this.areaNavigation.findPath(this.player, target.actor, ACTOR_RADIUS, this.world.obstacles);
           if (route.length > 0) this.follow(this.player, route[0]!, speed, dt,
             route.length === 1 ? WARRIOR_ABILITIES[pending.id].range - 4 : 0);
           else this.follow(this.player, target.actor, speed, dt,
@@ -4662,7 +4666,7 @@ export class GameSimulation {
       if (!target) this.attackTarget = null;
       else if (distance(this.player, target.actor) >
         (this.classId === 'WARRIOR' ? Math.min(60, definition.attackRange) : this.rogueAttackRange())
-        || !hasLineOfSight(this.player, target.actor, this.world.obstacles)) {
+        || !this.areaNavigation.hasLineOfSight(this.player, target.actor, this.world.obstacles)) {
         if (!this.holdPosition) {
           const range = this.classId === 'WARRIOR'
             ? Math.min(60, definition.attackRange) : this.rogueAttackRange();
@@ -4705,8 +4709,8 @@ export class GameSimulation {
       this.follow(this.player, point, speed, dt);
       // Never cut a corner simply because the previous waypoint is close.
       // Continue to its exact position until the next swept segment is clear.
-      if (distance(this.player, point) <= 6 &&
-        (this.movePath.length===1||movementSegmentClear(this.player,this.movePath[1]!,this.world.obstacles)))this.movePath.shift();
+      if (distance(this.player, point) <= (this.movePath.length === 1 ? 1 : 6) &&
+        (this.movePath.length===1||this.areaNavigation.movementSegmentClear(this.player,this.movePath[1]!,this.world.obstacles)))this.movePath.shift();
     }
 
     this.discoverStoryLocations();
@@ -4784,7 +4788,7 @@ export class GameSimulation {
         const angle = this.rng.next() * 2 * Math.PI;
         const target = { x: source.actor.x + Math.cos(angle) * entry.radius,
           y: source.actor.y + Math.sin(angle) * entry.radius };
-        if (canOccupy(target, ACTOR_RADIUS, this.world.obstacles)) {
+        if (this.areaNavigation.canOccupy(target, ACTOR_RADIUS, this.world.obstacles)) {
           source.actor.x = target.x;
           source.actor.y = target.y;
         }
@@ -4856,7 +4860,7 @@ export class GameSimulation {
       const offset = offsets[this.zone === 'wilderness'
         ? this.wildernessExtraSlots : this.units.length - this.dungeonCanonicalCount] ?? offsets[0]!;
       const position = { x: unit.actor.x + offset.x, y: unit.actor.y + offset.y };
-      if (!canOccupy(position, ACTOR_RADIUS, this.world.obstacles)) return;
+      if (!this.areaNavigation.canOccupy(position, ACTOR_RADIUS, this.world.obstacles)) return;
       const base = ENEMY_DEFINITIONS.skeleton;
       const health = base.health + Math.max(0, this.level - 1) * 12;
       const id = this.nextEnemySummonId();
@@ -4899,7 +4903,7 @@ export class GameSimulation {
     if(this.classId==='NECROMANCER'
       && unit.actor.type!=='crypt_lord'
       && !isOptionalDungeonBoss(this.optionalVisit?.identity.dungeonId,this.dungeonStage,unit.actor.id)
-      && canOccupy(unit.actor,0,this.world.obstacles))
+      && this.areaNavigation.canOccupy(unit.actor,0,this.world.obstacles))
       this.corpses=[...addCorpseToken(this.corpses,unit.actor.id,
         this.zone,unit.actor)];
     if (unit.actor.id === 'crypt_lord-4' && this.hollowKing
@@ -5284,6 +5288,7 @@ export class GameSimulation {
       || (s.zone !== 'wilderness' && s.zone !== 'crypt')
       || (s.dungeonId !== undefined && (s.zone !== 'crypt' || (s.dungeonId !== 'mine' && s.dungeonId !== 'cave')))) return false;
     const restoredWilderness = buildWilderness(s.worldSeed);
+    const restoredSpatial = createRegionSpatialContext(restoredWilderness.terrain, restoredWilderness.layout.camp);
     let restoredPopulation:ActIWildernessSession|null=null;
     if(s.wildernessPopulation!==undefined){
       if(!s.wildernessPopulation||typeof s.wildernessPopulation.sessionId!=='string'
@@ -5346,7 +5351,7 @@ export class GameSimulation {
           ||u.actor.type!==getMiniBossDefinition(u.actor.id)?.enemyType)return false;
         ids.add(u.actor.id);
       }
-      const bosses=validatedPopulationUnits(a.bosses,a.bosses,restoredWilderness.layout.obstacles);
+      const bosses=validatedPopulationUnits(a.bosses,a.bosses,restoredWilderness.layout.obstacles,undefined,restoredSpatial.navigation);
       if(!bosses||Object.keys(a.miniBossStates).length!==bosses.length)return false;
       for(const u of bosses){
         const state=a.miniBossStates[u.actor.id];
@@ -5364,8 +5369,8 @@ export class GameSimulation {
     if(finiteZone){
       if(s.wave!==0||s.respawnTimer!==0||!Array.isArray(s.enemies))return false;
       const canonical=restoredPopulation!.population.allUnits();
-      const live=validatedPopulationUnits(s.enemies.slice(0,canonicalCount),canonical,restoredWilderness.layout.obstacles);
-      const archive=validatedPopulationUnits(restoredPopulation!.population.snapshot(),canonical,restoredWilderness.layout.obstacles);
+      const live=validatedPopulationUnits(s.enemies.slice(0,canonicalCount),canonical,restoredWilderness.layout.obstacles,undefined,restoredSpatial.navigation);
+      const archive=validatedPopulationUnits(restoredPopulation!.population.snapshot(),canonical,restoredWilderness.layout.obstacles,undefined,restoredSpatial.navigation);
       if(!live||!archive||JSON.stringify(live)!==JSON.stringify(archive))return false;
     }
     const entry = s.dungeonId ? planActIDungeonEntrances(restoredWilderness).find(e => e.id === s.dungeonId) : null;
@@ -5374,7 +5379,8 @@ export class GameSimulation {
     if (!validOptionalDungeonRewardIds(s.optionalDungeonRewardIds ?? [])) return false;
     const restoredCrypt=s.zone==='crypt'&&!restoredVisit?buildCryptWorld(s.worldSeed):null;
     const layout = s.zone === 'crypt' ? (restoredVisit?.layout ?? restoredCrypt!.layout) : restoredWilderness.layout;
-    const restoredSpatial = createRegionSpatialContext(restoredWilderness.terrain, restoredWilderness.layout.camp);
+    const incomingNavigation = s.zone === 'wilderness' ? restoredSpatial.navigation
+      : createInteriorSpatialContext(restoredVisit?.interior ?? restoredCrypt!.dungeon).navigation;
     const restoredIndex = restoredSpatial.chunks.createChunkIndex(restoredWilderness);
     const restoredMapWorld = restoredWilderness ? this.mapInput(restoredWilderness) : null;
     const cryptManifest = layout && (s.zone === 'crypt'
@@ -5499,7 +5505,7 @@ export class GameSimulation {
       || (!s.player.alive && (s.rogueStealthSeconds??0)>0)
       || !validRogueTraps(s.rogueTraps ?? [])
       || (s.rogueTraps??[]).some(t=>t.ownerId!=='hero'
-        || t.zone!==s.zone || !canOccupy(t,ACTOR_RADIUS,layout.obstacles))
+        || t.zone!==s.zone || !incomingNavigation.canOccupy(t,ACTOR_RADIUS,layout.obstacles))
       || (s.rogueNextTrapSequence!==undefined
         && (!Number.isSafeInteger(s.rogueNextTrapSequence)
           || s.rogueNextTrapSequence<1 || s.rogueNextTrapSequence>100000001
@@ -5520,14 +5526,14 @@ export class GameSimulation {
       || (s.classId==='NECROMANCER'
         && (s.summons??[]).some(a=>a.kind==='demon'))
       || (s.summons??[]).some(a=>a.ownerId!=='hero'||a.zone!==s.zone
-        || !canOccupy(a,ACTOR_RADIUS,layout.obstacles)
+        || !incomingNavigation.canOccupy(a,ACTOR_RADIUS,layout.obstacles)
         || !s.player.alive)
       || (s.summons??[]).filter(a=>a.kind==='golem').length>1
       || (s.summons??[]).filter(a=>a.kind==='skeleton').length>4
       || (s.summons??[]).length>5
       // Corpse source may already have been removed by a later wave respawn.
       || (s.corpses??[]).some(c=>c.zone!==s.zone
-        || !canOccupy(c,0,layout.obstacles))
+        || !incomingNavigation.canOccupy(c,0,layout.obstacles))
       || (s.nextSummonSequence!==undefined
         && (!Number.isSafeInteger(s.nextSummonSequence)
           || s.nextSummonSequence<1 || s.nextSummonSequence>100000001
@@ -5570,7 +5576,7 @@ export class GameSimulation {
       || (s.dungeonCleared && (s.zone !== 'crypt' || s.dungeonStage !== 1
         || !Array.isArray(s.enemies)
         || s.enemies.some(unit => unit?.actor?.alive)))
-      || !validActor(s.player, 'hero', layout.obstacles)
+      || !validActor(s.player, 'hero', layout.obstacles, incomingNavigation)
       || !Number.isSafeInteger(s.kills) || s.kills < 0
       || !Number.isSafeInteger(s.wave) || s.wave < 0 || s.wave > 1000000
       || !Number.isSafeInteger(s.level) || s.level < 1 || s.level > MAX_LEVEL
@@ -5624,7 +5630,7 @@ export class GameSimulation {
       || !Number.isFinite(s.evadeCooldown) || s.evadeCooldown < 0 || s.evadeCooldown > 2.5
       || !s.cooldowns || !(['rmb', 'slot1'] as const).every(slot =>
         Number.isFinite(s.cooldowns[slot]) && s.cooldowns[slot] >= 0 && s.cooldowns[slot] <= 360)
-      || !validWaveBState(s)
+      || !validWaveBState(s, incomingNavigation.bounds)
       || !s.effects || !Array.isArray(s.effects.player)
       || s.effects.player.length > 8 || !s.effects.player.every(isActiveEffect)
       || !Array.isArray(s.enemies) || s.enemies.length < canonicalCount
@@ -5664,7 +5670,7 @@ export class GameSimulation {
               ? unit.actor.id : finiteZone
                 ? (/^summon-0-[01]$/.test(unit.actor.id)?unit.actor.id:'')
                 : 'summon-' + s.wave + '-' + index)
-          : unit.actor.type + '-' + (s.wave * PACK_SIZE + index + 1), layout.obstacles)
+          : unit.actor.type + '-' + (s.wave * PACK_SIZE + index + 1), layout.obstacles, incomingNavigation)
         && (unit.elite === undefined || (
           validateEliteSet(unit.elite.modifiers) && unit.elite.modifiers.length > 0
           && Array.isArray(unit.elite.visualTags)
@@ -5674,7 +5680,7 @@ export class GameSimulation {
           && Number.isFinite(unit.elite.speedMultiplier) && unit.elite.speedMultiplier >= 1 && unit.elite.speedMultiplier <= 8
           && Number.isFinite(unit.elite.elapsedSeconds) && unit.elite.elapsedSeconds >= 0 && unit.elite.elapsedSeconds <= 86400
           && typeof unit.elite.deathTriggered === 'boolean'))
-        && validIntent(unit.intent)
+        && validIntentInBounds(unit.intent,incomingNavigation.bounds)
         && (unit.intent?.abilityId === undefined
           || monsterAction(unit.actor.type, unit.intent.abilityId) !== undefined
           || (() => {
@@ -5710,7 +5716,7 @@ export class GameSimulation {
         ...(s.itemFlags !== undefined ? { flags: s.itemFlags } : {}) })
       || !Array.isArray(s.groundLoot) || s.groundLoot.length > 100
       || !s.groundLoot.every(loot => !!loot && typeof loot.id === 'string'
-        && canOccupy(loot, 0, layout.obstacles) && isItem(loot.item))
+        && incomingNavigation.canOccupy(loot, 0, layout.obstacles) && isItem(loot.item))
       || s.resource > applyTalentStats(
         deriveStats(s.classId, s.equipment, s.level),
         s.classId === 'WARRIOR' ? (s.talentRanks ?? {}) : {}
