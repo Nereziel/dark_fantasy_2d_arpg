@@ -18,10 +18,15 @@ test('switches Czech/English in the menu and game without losing the scene', asy
   // Select an actual ordinary actor by stable identity, not a legacy wave's
   // assumed monster species. The generated biome decides the enemy types.
   const target = await nearestOrdinaryEnemy(page);
-  const czech = await target.locator('.roster-label').innerText();
+  await expect(page.locator('.enemy-roster-title')).toHaveText(/^Protivníci · \d+\/\d+\s*$/);
+  const czech = (await target.locator('.roster-label').innerText()).trim();
   await page.locator('#game-language').selectOption('en');
   await expect(page.getByText('Enemies defeated')).toBeVisible();
-  await expect(target.locator('.roster-label')).not.toHaveText(czech);
+  await expect(page.locator('.enemy-roster-title')).toHaveText(/^Enemies · \d+\/\d+\s*$/);
+  // Zombie is correctly identical in both locales. Other ordinary species
+  // have distinct names in the shipped Czech and English dictionaries.
+  if(czech==='Zombie') await expect(target.locator('.roster-label')).toHaveText('Zombie');
+  else await expect(target.locator('.roster-label')).not.toHaveText(czech);
   const english = await target.locator('.roster-label').innerText();
   await target.click();
   await expect(target).toHaveAttribute('aria-pressed', 'true');
@@ -47,7 +52,11 @@ test('creates a Rogue, opens localized inventory, saves and reloads its class', 
   await page.getByRole('button', { name: 'Inventory (I)' }).click();
   await expect(page.getByRole('dialog', { name: 'Inventory & Equipment' })).toBeVisible();
   await expect(page.getByText('Helmet')).toBeVisible();
+  // Background controls must remain inert while a modal owns focus.
+  await expect(page.locator('.game-header')).toHaveAttribute('inert','');
+  await page.getByRole('dialog', { name: 'Inventory & Equipment' }).getByRole('button', { name: 'Close' }).click();
   await page.locator('#game-language').selectOption('cs');
+  await page.locator('[data-quick-action="inventory"]').click();
   await expect(page.getByRole('dialog', { name: 'Inventář a výbava' })).toBeVisible();
   await page.getByRole('button', { name: 'Zavřít' }).click();
   await saveFromMenu(page);
@@ -162,7 +171,9 @@ test('talks to Warden Vesna, accepts the quest and loads its persistent progress
   await page.getByRole('button', { name: 'Speak to the warden' }).click();
   await expect(dialog).toContainText('The fire still protects us');
   await expect(dialog.getByRole('button', { name: 'Accept quest' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Leave' }).click();
   await page.locator('#game-language').selectOption('cs');
+  await page.getByRole('button', { name: 'Promluvit se strážkyní' }).click();
   await expect(page.getByRole('dialog', { name: 'Strážkyně Vesna' })).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Strážkyně Vesna' })).toContainText('Popel u bran');
 });
@@ -257,7 +268,7 @@ test('enters a separate procedurally generated crypt, returns to camp and reload
   await expect(page.locator('canvas[data-renderer="isometric-preview"]')).toHaveAttribute('data-prop-visuals', /"soul-shrine":"shrine"/);
 });
 
-test('opens the derived character sheet, switches locales live, and closes with C or Escape', async ({ page }) => {
+test('opens the derived character sheet in both locales and closes with C or Escape', async ({ page }) => {
   await page.goto('./?view=iso');
   await page.locator('#menu-language').selectOption('en');
   await openCharacterCreation(page);
@@ -270,7 +281,10 @@ test('opens the derived character sheet, switches locales live, and closes with 
   await expect(english).toContainText('Fire resistance');
   await expect(english).toContainText('Maximum health');
   await expect(english).toContainText('Strength');
+  await page.keyboard.press('Escape');
+  await expect(english).toHaveCount(0);
   await page.locator('#game-language').selectOption('cs');
+  await page.locator('[data-quick-action="character"]').click();
   const czech = page.getByRole('dialog', { name: 'Postava a atributy' });
   await expect(czech).toBeVisible();
   await expect(czech).toContainText('Odolnost proti ohni');

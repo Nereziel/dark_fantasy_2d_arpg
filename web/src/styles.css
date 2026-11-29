@@ -332,4 +332,7 @@ html[data-ar-high-contrast="true"] .roster-health {
  .game-hud.compact-dock .hud-actions{gap:4px}
  .game-hud.compact-dock .hud-actions button{border-radius:6px;min-height:46px;height:46px;gap:2px;font-size:1.05rem}
  .game-hud .quick-key{display:none}.game-hud .quick-label{display:block;font-size:.63rem;line-height:1.1;color:#e2cba7}
+ .game-hud .hud-actions button:has(.quick-key.chord){height:auto;min-height:46px;gap:1px}
+ .game-hud .quick-key.chord{display:block;max-width:100%;font-size:.53rem;line-height:1.1;overflow-wrap:anywhere;text-align:center}
+ .game-hud .quick-key.chord + .quick-label{font-size:.60rem}
 }

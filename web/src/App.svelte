@@ -1417,13 +1417,13 @@
           <div class="health-track resource-track"><div class="resource-fill" style:width={`${100 * view.resource / view.stats.maxResource}%`}></div></div></div>
         <div class="hud-actions">
           <button onclick={(event) => openInventory(event.currentTarget)} aria-label={$t('inventory.open')} title={$t('inventory.open')}
-            data-quick-action="inventory"><span aria-hidden="true">▦</span><span class="quick-key">{shortcutHint(controlBindings, 'INVENTORY')}</span><span class="quick-label" aria-hidden="true">{$locale==='cs'?'Inventář':'Inventory'}</span></button>
+            data-quick-action="inventory"><span aria-hidden="true">▦</span><span class="quick-key" class:chord={shortcutHint(controlBindings, 'INVENTORY').includes('+')}>{shortcutHint(controlBindings, 'INVENTORY')}</span><span class="quick-label" aria-hidden="true">{$locale==='cs'?'Inventář':'Inventory'}</span></button>
           <button onclick={(event) => openCharacterSheet(event.currentTarget)} aria-label={$t('character.open')} title={$t('character.open')}
-            data-quick-action="character"><span aria-hidden="true">♙</span><span class="quick-key">{shortcutHint(controlBindings, 'CHARACTER')}</span><span class="quick-label" aria-hidden="true">{$locale==='cs'?'Postava':'Hero'}</span></button>
+            data-quick-action="character"><span aria-hidden="true">♙</span><span class="quick-key" class:chord={shortcutHint(controlBindings, 'CHARACTER').includes('+')}>{shortcutHint(controlBindings, 'CHARACTER')}</span><span class="quick-label" aria-hidden="true">{$locale==='cs'?'Postava':'Hero'}</span></button>
           <button onclick={(event) => openTalents(event.currentTarget)} disabled={!view.player.alive || view.paused}
             aria-label={$t('talents.open') + (view.talentPoints ? ' (' + view.talentPoints + ')' : '')}
             title={$t('talents.open')}
-            data-quick-action="talents"><span aria-hidden="true">✧</span><span class="quick-key">{shortcutHint(controlBindings, 'TALENTS')}</span><span class="quick-label" aria-hidden="true">{$locale==='cs'?'Talenty':'Talents'}</span>
+            data-quick-action="talents"><span aria-hidden="true">✧</span><span class="quick-key" class:chord={shortcutHint(controlBindings, 'TALENTS').includes('+')}>{shortcutHint(controlBindings, 'TALENTS')}</span><span class="quick-label" aria-hidden="true">{$locale==='cs'?'Talenty':'Talents'}</span>
             {#if (view.talentPoints ?? 0) > 0}<span class="quick-notice">{view.talentPoints}</span>{/if}</button>
           <button type="button" disabled={busy || !view.player.alive} onclick={(event)=>togglePause(event.currentTarget)}
             aria-label={$t('menu.system')} title={$t('menu.system')}
