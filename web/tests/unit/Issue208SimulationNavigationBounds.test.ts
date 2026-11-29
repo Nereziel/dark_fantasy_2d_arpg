@@ -523,3 +523,204 @@ describe('#208 Rogue combat uses owning area geometry', () => {
     expect(game.snapshot().enemies[1]!.actor.health).toBe(before.enemies[1]!.actor.health);
   });
 });
+
+
+// WG1d2h: real public commands and restore; no private writes.
+function summonerFight(seed: number, classId: 'NECROMANCER' | 'WARLOCK',
+  center: Point, enemies: Point[] = []): GameSimulation {
+  const game = enterCrypt(seed, classId);
+  const before = game.snapshot();
+  for (const [index, at] of enemies.entries()) {
+    Object.assign(before.enemies[index]!.actor, at);
+    before.enemies[index]!.cooldown = 2;
+  }
+  expect(game.restore({ ...before, player: { ...before.player, ...center } }),
+    'Combat fixture must restore before exercising the skill').toBe(true);
+  game.drainEvents();
+  return game;
+}
+function skeletonAt(at: Point) {
+  return { id: 'summon.hero.1', ownerId: 'hero', kind: 'skeleton' as const,
+    zone: 'crypt' as const, ...at, maxHealth: 74, health: 74, damage: 12,
+    range: 66, speed: 138, remaining: 22, attackTimer: 0, targetId: null };
+}
+function corpseAt(at: Point, enemyId = 'retired-enemy') {
+  return { id: 'corpse.' + enemyId, enemyId, zone: 'crypt' as const, ...at, remaining: 20 };
+}
+function tickUntilSummon(game: GameSimulation): void {
+  for (let i = 0; i < 50 && !game.snapshot().summons?.length; i++) tick(game, 1);
+}
+
+describe('#208 Necromancer and Warlock effects use owning area geometry', () => {
+  it.each([
+    { id: 'bloodDrain', cost: 19, damage: true, statuses: [] },
+    { id: 'curse', cost: 20, damage: false, statuses: ['cursed', 'vulnerable'] },
+    { id: 'deathNova', cost: 32, damage: true, statuses: ['poisoned'] }
+  ] as const)('casts Necromancer $id beyond both legacy edges', ({ id, cost, damage, statuses }) => {
+    const game = summonerFight(1, 'NECROMANCER', { x: 3000, y: 2000 }, [{ x: 3050, y: 2000 }]);
+    const before = game.snapshot(), targetId = before.enemies[0]!.actor.id;
+    game.command({ type: 'necroAbility', id, targetId });
+    expect(game.snapshot().resource).toBe(before.resource - cost);
+    tick(game, 48);
+    const after = game.snapshot();
+    if (damage) expect(after.enemies[0]!.actor.health).toBeLessThan(before.enemies[0]!.actor.health);
+    for (const status of statuses) expect(after.statusEffects?.enemies[targetId]?.some(e => e.id === status)).toBe(true);
+  });
+
+  it.each([
+    { id: 'shadowBolt', cost: 14, damage: true, statuses: [] },
+    { id: 'corruption', cost: 20, damage: false, statuses: ['cursed', 'poisoned'] },
+    { id: 'fear', cost: 24, damage: false, statuses: ['stunned', 'silenced'] },
+    { id: 'hellfire', cost: 32, damage: true, statuses: ['burning'] }
+  ] as const)('casts Warlock $id beyond both legacy edges', ({ id, cost, damage, statuses }) => {
+    const game = summonerFight(1, 'WARLOCK', { x: 3000, y: 2000 }, [{ x: 3050, y: 2000 }]);
+    const before = game.snapshot(), targetId = before.enemies[0]!.actor.id;
+    game.command({ type: 'warlockAbility', id, targetId });
+    expect(game.snapshot().resource).toBe(before.resource - cost);
+    tick(game, 48);
+    const after = game.snapshot();
+    if (damage) expect(after.enemies[0]!.actor.health).toBeLessThan(before.enemies[0]!.actor.health);
+    for (const status of statuses) expect(after.statusEffects?.enemies[targetId]?.some(e => e.id === status)).toBe(true);
+  });
+
+  it.each([
+    { classId: 'NECROMANCER', kind: 'skeleton', cost: 20 },
+    { classId: 'NECROMANCER', kind: 'golem', cost: 37 },
+    { classId: 'WARLOCK', kind: 'demon', cost: 28 }
+  ] as const)('creates the owned $kind in a legal large interior', ({ classId, kind, cost }) => {
+    const game = summonerFight(1, classId, { x: 3000, y: 2000 });
+    const before = game.snapshot();
+    if (kind === 'skeleton') game.command({ type: 'cast', slot: 'slot1' });
+    else if (kind === 'golem') game.command({ type: 'necroAbility', id: 'summonGolem' });
+    else game.command({ type: 'warlockAbility', id: 'demonSummoning' });
+    expect(game.snapshot().resource).toBe(before.resource - cost);
+    expect(game.snapshot().summons).toEqual([]);
+    tickUntilSummon(game);
+    const after = game.snapshot();
+    expect(after.summons).toHaveLength(1);
+    expect(after.summons![0]).toMatchObject({ id: 'summon.hero.1', ownerId: 'hero', kind, zone: 'crypt', x: 2942, y: 2000 });
+    expect(after.nextSummonSequence).toBe(2);
+    tick(game, 1);
+    expect(game.snapshot().summons).toHaveLength(1);
+  });
+
+  it.each([
+    { origin: { x: 1750, y: 500 }, sequence: 3, landing: { x: 1706, y: 544 } },
+    { origin: { x: 200, y: 1240 }, sequence: 8, landing: { x: 142, y: 1240 } }
+  ])('skips out-of-area spawn offsets at a smaller boundary: $origin', ({ origin, sequence, landing }) => {
+    const game = summonerFight(0, 'NECROMANCER', origin);
+    const before = { ...game.snapshot(), nextSummonSequence: sequence };
+    expect(game.restore(before)).toBe(true);
+    game.command({ type: 'cast', slot: 'slot1' });
+    expect(game.snapshot().resource).toBe(before.resource - 20);
+    tickUntilSummon(game);
+    expect(game.snapshot().summons).toHaveLength(1);
+    expect(game.snapshot().summons![0]).toMatchObject({ id: 'summon.hero.' + sequence, ...landing });
+    expect(game.snapshot().nextSummonSequence).toBe(sequence + 1);
+  });
+
+  it('keeps a summon alive and pursuing an enemy across the legacy edge', () => {
+    const game = summonerFight(1, 'NECROMANCER', { x: 2130, y: 300 }, [{ x: 2320, y: 300 }]);
+    const before = game.snapshot(), enemyId = before.enemies[0]!.actor.id;
+    expect(game.restore({ ...before, summons: [skeletonAt({ x: 2180, y: 300 })], nextSummonSequence: 2 })).toBe(true);
+    tick(game, 90);
+    const after = game.snapshot();
+    expect(after.summons).toHaveLength(1);
+    expect(after.summons![0]!.x).toBeGreaterThan(2200);
+    expect(after.summons![0]!.targetId).toBe(enemyId);
+    expect(after.enemies[0]!.actor.health).toBeLessThan(before.enemies[0]!.actor.health);
+    expect(after.summons![0]!.remaining).toBeLessThan(22);
+  });
+
+  it('creates a corpse from a real large-area defeat and consumes it on the explosion hit frame', () => {
+    const center = { x: 3000, y: 2000 };
+    const game = summonerFight(1, 'NECROMANCER', center, [center, { x: 3050, y: 2000 }]);
+    const before = game.snapshot(), enemyId = before.enemies[0]!.actor.id;
+    before.enemies[0]!.actor.health = 1;
+    expect(game.restore(before)).toBe(true);
+    game.command({ type: 'cast', slot: 'rmb', targetId: enemyId });
+    tick(game, 45);
+    const killed = game.snapshot();
+    expect(killed.enemies[0]!.actor.alive).toBe(false);
+    expect(killed.corpses).toHaveLength(1);
+    expect(killed.corpses![0]).toMatchObject({ id: 'corpse.' + enemyId, enemyId, zone: 'crypt', ...center });
+    expect(killed.corpses![0]!.remaining).toBeLessThan(20);
+    game.command({ type: 'necroAbility', id: 'corpseExplosion', position: center });
+    expect(game.snapshot().resource).toBe(killed.resource - 22);
+    tick(game, 38);
+    const exploded = game.snapshot();
+    expect(exploded.corpses?.some(c => c.enemyId === enemyId)).toBe(false);
+    expect(exploded.enemies[1]!.actor.health).toBeLessThan(killed.enemies[1]!.actor.health);
+  });
+
+  it.each([
+    { origin: { x: 1740, y: 300 }, body: { x: 1770, y: 300 }, target: { x: 1810, y: 300 } },
+    { origin: { x: 180, y: 1220 }, body: { x: 180, y: 1250 }, target: { x: 180, y: 1300 } }
+  ])('rejects a ground aim outside smaller bounds before consuming Essence: $target', ({ origin, body, target }) => {
+    const game = summonerFight(0, 'NECROMANCER', origin);
+    const incoming = { ...game.snapshot(), corpses: [corpseAt(body)] };
+    expect(game.restore(incoming)).toBe(true);
+    const before = game.snapshot();
+    game.command({ type: 'necroAbility', id: 'corpseExplosion', position: target });
+    const after = game.snapshot();
+    expect(after.resource).toBe(before.resource);
+    expect(after.necroCooldowns).toEqual(before.necroCooldowns);
+    expect(after.classAction).toBeNull();
+    expect(after.corpses).toEqual(before.corpses);
+  });
+
+  it('restores a large-area summon from a smaller receiving interior and keeps its timer', () => {
+    const center = { x: 3000, y: 2000 };
+    const game = summonerFight(1, 'NECROMANCER', center);
+    const incoming = { ...game.snapshot(), summons: [skeletonAt({ x: 2942, y: 2000 })], nextSummonSequence: 2 };
+    const receiver = enterCrypt(0, 'NECROMANCER');
+    expect(receiver.restore(incoming)).toBe(true);
+    expect(receiver.snapshot().summons).toEqual(incoming.summons);
+    tick(receiver, 1);
+    expect(receiver.snapshot().summons).toHaveLength(1);
+    expect(receiver.snapshot().summons![0]!.remaining).toBeLessThan(22);
+    expect(receiver.snapshot().nextSummonSequence).toBe(2);
+  });
+
+  it('restores a large-area corpse and automatically selects and consumes it', () => {
+    const center = { x: 3000, y: 2000 };
+    const game = summonerFight(1, 'NECROMANCER', center, [{ x: 3050, y: 2000 }]);
+    const incoming = { ...game.snapshot(), corpses: [corpseAt(center)] };
+    const receiver = enterCrypt(0, 'NECROMANCER');
+    expect(receiver.restore(incoming)).toBe(true);
+    expect(receiver.snapshot().corpses).toEqual(incoming.corpses);
+    tick(receiver, 1);
+    expect(receiver.snapshot().corpses).toHaveLength(1);
+    expect(receiver.snapshot().corpses![0]!.remaining).toBeLessThan(20);
+    const before = receiver.snapshot();
+    receiver.command({ type: 'necroAbility', id: 'corpseExplosion' });
+    expect(receiver.snapshot().resource).toBe(before.resource - 22);
+    tick(receiver, 38);
+    expect(receiver.snapshot().corpses).toEqual([]);
+    expect(receiver.snapshot().enemies[0]!.actor.health).toBeLessThan(before.enemies[0]!.actor.health);
+  });
+
+  it.each([
+    { kind: 'summon', at: { x: 1810, y: 300 } },
+    { kind: 'corpse', at: { x: 180, y: 1300 } }
+  ] as const)('rejects an outside-$kind snapshot atomically', ({ kind, at }) => {
+    const incoming = { ...enterCrypt(0, 'NECROMANCER').snapshot(),
+      ...(kind === 'summon' ? { summons: [skeletonAt(at)], nextSummonSequence: 2 } : { corpses: [corpseAt(at)] }) };
+    const receiver = enterCrypt(1, 'NECROMANCER');
+    const before = receiver.snapshot();
+    expect(receiver.restore(incoming)).toBe(false);
+    expect(receiver.snapshot()).toEqual(before);
+    expect(receiver.drainEvents()).toEqual([]);
+  });
+
+  it('preserves the summon line-of-sight wall control', () => {
+    const game = summonerFight(3, 'NECROMANCER', { x: 810, y: 300 }, [{ x: 970, y: 300 }]);
+    const before = game.snapshot();
+    expect(game.restore({ ...before, summons: [skeletonAt({ x: 840, y: 300 })], nextSummonSequence: 2 })).toBe(true);
+    tick(game, 30);
+    const after = game.snapshot();
+    expect(after.summons).toHaveLength(1);
+    expect(after.summons![0]).toMatchObject({ x: 840, y: 300, targetId: null });
+    expect(after.enemies[0]!.actor.health).toBe(before.enemies[0]!.actor.health);
+  });
+});

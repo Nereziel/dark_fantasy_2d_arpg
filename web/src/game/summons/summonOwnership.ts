@@ -4,8 +4,9 @@
  * Stateless, deterministic: no RNG, UI, Phaser or character-save mutation.
  * GPL-3.0-only.
  */
-import { ACTOR_RADIUS, canOccupy, hasLineOfSight, moveActor,
-  type Obstacle } from '../world/navigation';
+import { ACTOR_RADIUS, canOccupy, hasLineOfSight, moveActor, WORLD_WIDTH, WORLD_HEIGHT,
+  type Obstacle, type ZoneBounds, type createZoneNavigation } from '../world/navigation';
+const LEGACY_BOUNDS:ZoneBounds=Object.freeze({width:WORLD_WIDTH,height:WORLD_HEIGHT});
 export type SummonKind = 'skeleton' | 'golem' | 'demon';
 export type SummonZone = 'wilderness' | 'crypt';
 export interface SummonPoint { readonly x:number; readonly y:number }
@@ -48,25 +49,25 @@ const ID=/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,95}$/;
 const ident=(x:unknown):x is string=>typeof x==='string'
   && ID.test(x)&&!['__proto__','prototype','constructor'].includes(x);
 const finite=(x:unknown):x is number=>typeof x==='number'&&Number.isFinite(x);
-const point=(p:unknown):p is SummonPoint=>!!p&&typeof p==='object'
+const point=(p:unknown,bounds:ZoneBounds):p is SummonPoint=>!!p&&typeof p==='object'
   &&finite((p as SummonPoint).x)&&finite((p as SummonPoint).y)
-  &&(p as SummonPoint).x>=0&&(p as SummonPoint).x<=2200
-  &&(p as SummonPoint).y>=0&&(p as SummonPoint).y<=1400;
+  &&(p as SummonPoint).x>=0&&(p as SummonPoint).x<=bounds.width
+  &&(p as SummonPoint).y>=0&&(p as SummonPoint).y<=bounds.height;
 const zone=(v:unknown):v is SummonZone=>v==='wilderness'||v==='crypt';
 const kind=(v:unknown):v is SummonKind=>v==='skeleton'||v==='golem'||v==='demon';
 const dist=(a:SummonPoint,b:SummonPoint)=>Math.hypot(a.x-b.x,a.y-b.y);
-function obstaclesValid(value:unknown):value is readonly Obstacle[]{
+function obstaclesValid(value:unknown,bounds:ZoneBounds):value is readonly Obstacle[]{
   if(!Array.isArray(value)||value.length>600)return false;
   const seen=new Set<string>();
   for(const o of value as Obstacle[]){
-    if(!o||!ident(o.id)||seen.has(o.id)||!point(o)
+    if(!o||!ident(o.id)||seen.has(o.id)||!point(o,bounds)
       ||!finite(o.width)||!finite(o.height)||o.width<=0||o.height<=0
-      ||o.x+o.width>2200||o.y+o.height>1400)return false;
+      ||o.x+o.width>bounds.width||o.y+o.height>bounds.height)return false;
     seen.add(o.id);
   }
   return true;
 }
-export function validOwnedSummons(value:unknown):value is readonly OwnedSummon[]{
+export function validOwnedSummons(value:unknown,bounds:ZoneBounds=LEGACY_BOUNDS):value is readonly OwnedSummon[]{
   if(!Array.isArray(value)||value.length>8)return false;
   const ids=new Set<string>();
   for(const s of value as OwnedSummon[]){
@@ -74,7 +75,7 @@ export function validOwnedSummons(value:unknown):value is readonly OwnedSummon[]
       ||s.id.indexOf('summon.'+s.ownerId+'.')!==0
       ||!/^[1-9][0-9]{0,8}$/.test(s.id.slice(('summon.'+s.ownerId+'.').length))
       ||!zone(s.zone)||!kind(s.kind)
-      ||!point(s)||!finite(s.health)||s.health<=0
+      ||!point(s,bounds)||!finite(s.health)||s.health<=0
       ||!finite(s.maxHealth)||s.maxHealth<s.health||s.maxHealth>100000
       ||!finite(s.damage)||s.damage<0||s.damage>2000
       ||!finite(s.speed)||s.speed<=0||s.speed>400
@@ -86,12 +87,12 @@ export function validOwnedSummons(value:unknown):value is readonly OwnedSummon[]
   }
   return true;
 }
-export function validCorpseTokens(value:unknown):value is readonly CorpseToken[]{
+export function validCorpseTokens(value:unknown,bounds:ZoneBounds=LEGACY_BOUNDS):value is readonly CorpseToken[]{
   if(!Array.isArray(value)||value.length>24)return false;
   const ids=new Set<string>();
   for(const c of value as CorpseToken[]){
     if(!c||!ident(c.enemyId)||c.id!=='corpse.'+c.enemyId
-      ||!zone(c.zone)||!point(c)||!finite(c.remaining)
+      ||!zone(c.zone)||!point(c,bounds)||!finite(c.remaining)
       ||c.remaining<=0||c.remaining>25||ids.has(c.id))return false;
     ids.add(c.id);
   }
@@ -101,17 +102,20 @@ const OFFSETS:readonly SummonPoint[]=[
   {x:0,y:58},{x:-58,y:0},{x:0,y:-58},{x:58,y:0},
   {x:44,y:44},{x:-44,y:44},{x:-44,y:-44},{x:44,y:-44}
 ];
-export function createOwnedSummon(req:SummonSpawn):OwnedSummon|null{
+export function createOwnedSummon(req:SummonSpawn,
+  navigation?:ReturnType<typeof createZoneNavigation>):OwnedSummon|null{
+  const bounds=navigation?.bounds??LEGACY_BOUNDS;
+  const occupy=navigation?.canOccupy??canOccupy;
   if(!req||!ident(req.ownerId)||!kind(req.kind)||!zone(req.zone)
     ||!Number.isSafeInteger(req.sequence)||req.sequence<1||req.sequence>100000000
-    ||!point(req.origin)||!Number.isSafeInteger(req.level)||req.level<1||req.level>100
+    ||!point(req.origin,bounds)||!Number.isSafeInteger(req.level)||req.level<1||req.level>100
     ||!finite(req.spellPower)||req.spellPower<0.1||req.spellPower>8
-    ||!obstaclesValid(req.obstacles)||!canOccupy(req.origin,ACTOR_RADIUS,req.obstacles))
+    ||!obstaclesValid(req.obstacles,bounds)||!occupy(req.origin,ACTOR_RADIUS,req.obstacles))
     return null;
   const start=req.sequence%OFFSETS.length;
   const location=OFFSETS.map((_,i)=>OFFSETS[(start+i)%OFFSETS.length]!)
     .map(d=>({x:req.origin.x+d.x,y:req.origin.y+d.y}))
-    .find(p=>canOccupy(p,ACTOR_RADIUS,req.obstacles));
+    .find(p=>occupy(p,ACTOR_RADIUS,req.obstacles));
   if(!location)return null;
   const heavy=req.kind==='golem',demon=req.kind==='demon';
   const maxHealth=Math.round((heavy?145:demon?95:62)+(req.level-1)*(heavy?16:9)
@@ -126,15 +130,19 @@ export function createOwnedSummon(req:SummonSpawn):OwnedSummon|null{
   };
 }
 /** Only the caller's validated live enemy list can be attacked. */
-export function stepOwnedSummons(input:unknown,ctx:SummonTick):SummonStep|null{
-  if(!validOwnedSummons(input)||!ctx||!finite(ctx.dt)||ctx.dt<=0||ctx.dt>0.1
-    ||!ident(ctx.ownerId)||!point(ctx.ownerPosition)
+export function stepOwnedSummons(input:unknown,ctx:SummonTick,
+  navigation?:ReturnType<typeof createZoneNavigation>):SummonStep|null{
+  const bounds=navigation?.bounds??LEGACY_BOUNDS;
+  const lineOfSight=navigation?.hasLineOfSight??hasLineOfSight;
+  const move=navigation?.moveActor??moveActor;
+  if(!validOwnedSummons(input,bounds)||!ctx||!finite(ctx.dt)||ctx.dt<=0||ctx.dt>0.1
+    ||!ident(ctx.ownerId)||!point(ctx.ownerPosition,bounds)
     ||typeof ctx.ownerAlive!=='boolean'||!zone(ctx.zone)
-    ||!obstaclesValid(ctx.obstacles)||!Array.isArray(ctx.enemies)
+    ||!obstaclesValid(ctx.obstacles,bounds)||!Array.isArray(ctx.enemies)
     ||ctx.enemies.length>256)return null;
   const enemyIds=new Set<string>();
   for(const e of ctx.enemies){
-    if(!e||!ident(e.id)||!point({x:e.x,y:e.y})||typeof e.alive!=='boolean'
+    if(!e||!ident(e.id)||!point({x:e.x,y:e.y},bounds)||typeof e.alive!=='boolean'
       ||enemyIds.has(e.id))return null;
     enemyIds.add(e.id);
   }
@@ -148,48 +156,48 @@ export function stepOwnedSummons(input:unknown,ctx:SummonTick):SummonStep|null{
     // Keep the ally near its owner, never aggro remote undiscovered enemies.
     const possible=ctx.enemies.filter(e=>e.alive&&dist(e,ctx.ownerPosition)<400
       &&dist(e,candidate)<420
-      &&hasLineOfSight(candidate,e,ctx.obstacles))
+      &&lineOfSight(candidate,e,ctx.obstacles))
       .sort((a,b)=>dist(candidate,a)-dist(candidate,b)||a.id.localeCompare(b.id));
     const target=possible[0];
     candidate.targetId=target?.id??null;
     if(target){
       if(dist(candidate,target)>candidate.range){
-        moveActor(candidate,target,candidate.speed*ctx.dt,ACTOR_RADIUS,ctx.obstacles);
+        move(candidate,target,candidate.speed*ctx.dt,ACTOR_RADIUS,ctx.obstacles);
       }else if(candidate.attackTimer<=0){
         hits.push({sourceId:candidate.id,targetId:target.id,power:candidate.damage,
           type:candidate.kind==='demon'?'shadow':'physical'});
         candidate.attackTimer=candidate.kind==='golem'?1.45:0.95;
       }
     }else if(dist(candidate,ctx.ownerPosition)>90){
-      moveActor(candidate,ctx.ownerPosition,candidate.speed*ctx.dt,ACTOR_RADIUS,ctx.obstacles);
+      move(candidate,ctx.ownerPosition,candidate.speed*ctx.dt,ACTOR_RADIUS,ctx.obstacles);
     }
     summons.push(candidate);
   }
   return {summons,hits};
 }
 export function addCorpseToken(tokens:readonly CorpseToken[],
-  enemyId:unknown,bodyZone:unknown,position:unknown):readonly CorpseToken[]{
-  if(!validCorpseTokens(tokens)||!ident(enemyId)||!zone(bodyZone)||!point(position)
+  enemyId:unknown,bodyZone:unknown,position:unknown,bounds:ZoneBounds=LEGACY_BOUNDS):readonly CorpseToken[]{
+  if(!validCorpseTokens(tokens,bounds)||!ident(enemyId)||!zone(bodyZone)||!point(position,bounds)
     ||tokens.some(c=>c.enemyId===enemyId))return tokens;
   const next:CorpseToken={id:'corpse.'+enemyId,enemyId,
     zone:bodyZone,x:position.x,y:position.y,remaining:20};
   return [...tokens.slice(-23),next];
 }
-export function stepCorpseTokens(tokens:unknown,dt:unknown):readonly CorpseToken[]|null{
-  if(!validCorpseTokens(tokens)||!finite(dt)||dt<0||dt>30)return null;
+export function stepCorpseTokens(tokens:unknown,dt:unknown,bounds:ZoneBounds=LEGACY_BOUNDS):readonly CorpseToken[]|null{
+  if(!validCorpseTokens(tokens,bounds)||!finite(dt)||dt<0||dt>30)return null;
   return tokens.map(c=>({...c,remaining:c.remaining-dt}))
     .filter(c=>c.remaining>0);
 }
 export function chooseCorpseToken(tokens:unknown,bodyZone:unknown,
-  center:unknown,range:unknown):CorpseToken|null{
-  if(!validCorpseTokens(tokens)||!zone(bodyZone)||!point(center)||!finite(range)
+  center:unknown,range:unknown,bounds:ZoneBounds=LEGACY_BOUNDS):CorpseToken|null{
+  if(!validCorpseTokens(tokens,bounds)||!zone(bodyZone)||!point(center,bounds)||!finite(range)
     ||range<=0||range>650)return null;
   const candidates=tokens.filter(c=>c.zone===bodyZone&&dist(c,center)<=range)
     .sort((a,b)=>dist(a,center)-dist(b,center)||a.id.localeCompare(b.id));
   return candidates[0]?{...candidates[0]}:null;
 }
-export function consumeCorpseToken(tokens:unknown,enemyId:unknown):readonly CorpseToken[]|null{
-  if(!validCorpseTokens(tokens)||!ident(enemyId)
+export function consumeCorpseToken(tokens:unknown,enemyId:unknown,bounds:ZoneBounds=LEGACY_BOUNDS):readonly CorpseToken[]|null{
+  if(!validCorpseTokens(tokens,bounds)||!ident(enemyId)
     ||!tokens.some(c=>c.enemyId===enemyId))return null;
   return tokens.filter(c=>c.enemyId!==enemyId);
 }

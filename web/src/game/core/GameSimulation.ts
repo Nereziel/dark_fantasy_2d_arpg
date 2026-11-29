@@ -2987,7 +2987,7 @@ export class GameSimulation {
       spellPower: (1 + this.currentStats().intelligence / 90)
         * (1 + (kind === 'golem' ? talents.necroGolemPower : talents.necroSkeletonPower)),
       obstacles: this.world.obstacles
-    });
+    },this.areaNavigation);
     if (!next) return false;
     const endurance = 1 + talents.necroSummonHealth;
     this.summons.push({ ...next,
@@ -3162,14 +3162,14 @@ export class GameSimulation {
         sequence:this.nextSummonSequence,origin:this.player,
         level:this.level,spellPower:1+this.currentStats().intelligence/90,
         obstacles:this.world.obstacles
-      }))) return;
+      },this.areaNavigation))) return;
     const target = targetId
       ? this.units.find(u => u.actor.id === targetId && u.actor.alive)
       : this.focusedUnit.actor.alive ? this.focusedUnit : undefined;
     const cursor = position ?? (id === 'corpseExplosion'
-      ? chooseCorpseToken(this.corpses,this.zone,this.player,300) ?? null : null);
+      ? chooseCorpseToken(this.corpses,this.zone,this.player,300,this.areaNavigation.bounds) ?? null : null);
     const corpse = id === 'corpseExplosion' && cursor
-      ? chooseCorpseToken(this.corpses,this.zone,cursor,90) : null;
+      ? chooseCorpseToken(this.corpses,this.zone,cursor,90,this.areaNavigation.bounds) : null;
     const plan = planNecroCast(id, {
       essence:this.resource,cooldowns:this.necroCooldowns,
       origin:this.player,targetId:target?.actor.id??null,
@@ -3178,7 +3178,7 @@ export class GameSimulation {
       corpseAvailable:!!corpse && distance(this.player,corpse) <= spell.range
         && this.areaNavigation.hasLineOfSight(this.player,corpse,this.world.obstacles),
       cursor:cursor ? {x:cursor.x,y:cursor.y} : null
-    });
+    },this.areaNavigation.bounds);
     if (!plan.ok) return;
     this.resource=plan.essenceAfter;
     this.necroCooldowns=plan.cooldowns;
@@ -3215,10 +3215,10 @@ export class GameSimulation {
     if (id==='summonGolem'){
       this.spawnNecroAlly('golem');
     } else if (id==='corpseExplosion' && aim?.mode==='GROUND_POSITION'){
-      const corpse=chooseCorpseToken(this.corpses,this.zone,aim.position,90);
+      const corpse=chooseCorpseToken(this.corpses,this.zone,aim.position,90,this.areaNavigation.bounds);
       if(!corpse || distance(this.player,corpse)>spell.range
         || !this.areaNavigation.hasLineOfSight(this.player,corpse,this.world.obstacles)) return;
-      const remaining=consumeCorpseToken(this.corpses,corpse.enemyId);
+      const remaining=consumeCorpseToken(this.corpses,corpse.enemyId,this.areaNavigation.bounds);
       if(!remaining)return;
       this.corpses=[...remaining];
       for(const enemy of [...this.aliveEnemies]){
@@ -3270,7 +3270,7 @@ export class GameSimulation {
         sequence:this.nextSummonSequence,origin:this.player,
         level:this.level,spellPower:1+this.currentStats().intelligence/90,
         obstacles:this.world.obstacles
-      })))return;
+      },this.areaNavigation)))return;
     const target=targetId
       ? this.units.find(u=>u.actor.id===targetId&&u.actor.alive)
       : this.focusedUnit.actor.alive?this.focusedUnit:undefined;
@@ -3279,7 +3279,7 @@ export class GameSimulation {
       targetId:target?.actor.id??null,targetPosition:target?.actor??null,
       targetAlive:!!target?.actor.alive,
       targetVisible:!!(target&&this.areaNavigation.hasLineOfSight(this.player,target.actor,this.world.obstacles))
-    });
+    },this.areaNavigation.bounds);
     if(!plan.ok)return;
     this.resource=plan.soulAfter;
     this.warlockCooldowns=plan.cooldowns;
@@ -3317,7 +3317,7 @@ export class GameSimulation {
         level:this.level,spellPower:(1+this.currentStats().intelligence/90)
           *(1+talents.warlockDemonPower),
         obstacles:this.world.obstacles
-      });
+      },this.areaNavigation);
       if(demon){
         const endurance=1+talents.warlockDemonHealth;
         this.summons.push({...demon,
@@ -3374,7 +3374,7 @@ export class GameSimulation {
         : this.units.map(u=>({
           id:u.actor.id,x:u.actor.x,y:u.actor.y,alive:u.actor.alive
         })),obstacles:this.world.obstacles
-    });
+    },this.areaNavigation);
     if(!result){this.summons=[];return;}
     this.summons=[...result.summons];
     for(const hit of result.hits){
@@ -3545,7 +3545,7 @@ export class GameSimulation {
       || !createOwnedSummon({ownerId:this.player.id,kind:'skeleton',
         zone:this.zone,sequence:this.nextSummonSequence,origin:this.player,
         level:this.level,spellPower:1+this.currentStats().intelligence/90,
-        obstacles:this.world.obstacles})))return;
+        obstacles:this.world.obstacles},this.areaNavigation)))return;
     if (this.classId === 'WARRIOR') {
       const targetId = aim?.mode === 'TARGET_ENTITY' ? aim.targetId
         : this.focusedUnit.actor.alive ? this.focusedUnit.actor.id : null;
@@ -4492,7 +4492,7 @@ export class GameSimulation {
     this.rogueCooldowns=advanceRogueCooldowns(this.rogueCooldowns,dt)??{};
     this.rogueStealthSeconds=Math.max(0,this.rogueStealthSeconds-dt);
     this.tickRogueTraps(dt);
-    this.corpses=[...(stepCorpseTokens(this.corpses,dt)??[])];
+    this.corpses=[...(stepCorpseTokens(this.corpses,dt,this.areaNavigation.bounds)??[])];
     this.tickOwnedSummons(dt);
     this.warriorCooldowns.cleave = this.cooldowns.rmb;
     this.warriorCooldowns.charge = this.cooldowns.slot1;
@@ -4920,7 +4920,7 @@ export class GameSimulation {
       && !isOptionalDungeonBoss(this.optionalVisit?.identity.dungeonId,this.dungeonStage,unit.actor.id)
       && this.areaNavigation.canOccupy(unit.actor,0,this.world.obstacles))
       this.corpses=[...addCorpseToken(this.corpses,unit.actor.id,
-        this.zone,unit.actor)];
+        this.zone,unit.actor,this.areaNavigation.bounds)];
     if (unit.actor.id === 'crypt_lord-4' && this.hollowKing
       && !this.hollowKing.deathEmitted) {
       const state = this.hollowKing;
@@ -5531,8 +5531,8 @@ export class GameSimulation {
       || !validNecroCooldowns(s.necroCooldowns ?? {})
       || (s.classId!=='NECROMANCER'
         && Object.keys(s.necroCooldowns ?? {}).length>0)
-      || !validOwnedSummons(s.summons ?? [])
-      || !validCorpseTokens(s.corpses ?? [])
+      || !validOwnedSummons(s.summons ?? [],incomingNavigation.bounds)
+      || !validCorpseTokens(s.corpses ?? [],incomingNavigation.bounds)
       || (s.classId!=='NECROMANCER' && (s.corpses?.length??0)>0)
       || (s.classId!=='NECROMANCER' && s.classId!=='WARLOCK'
         && (s.summons?.length??0)>0)
