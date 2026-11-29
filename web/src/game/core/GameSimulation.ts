@@ -1129,6 +1129,9 @@ export class GameSimulation {
     // Direct movement with collision sliding alone can pin the hero against
     // a convex corner indefinitely. Reuse a deterministic, clearance-aware
     // route until its target or the active world changes; never A* each tick.
+    const navigation = this.areaNavigation;
+    const obstacles = this.world.obstacles;
+    const clearTo = (point: Point) => navigation.movementSegmentClear(actor, point, obstacles);
     const cached = this.autoFollowPlan;
     // Auto-attacks and mobile enemies continuously move their aim point.
     // A cached final waypoint must never leave the hero just outside attack
@@ -1142,14 +1145,15 @@ export class GameSimulation {
       || staleFinal) {
       this.autoFollowPlan = {
         world: this.world, goal: { ...target }, stop,
-        points: this.areaNavigation.findPath(actor, target, ACTOR_RADIUS, this.world.obstacles),
+        points: navigation.findMovementPath(actor, target, ACTOR_RADIUS, obstacles),
         stalledTicks: 0
       };
     }
     const plan = this.autoFollowPlan!;
-    // The final leg respects the interaction range; intermediate legs must
-    // actually reach their turning point before heading through a doorway.
-    while (plan.points.length > 1 && distance(actor, plan.points[0]!) <= 8) {
+    // Only retire a nearby turning point when the next swept segment is
+    // clear from the real actor position. Otherwise reach the corner exactly.
+    while (plan.points.length > 1 && distance(actor, plan.points[0]!) <= 8
+      && clearTo(plan.points[1]!)) {
       plan.points.shift();
     }
     const waypoint = plan.points[0];
@@ -1158,15 +1162,26 @@ export class GameSimulation {
     const left = Math.max(0, distance(actor, waypoint) - reach);
     this.movementSpeed = nextMoveSpeed(this.movementSpeed, speed, left, dt);
     const previous = { ...actor };
-    moveToward(actor, waypoint, this.movementSpeed, dt, reach, this.world.obstacles, false, this.areaNavigation);
-    if (plan.points.length > 1 && distance(actor, waypoint) <= 8) {
+    const amount = Math.min(this.movementSpeed * dt, left);
+    if (amount > 0 && clearTo(waypoint)) {
+      if (reach === 0 && amount >= left) {
+        // Avoid stopping infinitesimally short of a tangent corner. This is
+        // exact arrival inside the normal per-tick budget, not a teleport.
+        actor.x = waypoint.x;
+        actor.y = waypoint.y;
+      } else {
+        navigation.moveActor(actor, waypoint, amount, ACTOR_RADIUS, obstacles);
+      }
+    }
+    if (plan.points.length > 1 && distance(actor, waypoint) <= 8
+      && clearTo(plan.points[1]!)) {
       plan.points.shift();
     }
-    // If a dynamic actor or a collision keeps the current waypoint blocked,
-    // regenerate the route from the real position, not the old wall corner.
-    if (left > 8 && distance(actor, previous) < 0.05) {
+    // Replan even near a blocked turning point, using the actual position
+    // and the same swept-path contract instead of repeating a coarse route.
+    if ((left > 0 || plan.points.length > 1) && distance(actor, previous) < 0.05) {
       if (++plan.stalledTicks >= 12) {
-        plan.points = this.areaNavigation.findPath(actor, target, ACTOR_RADIUS, this.world.obstacles);
+        plan.points = navigation.findMovementPath(actor, target, ACTOR_RADIUS, obstacles);
         plan.goal = { ...target };
         plan.stalledTicks = 0;
       }
