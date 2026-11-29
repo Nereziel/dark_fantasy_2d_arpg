@@ -52,8 +52,9 @@ export function optionalDungeonBossAction(id:OptionalDungeonId|undefined,stage:S
 }
 
 /** A charge cannot cross a wall even when the locked destination is free. */
-export function canResolveOptionalDungeonBossAction(action:MonsterAction,from:Point,to:Point,obstacles:readonly Obstacle[]):boolean{
+export function canResolveOptionalDungeonBossAction(action:MonsterAction,from:Point,to:Point,obstacles:readonly Obstacle[],
+  segmentClear:typeof movementSegmentClear=movementSegmentClear):boolean{
   const distance=Math.hypot(to.x-from.x,to.y-from.y);
   if(!Number.isFinite(distance)||distance>action.range+0.5)return false;
-  return action.id!=='deepBoarCharge'||movementSegmentClear(from,to,obstacles);
+  return action.id!=='deepBoarCharge'||segmentClear(from,to,obstacles);
 }

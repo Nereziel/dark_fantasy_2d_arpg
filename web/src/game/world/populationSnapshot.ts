@@ -1,9 +1,9 @@
 // MIT — #207 B2b2c. Validate complete canonical population before mutation.
-import {ENEMY_DEFINITIONS,validIntent,type EnemyUnit} from '../enemies/enemies';
+import {ENEMY_DEFINITIONS,validIntent,validIntentInBounds,type EnemyUnit} from '../enemies/enemies';
 import {monsterAction} from '../enemies/monsterRuntime';
 import {validateEliteSet} from '../enemies/eliteModifiers';
 import {isActiveEffect} from '../skills/skills';
-import {ACTOR_RADIUS,canOccupy,type Obstacle} from './navigation';
+import {ACTOR_RADIUS,canOccupy,type createZoneNavigation,type Obstacle} from './navigation';
 
 export interface PopulationSnapshot {
   seed:number;
@@ -15,7 +15,8 @@ export interface PopulationSnapshot {
  * No partial roster, duplicate, foreign actor or summoned actor may be restored.
  * Return detached records in canonical order, or reject the whole input. */
 export function validatedPopulationUnits(raw:unknown,canonical:readonly EnemyUnit[],
-  obstacles:readonly Obstacle[], extraAbility:(u:EnemyUnit,id:string)=>boolean=()=>false):EnemyUnit[]|null{
+  obstacles:readonly Obstacle[], extraAbility:(u:EnemyUnit,id:string)=>boolean=()=>false,
+  navigation?:ReturnType<typeof createZoneNavigation>):EnemyUnit[]|null{
   if(!Array.isArray(raw)||raw.length!==canonical.length)return null;
   const expected=new Map(canonical.map(u=>[u.actor.id,u.actor.type]));
   const seen=new Map<string,EnemyUnit>();
@@ -28,8 +29,8 @@ export function validatedPopulationUnits(raw:unknown,canonical:readonly EnemyUni
       ||!Number.isSafeInteger(a.level)||a.level!<1||a.level!>100
       ||![a.x,a.y,a.health,a.maxHealth].every(Number.isFinite)
       ||a.maxHealth<=0||a.health<0||a.health>a.maxHealth
-      ||a.alive!==(a.health>0)||!canOccupy(a,ACTOR_RADIUS,obstacles)
-      ||!validIntent(u.intent)
+      ||a.alive!==(a.health>0)||!(navigation?.canOccupy??canOccupy)(a,ACTOR_RADIUS,obstacles)
+      ||!(navigation?validIntentInBounds(u.intent,navigation.bounds):validIntent(u.intent))
       ||(u.intent!==null&&(u.intent.abilityId!==undefined
         ? !monsterAction(a.type,u.intent.abilityId)&&!extraAbility(u,u.intent.abilityId)
         : u.intent.pattern!==ENEMY_DEFINITIONS[a.type].attack))

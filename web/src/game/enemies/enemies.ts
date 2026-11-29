@@ -1,4 +1,5 @@
 import type { ActorSnapshot, Point } from '../core/types';
+import { WORLD_WIDTH, WORLD_HEIGHT, type ZoneBounds } from '../world/navigation';
 import type { ActiveEffect } from '../skills/skills';
 import { UNDEAD_BEAST_MONSTERS, getUndeadBeastMonster, type UndeadBeastMonsterId } from './families/undeadBeasts';
 import { BANDIT_CULTIST_MONSTERS, getBanditCultistMonster, type BanditCultistMonsterId } from './families/banditsCultists';
@@ -226,14 +227,18 @@ export function validEnemyType(value: unknown): value is EnemyType {
   return typeof value === 'string' && Object.hasOwn(ENEMY_DEFINITIONS, value);
 }
 export function validIntent(value: unknown): value is EnemyIntent | null {
+  return validIntentInBounds(value, { width: WORLD_WIDTH, height: WORLD_HEIGHT });
+}
+/** Bounds come from the owning area's validated navigation context. */
+export function validIntentInBounds(value: unknown, bounds: ZoneBounds): value is EnemyIntent | null {
   if (value === null) return true;
   if (!value || typeof value !== 'object') return false;
   const intent = value as Partial<EnemyIntent>;
   return ['bolt', 'sweep', 'leap'].includes(String(intent.pattern))
     && [intent.x, intent.y, intent.radius, intent.remaining, intent.total]
       .every(x => typeof x === 'number' && Number.isFinite(x))
-    && intent.x! >= 0 && intent.x! <= 2200
-    && intent.y! >= 0 && intent.y! <= 1400
+    && intent.x! >= 0 && intent.x! <= bounds.width
+    && intent.y! >= 0 && intent.y! <= bounds.height
     && intent.radius! >= 1 && intent.radius! <= 300
     && intent.remaining! > 0 && intent.remaining! <= 5
     && intent.total! >= intent.remaining! && intent.total! <= 5

@@ -3,7 +3,7 @@
 import {ACT_I_DUNGEON_IDS,buildActIDungeonInterior,dungeonInteriorSeed,type ActIDungeonId} from './actIDungeonEntrances';
 import {buildCryptWorld,CRYPT_RUNTIME_BOSS_POSITIONS} from './dungeonRuntime';
 import type {WorldLayout} from './generator';
-import {ACTOR_RADIUS,canOccupy,findPath} from './navigation';
+import {ACTOR_RADIUS,createZoneNavigation,type ZoneBounds} from './navigation';
 import {createCryptPack,type EnemyUnit} from '../enemies/enemies';
 import {validatedPopulationUnits} from './populationSnapshot';
 import {createOptionalDungeonPack,optionalDungeonBossAction,canResolveOptionalDungeonBossAction} from '../enemies/optionalDungeonEncounters';
@@ -13,6 +13,7 @@ export interface DungeonPopulationPlan {
   readonly interiorSeed:number;
   readonly dungeonId:ActIDungeonId;
   readonly layout:WorldLayout;
+  readonly bounds:ZoneBounds;
   /** Compatibility IDs and roles are retained for existing reward/boss rules.
    * These are spatial encounter groups, not spawning waves. */
   readonly guards:readonly EnemyUnit[];
@@ -24,6 +25,7 @@ export function planDungeonPopulation(seed:number,id:ActIDungeonId,level:number)
   if(!Number.isSafeInteger(level)||level<1||level>100)throw new RangeError('Invalid dungeon population level');
   const crypt=id==='crypt'?buildCryptWorld(seed):null;
   const interior=crypt?.dungeon??buildActIDungeonInterior(seed,id);
+  const navigation=createZoneNavigation(interior);
   const combat=interior.encounterSpawns.find(s=>s.kind==='combat');
   const elite=interior.encounterSpawns.find(s=>s.kind==='elite');
   const event=interior.rooms.find(r=>r.type==='event');
@@ -42,10 +44,10 @@ export function planDungeonPopulation(seed:number,id:ActIDungeonId,level:number)
     :createOptionalDungeonPack(id,1,level,bossPositions);
   const units=[...guards,...bossGroup];
   if(new Set(units.map(u=>u.actor.id)).size!==units.length||units.some(u=>
-    !canOccupy(u.actor,ACTOR_RADIUS,layout.obstacles)
-    ||findPath(layout.camp,u.actor,ACTOR_RADIUS,layout.obstacles).length===0))
+    !navigation.canOccupy(u.actor,ACTOR_RADIUS,layout.obstacles)
+    ||navigation.findPath(layout.camp,u.actor,ACTOR_RADIUS,layout.obstacles).length===0))
     throw new RangeError('Unsafe dungeon population');
-  return {worldSeed:seed,interiorSeed,dungeonId:id,layout,guards,bossGroup};
+  return {worldSeed:seed,interiorSeed,dungeonId:id,layout,bounds:navigation.bounds,guards,bossGroup};
 }
 
 /** One owner per world instance. Dungeon ID scopes existing actor IDs, so a
@@ -67,13 +69,14 @@ export class ActIDungeonPopulation {
     const plan=this.rosters.get(id);
     if(!plan)return false;
     const live=this.units(id);
+    const navigation=createZoneNavigation(plan.bounds);
     const next=validatedPopulationUnits(raw,live,plan.layout.obstacles,(u,ability)=>{
       const action=optionalDungeonBossAction(id==='crypt'?undefined:id,1,u.actor.id);
       if(!action||action.id!==ability)return false;
       if(u.intent?.abilityId!==ability)return true;
       return u.intent.pattern===action.attack&&u.intent.radius===action.areaRadius
-        &&u.intent.total===action.windup&&canResolveOptionalDungeonBossAction(action,u.actor,u.intent,plan.layout.obstacles);
-    });
+        &&u.intent.total===action.windup&&canResolveOptionalDungeonBossAction(action,u.actor,u.intent,plan.layout.obstacles,navigation.movementSegmentClear);
+    },navigation);
     if(!next)return false;
     for(const [i,u] of live.entries()){
       const v=next[i]!;
