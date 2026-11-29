@@ -65,7 +65,7 @@ grep -Fq "needs.build.result == 'success'" <<< "$deploy"
 grep -Fq "needs.build.outputs.publish == 'true'" <<< "$deploy"
 grep -Fq 'name: ${{ needs.build.outputs.bundle }}' <<< "$deploy"
 grep -Fq 'test -s web/dist/index.html' <<< "$deploy"
-grep -Fq 'actions/upload-pages-artifact@v3' <<< "$deploy"
+grep -Fq 'actions/upload-pages-artifact@v5.0.0' <<< "$deploy"
 grep -Fq 'artifact_name: pages-${{ github.sha }}-${{ github.run_attempt }}' <<< "$deploy"
 if grep -Fq 'needs.verify' <<< "$deploy"; then
   echo 'ERROR: playtest deployment depends on verify' >&2; exit 1

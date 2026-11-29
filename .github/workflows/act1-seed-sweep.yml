@@ -26,8 +26,8 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
         with:
           node-version: 22
           cache: npm
@@ -43,7 +43,7 @@ jobs:
           npm test -- tests/unit/Issue113SeedValidation.test.ts 2>&1 | tee seed-sweep.log
       - name: Save diagnostic log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: seed-sweep-${{ matrix.start }}
           path: web/seed-sweep.log
