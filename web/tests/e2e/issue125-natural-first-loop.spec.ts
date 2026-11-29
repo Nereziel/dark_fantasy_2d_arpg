@@ -1,7 +1,18 @@
-import { openCharacterCreation, enterWorld, continueGame, saveFromMenu, openGuideFromMenu, returnToMenu } from './character-menu';
+import { openCharacterCreation, enterWorld, continueGame, saveFromMenu, openGuideFromMenu, returnToMenu, openSystemMenu } from './character-menu';
 import { errors, expect, test, type Locator, type Page } from '@playwright/test';
 import { projectIsometric, unprojectIsometric } from '../../src/game/phaser/isometricProjection';
 import { campMovementTarget, mapMarkerPoint } from './iso-input';
+
+/** Save the exact paused snapshot, then cold-launch without resuming combat.
+ * Ordinary save controls only; don't compare live pre-pause counters against
+ * a later saved state or allow autosave to supersede it before reload. */
+async function savePausedAndReload(page: Page): Promise<void> {
+  await expect(page.getByTestId('pause-save')).toBeVisible();
+  await page.getByTestId('pause-save').click();
+  await expect(page.locator('.toast[role="status"]')).toContainText('Hero saved', { timeout: 10_000 });
+  await expect(page.getByTestId('pause-save')).toBeEnabled();
+  await page.reload();
+}
 
 /** Use read-only renderer diagnostics and actual exposed canvas pixels.
  * All quest targets remain ordinary Cartesian map coordinates. The only
@@ -1034,19 +1045,19 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   // A completed story-hunt reward must be committed with the new quest.
   // Reload via the ordinary Save/Load controls, not a restored fixture,
   // and ensure the unlocked objective, stats and looted gear ID persist.
+  await openSystemMenu(page);
   const afterHuntHud = await page.locator('.hud-details span').allTextContents();
-  const afterHuntProgress = await guide.getByTestId('onboarding-xp').innerText();
+  const afterHuntProgress = await page.locator('.experience-track').getAttribute('aria-valuetext');
+  expect(afterHuntProgress).toMatch(/Level \d+ · XP \d+\/\d+/);
   const afterHuntObjective = await journalProgress.allTextContents();
-  await saveFromMenu(page);
-  await expect(page.locator('.toast[role="status"]')).toContainText('Hero saved');
-  await page.reload();
+  await savePausedAndReload(page);
   await continueGame(page);
   await openGuideFromMenu(page);
   await expect(page.locator('.quest-journal')).toContainText('Forgotten Graves');
   await expect(page.locator('.quest-journal')).not.toContainText('The Blighted Pack');
   await expect(journalProgress).toHaveText(afterHuntObjective);
   await expect(page.locator('.hud-details span')).toHaveText(afterHuntHud);
-  await expect(guide.getByTestId('onboarding-xp')).toHaveText(afterHuntProgress);
+  await expect(guide.getByTestId('onboarding-xp')).toHaveText(afterHuntProgress!);
   await page.locator('[data-quick-action="inventory"]').click();
   await expect(inventory.locator('.equipment-slot[data-item-id="' + lootedItemId + '"]'))
     .toHaveCount(1);
@@ -1070,12 +1081,12 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   // Recreate the transient world from the character-only save. The real
   // previously discovered story location must remain completed, the next
   // boss quest active, and the unique actor must respawn exactly once.
+  await openSystemMenu(page);
   const afterGravesHud = await page.locator('.hud-details span').allTextContents();
-  const afterGravesProgress = await guide.getByTestId('onboarding-xp').innerText();
+  const afterGravesProgress = await page.locator('.experience-track').getAttribute('aria-valuetext');
+  expect(afterGravesProgress).toMatch(/Level \d+ · XP \d+\/\d+/);
   const afterGravesObjective = await journalProgress.allTextContents();
-  await saveFromMenu(page);
-  await expect(page.locator('.toast[role="status"]')).toContainText('Hero saved');
-  await page.reload();
+  await savePausedAndReload(page);
   await continueGame(page);
   await openGuideFromMenu(page);
   await expect(game).toHaveAttribute('data-zone', 'wilderness');
@@ -1083,7 +1094,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await expect(page.locator('.quest-journal')).not.toContainText('The Forgotten Graves');
   await expect(journalProgress).toHaveText(afterGravesObjective);
   await expect(page.locator('.hud-details span')).toHaveText(afterGravesHud);
-  await expect(guide.getByTestId('onboarding-xp')).toHaveText(afterGravesProgress);
+  await expect(guide.getByTestId('onboarding-xp')).toHaveText(afterGravesProgress!);
   await expect(morrow).toHaveCount(1, { timeout: 15_000 });
   await expect(morrow).toHaveAttribute('data-threat', 'boss');
   await page.locator('[data-quick-action="inventory"]').click();
@@ -1106,12 +1117,12 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
 
   // Reload the genuine character after the unique miniboss reward. A
   // completed boss may never respawn or award its one-time reward again.
+  await openSystemMenu(page);
   const afterMorrowHud = await page.locator('.hud-details span').allTextContents();
-  const afterMorrowXp = await guide.getByTestId('onboarding-xp').innerText();
+  const afterMorrowXp = await page.locator('.experience-track').getAttribute('aria-valuetext');
+  expect(afterMorrowXp).toMatch(/Level \d+ · XP \d+\/\d+/);
   const afterMorrowJournal = await journalProgress.allTextContents();
-  await saveFromMenu(page);
-  await expect(page.locator('.toast[role="status"]')).toContainText('Hero saved');
-  await page.reload();
+  await savePausedAndReload(page);
   await continueGame(page);
   await openGuideFromMenu(page);
   await expect(game).toHaveAttribute('data-zone', 'wilderness');
@@ -1119,7 +1130,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await expect(page.locator('.quest-journal')).not.toContainText('Morrow, Gravebound');
   await expect(journalProgress).toHaveText(afterMorrowJournal);
   await expect(page.locator('.hud-details span')).toHaveText(afterMorrowHud);
-  await expect(guide.getByTestId('onboarding-xp')).toHaveText(afterMorrowXp);
+  await expect(guide.getByTestId('onboarding-xp')).toHaveText(afterMorrowXp!);
   await expect(morrow).toHaveCount(0);
   await page.locator('[data-quick-action="inventory"]').click();
   await expect(inventory.locator('.equipment-slot[data-item-id="' + lootedItemId + '"]'))
@@ -1141,12 +1152,12 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
 
   // A fifth real Save/Load proves the evidence action is one-shot, the new
   // quest is authoritative, and the earlier looted equipment keeps its ID.
+  await openSystemMenu(page);
   const afterEvidenceHud = await page.locator('.hud-details span').allTextContents();
-  const afterEvidenceXp = await guide.getByTestId('onboarding-xp').innerText();
+  const afterEvidenceXp = await page.locator('.experience-track').getAttribute('aria-valuetext');
+  expect(afterEvidenceXp).toMatch(/Level \d+ · XP \d+\/\d+/);
   const afterEvidenceJournal = await journalProgress.allTextContents();
-  await saveFromMenu(page);
-  await expect(page.locator('.toast[role="status"]')).toContainText('Hero saved');
-  await page.reload();
+  await savePausedAndReload(page);
   await continueGame(page);
   await openGuideFromMenu(page);
   await expect(game).toHaveAttribute('data-zone', 'wilderness');
@@ -1154,7 +1165,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await expect(page.locator('.quest-journal')).not.toContainText('The Seal of Rot');
   await expect(journalProgress).toHaveText(afterEvidenceJournal);
   await expect(page.locator('.hud-details span')).toHaveText(afterEvidenceHud);
-  await expect(guide.getByTestId('onboarding-xp')).toHaveText(afterEvidenceXp);
+  await expect(guide.getByTestId('onboarding-xp')).toHaveText(afterEvidenceXp!);
   await expect(evidence).toHaveCount(0);
   await page.locator('[data-quick-action="inventory"]').click();
   await expect(inventory.locator('.equipment-slot[data-item-id="' + lootedItemId + '"]'))
@@ -1221,11 +1232,11 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
 
   // Save & reload through actual UI: completion cannot duplicate rewards,
   // lose item identity, or restart the finished story.
+  await openSystemMenu(page);
   const completedHud = await page.locator('.hud-details span').allTextContents();
-  const completedXp = await guide.getByTestId('onboarding-xp').innerText();
-  await saveFromMenu(page);
-  await expect(page.locator('.toast[role="status"]')).toContainText('Hero saved');
-  await page.reload();
+  const completedXp = await page.locator('.experience-track').getAttribute('aria-valuetext');
+  expect(completedXp).toMatch(/Level \d+ · XP \d+\/\d+/);
+  await savePausedAndReload(page);
   await continueGame(page);
   await openGuideFromMenu(page);
   await expect(game).toHaveAttribute('data-zone', 'wilderness');
@@ -1233,7 +1244,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await expect(page.locator('.quest-journal')).toContainText('Act I complete');
   await expect(page.locator('.quest-journal')).not.toContainText('Report to Vesna');
   await expect(page.locator('.hud-details span')).toHaveText(completedHud);
-  await expect(guide.getByTestId('onboarding-xp')).toHaveText(completedXp);
+  await expect(guide.getByTestId('onboarding-xp')).toHaveText(completedXp!);
   await page.locator('[data-quick-action="inventory"]').click();
   await expect(inventory.locator('.equipment-slot[data-item-id="' + lootedItemId + '"]'))
     .toHaveCount(1);

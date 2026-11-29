@@ -42,7 +42,7 @@ import { planBuildingArt } from './isometricBuildings';
 import type { SettlementStructure } from '../world/settlementStructures';
 import type { VillageResident } from '../world/villagePopulation';
 import { heroCutaway } from './isometricCutaway';
-import { activeFacingAim, directionalPixelView, resolveActorFacing, type DirectionalPixelView } from './isometricActorFacing';
+import { activeFacingAim, directionalPixelView, resolveActorFacing, sampleEnemyMotion, type EnemyMotionMemory, type DirectionalPixelView } from './isometricActorFacing';
 import type { IsometricFacing } from './isometricProjection';
 import { playerAnimation } from '../entities/playerAnimation';
 import { projectCombatCircle, projectCombatCone, combatHealthBar } from './isometricCombat';
@@ -92,7 +92,7 @@ export class IsometricScene extends Phaser.Scene {
   private lastCutawayHero: Point | undefined;
   private readonly actors = new Map<string, Phaser.GameObjects.Graphics>();
   private readonly sprites = new Map<string, Phaser.GameObjects.Sprite>();
-  private readonly lastEnemyPositions = new Map<string, Point>();
+  private readonly enemyMotion = new Map<string, EnemyMotionMemory>();
   private actorEnvelope:IsometricRect|null=null;
   private readonly facingMemory = new Map<string, { point: Point; facing: IsometricFacing }>();
   private obstacles: readonly Obstacle[] = [];
@@ -149,7 +149,7 @@ export class IsometricScene extends Phaser.Scene {
       this.nextLabelUpdate = 0;
       this.actors.clear();
       this.sprites.clear();
-      this.lastEnemyPositions.clear();
+      this.enemyMotion.clear();
       this.actorEnvelope=null;
       this.bridge.setPopulationCamera(null);
       this.enemyPresentation.clear();
@@ -214,7 +214,7 @@ export class IsometricScene extends Phaser.Scene {
     this.actors.clear();
     for (const sprite of this.sprites.values()) sprite.destroy();
     this.sprites.clear();
-    this.lastEnemyPositions.clear();
+    this.enemyMotion.clear();
     this.enemyPresentation.clear();
     this.facingMemory.clear();
     this.villageResidents = [];
@@ -675,9 +675,9 @@ export class IsometricScene extends Phaser.Scene {
   }
 
   private sprite(key: string, actor: PixelActor, point: Readonly<Point>,
-    pose: PixelAnimation, frame: number, aim?: Readonly<Point>): void {
+    pose: PixelAnimation, frame: number, aim?: Readonly<Point>, stableFacing?: IsometricFacing): void {
     const memory = this.facingMemory.get(key);
-    const facing = resolveActorFacing({ position: point, previous: memory?.point, last: memory?.facing, aim });
+    const facing = stableFacing ?? resolveActorFacing({ position: point, previous: memory?.point, last: memory?.facing, aim });
     this.facingMemory.set(key, { point: { x: point.x, y: point.y }, facing });
     const { view, flipX } = directionalPixelView(facing);
     const texture = this.ensureAtlas(actor, view);
@@ -923,18 +923,17 @@ export class IsometricScene extends Phaser.Scene {
       visible.add(key);
       const unit = enemies.get(t.id);
       if (t.kind === 'ENEMY' && unit) {
-        const previous = this.lastEnemyPositions.get(t.id);
-        const moving = previous && Math.hypot(previous.x - t.position.x, previous.y - t.position.y) > 0.3;
         const windup = snapshotEnemyWindup(state, unit);
+        const motion = sampleEnemyMotion(t.position, this.time.now, this.enemyMotion.get(t.id), windup?.aim);
+        this.enemyMotion.set(t.id, motion);
         const reaction = this.enemyPresentation.pose(t.id, this.time.now);
         // A new authoritative windup supersedes a previous attack's recovery.
         // Damage reactions may briefly override the body pose, never the warning.
         const combat = reaction?.pose === 'hit' ? reaction : windup ?? reaction;
-        const pose: PixelAnimation = combat?.pose ?? (moving ? 'run' : 'idle');
+        const pose: PixelAnimation = combat?.pose ?? (motion.moving ? 'run' : 'idle');
         const frame = combat?.frame ??
           Math.floor(this.time.now / (pose === 'run' ? 110 : 170)) % PIXEL_ANIMATION_FRAMES;
-        this.sprite(key, unit.actor.type, t.position, pose, frame, windup?.aim);
-        this.lastEnemyPositions.set(t.id, { ...t.position });
+        this.sprite(key, unit.actor.type, t.position, pose, frame, undefined, motion.facing);
       } else if (t.kind === 'NPC') {
         npcVisuals[t.id]=this.renderNpc(t.id,t.position);
       } else {
@@ -959,7 +958,7 @@ export class IsometricScene extends Phaser.Scene {
       if(!this.enemyResident(death.actor.id,death.actor))continue;
       const key = 'ENEMY/' + death.actor.id;
       visible.add(key);
-      this.sprite(key, death.actor.type, death.actor, death.pose, death.frame);
+      this.sprite(key, death.actor.type, death.actor, death.pose, death.frame, undefined, this.enemyMotion.get(death.actor.id)?.facing);
     }
     const npcDiagnostic=JSON.stringify(npcVisuals);
     if(this.game.canvas.dataset.npcVisuals!==npcDiagnostic)this.game.canvas.dataset.npcVisuals=npcDiagnostic;
@@ -981,8 +980,8 @@ export class IsometricScene extends Phaser.Scene {
     for (const [key, sprite] of this.sprites) {
       if (!visible.has(key)) { sprite.destroy(); this.sprites.delete(key); this.facingMemory.delete(key); }
     }
-    for (const id of this.lastEnemyPositions.keys()) {
-      if (!visible.has('ENEMY/' + id)) this.lastEnemyPositions.delete(id);
+    for (const id of this.enemyMotion.keys()) {
+      if (!visible.has('ENEMY/' + id)) this.enemyMotion.delete(id);
     }
     this.game.canvas.dataset.enemyResidentCount=String(residentEnemies);
     this.game.canvas.dataset.enemyRosterCount=String(state.enemies.length);

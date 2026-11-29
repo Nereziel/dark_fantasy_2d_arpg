@@ -54,3 +54,40 @@ export function activeFacingAim(position: Readonly<Point>, aim: SkillAim | undef
     case 'DIRECTION': return { x: position.x + aim.direction.x, y: position.y + aim.direction.y };
   }
 }
+
+
+// Enemy movement is fixed-step, but the renderer may see repeated snapshots
+// or small alternating collision/steering corrections. Use net travel over
+// a short time window, rather than classifying each rendered delta as a step.
+export interface EnemyMotionMemory {
+  readonly anchor: Readonly<Point>;
+  readonly previous: Readonly<Point>;
+  readonly since: number;
+  readonly travelled: number;
+  readonly moving: boolean;
+  readonly facing: IsometricFacing;
+}
+const ENEMY_MOTION_WINDOW_MS = 100;
+const ENEMY_MIN_NET_TRAVEL = 4;
+const ENEMY_MIN_DIRECTNESS = 0.65;
+export function sampleEnemyMotion(position: Readonly<Point>, now: number,
+  memory?: EnemyMotionMemory, aim?: Readonly<Point>): EnemyMotionMemory {
+  const point = { x: position.x, y: position.y };
+  const initial = (facing: IsometricFacing): EnemyMotionMemory => ({
+    anchor: point, previous: point, since: now, travelled: 0, moving: false, facing
+  });
+  if (!Number.isFinite(now) || !Number.isFinite(point.x) || !Number.isFinite(point.y)) {
+    return memory ?? initial('s');
+  }
+  const last = memory?.facing ?? 's';
+  // Active windup uses the actual authoritative aim immediately; no stale
+  // movement window can turn a stationary attacker away from its target.
+  if (aim) return initial(resolveActorFacing({ position: point, aim, last }));
+  if (!memory || now < memory.since || now - memory.since > 500) return initial(last);
+  const travelled = memory.travelled + Math.hypot(point.x - memory.previous.x, point.y - memory.previous.y);
+  if (now - memory.since < ENEMY_MOTION_WINDOW_MS) return { ...memory, previous: point, travelled };
+  const net = Math.hypot(point.x - memory.anchor.x, point.y - memory.anchor.y);
+  const moving = net >= ENEMY_MIN_NET_TRAVEL && net >= travelled * ENEMY_MIN_DIRECTNESS;
+  const facing = moving ? resolveActorFacing({ position: point, previous: memory.anchor, last }) : last;
+  return { ...initial(facing), moving };
+}
