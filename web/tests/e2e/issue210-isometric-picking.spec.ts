@@ -1,4 +1,4 @@
-import { openCharacterCreation, enterWorld } from './character-menu';
+import { openCharacterCreation, enterWorld, nearestOrdinaryEnemy } from './character-menu';
 // GPL-3.0-only — actual isometric canvas picking, no debug commands or injected loot.
 import { test, expect } from '@playwright/test';
 import { WARDEN_POSITION } from '../../src/game/world/npcs';
@@ -38,7 +38,7 @@ test('canvas portal picking enters the crypt and returns to camp', async ({ page
   await expect(canvas).toHaveCSS('cursor', 'pointer');
   await page.mouse.click(entrance.x, entrance.y);
   await expect(game).toHaveAttribute('data-zone', 'crypt', { timeout: 20000 });
-  await expect(page.getByText('Crypt guardians')).toBeVisible();
+  await expect(page.locator('.dungeon-panel')).toContainText('The Hollow King');
   // Wait for the zone-specific ground rebuild rather than clicking the old camera.
   await expect(canvas).toHaveAttribute('data-render-zone', 'crypt');
   const exit = await isoGroundPoint(canvas, CRYPT_EXIT);
@@ -62,7 +62,7 @@ test('canvas loot picking collects a naturally defeated enemy drop', async ({ pa
   const dialogue = page.getByRole('dialog', { name: 'Warden Vesna' });
   await dialogue.getByRole('button', { name: 'Accept quest' }).click();
   await dialogue.getByRole('button', { name: 'Leave' }).click();
-  await page.locator('.enemy-roster button:not([disabled]):not(.bossTarget)').first().click();
+  await (await nearestOrdinaryEnemy(page)).click();
   const loot = page.getByTestId('nearby-loot');
   await expect(loot).toBeVisible({ timeout: 55000 });
   const first = loot.locator('[data-loot-id]').first();

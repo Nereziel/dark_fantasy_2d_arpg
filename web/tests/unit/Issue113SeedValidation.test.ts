@@ -40,7 +40,8 @@ const COUNT = checkedEnv('SEED_SWEEP_COUNT', 24, 1, 5000);
 const REQUIRE_VILLAGES = checkedEnv('SEED_SWEEP_REQUIRE_VILLAGES', 1, 0, 1) === 1;
 const seeds = Array.from({ length: COUNT }, (_, i) => (START + Math.imul(i, 7919)) >>> 0);
 // Regression: natural Act I evidence-search stall in main CI 45572861430.
-const sample = [0, 1, 2, 3, 42, 99, 2683541248, 0x7fffffff, 0xffffffff];
+// Recent natural finite campaign failures: crypt cleanup, evidence stall and death.
+const sample = [0, 1, 2, 3, 42, 99, 2683541248, 1164832288, 155972599, 2059246406, 0x7fffffff, 0xffffffff];
 // Reproduced missing playable event slots in CI 45988894581.
 const eventRegressionSeeds = [0,1,245489,411788,1156174,1354149,1686747,1694666,
   2296510,2494485,2589513,2779569,2866678,3365575,3373494,3840715,3919905,

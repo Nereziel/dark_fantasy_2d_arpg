@@ -315,3 +315,24 @@ html[data-ar-high-contrast="true"] .roster-health {
  .game-hud.compact-dock .hud-details {display:none}
  .game-hud.compact-dock .hud-actions button {min-height:44px}
 }
+
+/* Portrait mobile: keep world space dominant; keyboard labels remain on desktop. */
+.quick-label{display:none}
+@media(max-width:650px) and (orientation:portrait){
+ .game-header{padding:5px 8px;min-height:48px;gap:6px}
+ .game-header .brand-mark{display:block;font-size:.66rem;letter-spacing:.06em;white-space:nowrap}
+ .game-header .top-actions{flex:0 1 auto;justify-content:flex-end}
+ .game-header .compact-select{min-height:44px;font-size:.72rem;padding:4px 6px}
+ .game-header .top-actions .small-button{flex:0 0 auto;font-size:.72rem;padding:5px 8px}
+ .game-vignette{box-shadow:inset 0 0 95px 12px #06080e75}
+ .game-hud.compact-dock{padding:7px;gap:5px;border-radius:10px;width:calc(100% - 12px);max-height:none;background:linear-gradient(160deg,#18212af5,#090e15f7)}
+ .game-hud.compact-dock .vital-top{font-size:.72rem;gap:2px;flex-wrap:nowrap}
+ .game-hud.compact-dock .resource-label{margin-top:0}
+ .game-hud.compact-dock .health-track,.game-hud.compact-dock .resource-track{height:8px;border-radius:5px;overflow:hidden}
+ .game-hud.compact-dock .hud-actions{gap:4px}
+ .game-hud.compact-dock .hud-actions button{border-radius:6px;min-height:46px;height:46px;gap:2px;font-size:1.05rem}
+ .game-hud .quick-key{display:none}.game-hud .quick-label{display:block;font-size:.63rem;line-height:1.1;color:#e2cba7}
+ .game-hud .hud-actions button:has(.quick-key.chord){height:auto;min-height:46px;gap:1px}
+ .game-hud .quick-key.chord{display:block;max-width:100%;font-size:.53rem;line-height:1.1;overflow-wrap:anywhere;text-align:center}
+ .game-hud .quick-key.chord + .quick-label{font-size:.60rem}
+}

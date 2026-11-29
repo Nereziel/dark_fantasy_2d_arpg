@@ -18,17 +18,18 @@ async function exposedIsometricClick(canvas: Locator, goal: { x: number; y: numb
   const click = await canvas.evaluate((node, { desired, origin }) => {
     const element = node as HTMLCanvasElement;
     const rect = element.getBoundingClientRect();
-    const [sx, sy] = (element.dataset.cameraOrigin ?? '').split(',').map(Number);
-    if (!Number.isFinite(sx) || !Number.isFinite(sy) || !element.width || !element.height
+    const [sx, sy] = (element.dataset.cameraViewOrigin ?? element.dataset.cameraOrigin ?? '').split(',').map(Number);
+    const zoom = Number(element.dataset.cameraZoom ?? 1);
+    if (!Number.isFinite(zoom) || zoom <= 0 || !Number.isFinite(sx) || !Number.isFinite(sy) || !element.width || !element.height
       || rect.width <= 0 || rect.height <= 0) return null;
-    const desiredX = rect.left + (desired.x - sx!) * rect.width / element.width;
-    const desiredY = rect.top + (desired.y - sy!) * rect.height / element.height;
+    const desiredX = rect.left + (desired.x - sx!) * zoom * rect.width / element.width;
+    const desiredY = rect.top + (desired.y - sy!) * zoom * rect.height / element.height;
     let best: { x: number; y: number; projectedX: number; projectedY: number; score: number } | null = null;
     const consider = (x: number, y: number) => {
       if (x < rect.left + 12 || x > rect.right - 12 || y < rect.top + 12 || y > rect.bottom - 12
         || document.elementFromPoint(x, y) !== element) return;
-      const projectedX = sx! + (x - rect.left) * element.width / rect.width;
-      const projectedY = sy! + (y - rect.top) * element.height / rect.height;
+      const projectedX = sx! + (x - rect.left) * element.width / rect.width / zoom;
+      const projectedY = sy! + (y - rect.top) * element.height / rect.height / zoom;
       // Exclude the empty corners outside the projected wilderness diamond.
       const px = projectedX - origin.x, py = projectedY - origin.y;
       const wx = py + px / 2, wy = py - px / 2;
@@ -331,12 +332,20 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
   const canvas = page.locator('.phaser-container canvas');
   const inspect = page.getByTestId('story-inspect-evidence');
   const deadline = Date.now() + timeoutMs;
-  const waypoints = [
-    // Travel west on the southern road to avoid the old tower, then survey
-    // both sides of the authored evidence region without reading its marker.
+  const startX = Number(await game.getAttribute('data-player-x'));
+  const startY = Number(await game.getAttribute('data-player-y'));
+  expect(Number.isFinite(startX) && Number.isFinite(startY)).toBe(true);
+  // A character-only reload returns the hero to camp, not Morrow's graveyard.
+  // Approach the public quest's southwest search region from the current side;
+  // never cross the entire hostile east just because Morrow was killed there.
+  const approach = startX < 1200 ? [
+    { x: 560, y: 650 }, { x: 690, y: 860 }
+  ] : [
     { x: 1700, y: 965 }, { x: 1500, y: 1020 },
-    { x: 1310, y: 1050 }, { x: 1110, y: 1050 },
-    { x: 930, y: 1050 }, { x: 850, y: 1050 },
+    { x: 1310, y: 1050 }, { x: 1110, y: 1050 }
+  ];
+  const waypoints = [
+    ...approach, { x: 930, y: 1050 }, { x: 850, y: 1050 },
     { x: 790, y: 960 }, { x: 910, y: 940 },
     { x: 970, y: 1120 }, { x: 820, y: 1140 },
     { x: 740, y: 1030 }, { x: 870, y: 1050 }
@@ -351,6 +360,31 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
   const lastSteps: string[] = [];
   const journal = page.locator('.quest-journal');
   let inspectAttempts = 0;
+  const recentDefense: string[] = [];
+  // Monitor the actual HUD while travelling, not just between multi-second
+  // path segments. A class skill can interrupt movement; the caller then
+  // issues a fresh ordinary ground click instead of waiting on a stale path.
+  const protectTraveller = async (): Promise<boolean> => {
+    const frame = await game.evaluate(root => {
+      const text = root.querySelector<HTMLElement>('.health-meter .vital-top strong')?.innerText ?? '';
+      const hp = text.match(/(\d+)\s*\/\s*(\d+)/);
+      const ready = (s: string) => {const b = root.querySelector<HTMLButtonElement>(s); return !!b && !b.disabled;};
+      return {hp: hp ? Number(hp[1])/Number(hp[2]) : null,
+        shieldActive: !!root.querySelector('.health-meter .resource-label'),
+        heal: ready('[data-paladin-ability="healingLight"]'),
+        shield: ready('[data-paladin-ability="divineShield"]'),
+        potion: ready('[data-testid="use-potion"]')};
+    });
+    if (frame.hp === null || !Number.isFinite(frame.hp)) throw new Error('Missing visible health during evidence travel');
+    let action = '';
+    if (frame.hp < 0.68 && frame.potion) { await page.keyboard.press('q'); action = 'potion'; }
+    let interrupted = false;
+    if (frame.hp < 0.82 && frame.heal) { await page.keyboard.press('4'); action += ' heal'; interrupted = true; }
+    else if (frame.hp < 0.91 && !frame.shieldActive && frame.shield) { await page.keyboard.press('3'); action += ' shield'; interrupted = true; }
+    recentDefense.push(Math.round(frame.hp*100) + '% ' + action);
+    if (recentDefense.length > 12) recentDefense.shift();
+    return interrupted;
+  };
   const miniEvidence = page.locator('[data-minimap="active"] [data-map-mode="minimap"] [data-map-marker="act1.evidence_lead"]');
   const rememberEvidence = async (marker: Locator) => {
     knownEvidence = await mapMarkerPoint(marker);
@@ -401,30 +435,15 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
     if (await inspectIfInReach()) return;
     if (await page.getByTestId('death-overlay').count()) {
       throw new Error('Natural Act I evidence search: hero died; seed=' + await game.getAttribute('data-world-seed')
-        + '; last steps=' + lastSteps.join(' | '));
+        + '; defense=' + recentDefense.join(' | ') + '; last steps=' + lastSteps.join(' | '));
     }
     const x = Number(await game.getAttribute('data-player-x'));
     const y = Number(await game.getAttribute('data-player-y'));
     expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true);
-    const hp = (await page.locator('.vital-top').first().innerText())
-      .match(/(\d+)\s*\/\s*(\d+)/);
-    if (hp && Number(hp[1]) / Number(hp[2]) < 0.78) {
-      const heal = page.locator('[data-paladin-ability="healingLight"]');
-      if (await heal.isEnabled()) await heal.click();
-      else {
-        const potion = page.getByTestId('use-potion');
-        if (await potion.isEnabled()) await potion.click();
-      }
-    }
-    // Same ordinary defensive HUD action used in the earlier forest search.
-    // The route crosses hostile territory after Morrow; do not wait for
-    // critical health before protecting the travelling Paladin.
-    if (hp && Number(hp[1]) / Number(hp[2]) < 0.85) {
-      const shield = page.locator('[data-paladin-ability="divineShield"]');
-      if (await shield.isEnabled()) {
-        try { await shield.click({ timeout: 1_500 }); }
-        catch (error) { if (!(error instanceof errors.TimeoutError)) throw error; }
-      }
+    if (await protectTraveller()) {
+      // Let the real cast commit before a new movement command can cancel it.
+      await page.waitForTimeout(850);
+      continue;
     }
     if (await page.getByTestId('death-overlay').count()) {
       throw new Error('Natural Act I evidence search: hero died before map check; seed='
@@ -507,6 +526,10 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
       still = Math.hypot(observedX - nextX, observedY - nextY) < 2 ? still + 1 : 0;
       nextX = observedX;
       nextY = observedY;
+      if (await protectTraveller()) {
+        await page.waitForTimeout(850);
+        break;
+      }
       if (still >= 3 || Math.hypot(nextX - click.worldX, nextY - click.worldY) < 20) break;
     }
     const distanceAfter = Math.hypot(nextX - destination.x, nextY - destination.y);
@@ -537,6 +560,7 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
     + ', seed=' + await game.getAttribute('data-world-seed')
     + ', inspect attempts=' + inspectAttempts
     + ', discovered evidence=' + JSON.stringify(knownEvidence)
+    + ', defense=' + recentDefense.join(' | ')
     + ', last steps=' + lastSteps.join(' | ')
     + ', journal=' + await page.locator('.quest-journal').innerText());
 }
@@ -788,7 +812,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   // A missing HUD control must fail at the specific action, not consume
   // the entire fifteen-minute playthrough allowance.
   page.setDefaultTimeout(8_000);
-  await page.goto('./?population=finite');
+  await page.goto('./');
   await page.locator('#menu-language').selectOption('en');
   await openCharacterCreation(page);
   await page.getByRole('button', { name: /Paladin/ }).click();
@@ -819,28 +843,50 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('.enemy-roster button:not([disabled])').first()).toBeEnabled();
   await timedNaturalStage('starter first kill', () => keepFighting(page, 1, 45_000));
-  await expect(guide).toHaveAttribute('data-guide-step', 'loot');
+  // A different living auto-attack target may still move the hero when the
+  // quest counter advances. Stop the approach using normal HOLD_POSITION
+  // before inspecting the range-limited list, then release for pickup travel.
   const loot = page.getByTestId('nearby-loot');
-  await expect(loot).toBeVisible({ timeout: 10_000 });
-  const target = loot.locator('[data-loot-id]').first();
-  const lootId = await target.getAttribute('data-loot-id');
-  expect(lootId).not.toBeNull();
-  // The nearby list is distance-sorted and can gain a closer drop during
-  // combat. Resolve the click by the SAME ID used in the assertion.
+  let lootId: string | null = null;
+  let lootedItemId: string | null = null;
+  await page.keyboard.down('Shift');
+  try {
+    await expect(game).toHaveAttribute('data-hold-position', 'true');
+    await expect(guide).toHaveAttribute('data-guide-step', 'loot');
+    await expect(loot).toBeVisible({ timeout: 10_000 });
+    const target = loot.locator('[data-loot-id]').first();
+    // Read both identities atomically: distance order may change between
+    // frames. Inventory must contain this exact drop, not merely any item.
+    const identity = await target.evaluate(node => ({
+      drop: node.getAttribute('data-loot-id'),
+      item: node.getAttribute('data-loot-item-id')
+    }));
+    lootId = identity.drop;
+    lootedItemId = identity.item;
+    expect(lootId).toBeTruthy();
+    expect(lootedItemId).toBeTruthy();
+    await loot.locator('[data-loot-id="' + lootId + '"]').click();
+  } catch (error) {
+    throw new Error('Natural first loot interaction failed; seed='
+      +await game.getAttribute('data-world-seed')+'; player='
+      +await game.getAttribute('data-player-x')+','+await game.getAttribute('data-player-y')
+      +'; drop='+lootId+'; item='+lootedItemId+'; death='
+      +await page.getByTestId('death-overlay').count(), { cause: error });
+  } finally {
+    await page.keyboard.up('Shift');
+  }
+  await expect(game).toHaveAttribute('data-hold-position', 'false');
   const chosenDrop = loot.locator('[data-loot-id="' + lootId + '"]');
-  await chosenDrop.click();
   await expect(chosenDrop).toHaveCount(0, { timeout: 12_000 });
+  await expect(page.getByTestId('death-overlay')).toHaveCount(0);
 
   await page.locator('[data-quick-action="inventory"]').click();
   const inventory = page.getByRole('dialog', { name: 'Inventory & Equipment' });
   await expect(inventory).toBeVisible();
   const bag = inventory.locator('.bag-slot.occupied');
-  await expect(bag.first()).toBeVisible();
-  // This item was genuinely looted from a defeated enemy, not purchased or
-  // placed into the test via GameBridge. Preserve its canonical identity.
-  const lootedItemId = await bag.first().getAttribute('data-item-id');
-  expect(lootedItemId).toBeTruthy();
-  await bag.first().click();
+  const acquired = bag.and(inventory.locator('[data-item-id="' + lootedItemId + '"]'));
+  await expect(acquired).toHaveCount(1);
+  await acquired.click();
   const equip = inventory.getByRole('button', { name: 'Equip', exact: true });
   await expect(equip).toBeEnabled();
   await equip.click();
@@ -1210,7 +1256,7 @@ test.describe('touch input', () => {
   const dialog = page.getByRole('dialog', { name: 'Strážkyně Vesna' });
   await dialog.getByRole('button', { name: 'Přijmout úkol' }).click();
   await dialog.getByRole('button', { name: 'Odejít' }).click();
-  const target = page.locator('.enemy-roster button:not([disabled])').first();
+  const target = await nearestRosterTarget(page.locator('.enemy-roster button[data-enemy-id^="population-"]:not([disabled]):not(.eliteTarget)'));
   await target.tap();
   await expect.poll(() => activeQuestCount(page), { timeout: 55_000 })
     .toBeGreaterThan(0);

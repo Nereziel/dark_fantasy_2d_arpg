@@ -12,6 +12,7 @@ test('CI smoke: create a hero and move in the isometric world', async ({ page })
   await page.locator('[data-class-id="WARRIOR"]').click();
   await enterWorld(page);
   await expect(page.locator('.game-screen')).toBeVisible();
+  await expect(page.locator('.game-screen')).toHaveAttribute('data-population-mode','finite');
   const canvas = page.locator('canvas[data-renderer="isometric-preview"]');
   await expect(canvas).toBeVisible();
   const spawn = await heroPoint(page);

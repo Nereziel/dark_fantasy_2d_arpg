@@ -467,8 +467,9 @@ export class GameSimulation {
 
   constructor(seed = 0) { this.reset('WARRIOR', seed); }
 
-  /** Opt-in integration path, called once after fresh character initialization.
-   * Existing application entry points stay on legacy waves until acceptance. */
+  /** Initialize the finite population once after fresh character setup.
+   * The live bridge uses this by default; standalone legacy fixtures may
+   * still exercise the historical simulation for compatibility. */
   startFinitePopulation(sessionId:string):boolean {
     if(this.finiteWilderness||this.zone!=='wilderness'||this.wave!==0
       ||!this.player.alive||distance(this.player,this.world.camp)>1

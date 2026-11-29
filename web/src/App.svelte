@@ -70,7 +70,7 @@
   import { xpRequiredForLevel } from './game/progression/progressionRules';
 
   // Explicit playtest opt-in until the existing campaign browser suite is migrated.
-  const bridge = new GameBridge({finitePopulation:new URLSearchParams(window.location.search).get('population')==='finite'});
+  const bridge = new GameBridge();
   // No browser AudioContext is created until an explicit trusted user gesture.
   const audio = new WebAudioDirector();
   let playing = $state(false);
@@ -1270,6 +1270,9 @@
         </div>
       </header>
 
+      {#if tracked}<button class="mobile-quest-strip" disabled={view.paused || modalKind !== ''} onclick={(event)=>openJournal(event.currentTarget)} aria-label={$t('map.questLog')}>
+        <span aria-hidden="true">◆</span><span><strong>{$t(tracked.titleKey)}</strong><small>{$t(tracked.hintKey??tracked.objectiveKey)}{#if tracked.status==='active' && tracked.goal>1} · {tracked.count}/{tracked.goal}{/if}</small></span><span aria-hidden="true">›</span>
+      </button>{/if}
       <div class="hud-left-column" aria-label="Game information" inert={modalKind !== ''}>
       {#if worldHud.assistance && modalKind === '' && view.player.alive && !view.paused}
         <NearbyLootPanel {view} {bridge} />
@@ -1414,17 +1417,17 @@
           <div class="health-track resource-track"><div class="resource-fill" style:width={`${100 * view.resource / view.stats.maxResource}%`}></div></div></div>
         <div class="hud-actions">
           <button onclick={(event) => openInventory(event.currentTarget)} aria-label={$t('inventory.open')} title={$t('inventory.open')}
-            data-quick-action="inventory"><span aria-hidden="true">▦</span><span class="quick-key">{shortcutHint(controlBindings, 'INVENTORY')}</span></button>
+            data-quick-action="inventory"><span aria-hidden="true">▦</span><span class="quick-key" class:chord={shortcutHint(controlBindings, 'INVENTORY').includes('+')}>{shortcutHint(controlBindings, 'INVENTORY')}</span><span class="quick-label" aria-hidden="true">{$locale==='cs'?'Inventář':'Inventory'}</span></button>
           <button onclick={(event) => openCharacterSheet(event.currentTarget)} aria-label={$t('character.open')} title={$t('character.open')}
-            data-quick-action="character"><span aria-hidden="true">♙</span><span class="quick-key">{shortcutHint(controlBindings, 'CHARACTER')}</span></button>
+            data-quick-action="character"><span aria-hidden="true">♙</span><span class="quick-key" class:chord={shortcutHint(controlBindings, 'CHARACTER').includes('+')}>{shortcutHint(controlBindings, 'CHARACTER')}</span><span class="quick-label" aria-hidden="true">{$locale==='cs'?'Postava':'Hero'}</span></button>
           <button onclick={(event) => openTalents(event.currentTarget)} disabled={!view.player.alive || view.paused}
             aria-label={$t('talents.open') + (view.talentPoints ? ' (' + view.talentPoints + ')' : '')}
             title={$t('talents.open')}
-            data-quick-action="talents"><span aria-hidden="true">✧</span><span class="quick-key">{shortcutHint(controlBindings, 'TALENTS')}</span>
+            data-quick-action="talents"><span aria-hidden="true">✧</span><span class="quick-key" class:chord={shortcutHint(controlBindings, 'TALENTS').includes('+')}>{shortcutHint(controlBindings, 'TALENTS')}</span><span class="quick-label" aria-hidden="true">{$locale==='cs'?'Talenty':'Talents'}</span>
             {#if (view.talentPoints ?? 0) > 0}<span class="quick-notice">{view.talentPoints}</span>{/if}</button>
           <button type="button" disabled={busy || !view.player.alive} onclick={(event)=>togglePause(event.currentTarget)}
             aria-label={$t('menu.system')} title={$t('menu.system')}
-            data-testid="system-menu" data-quick-action="menu"><span aria-hidden="true">☰</span></button>
+            data-testid="system-menu" data-quick-action="menu"><span aria-hidden="true">☰</span><span class="quick-label" aria-hidden="true">Menu</span></button>
         </div>
         <div class="experience-track"><div style:width={`${xpRequiredForLevel(view.level) > 0 ? 100 * view.xp / xpRequiredForLevel(view.level) : 100}%`}></div></div>
       </div>
@@ -1838,6 +1841,18 @@
     .world-map-toolbar { top: 5px; right: 5px; gap: 3px; padding: 3px; }
     .world-map-footer { max-height: min(138px, 22vh); }
     .world-map-header .map-close-button { padding: 5px 9px; }
+  }
+  .mobile-quest-strip{display:none}
+  @media(max-width:650px) and (orientation:portrait) {
+    .mobile-quest-strip{position:absolute;z-index:4;top:max(52px,calc(env(safe-area-inset-top) + 48px));left:8px;right:116px;min-height:44px;display:flex;align-items:center;gap:7px;text-align:left;padding:5px 7px;background:#111923e8;border:1px solid #776447;border-radius:7px;color:#e8c88e;touch-action:manipulation}
+    .mobile-quest-strip > span:nth-child(2){min-width:0;flex:1;display:grid;gap:2px}
+    .mobile-quest-strip strong,.mobile-quest-strip small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.69rem}
+    .mobile-quest-strip small{color:#c9c5b9;font-size:.62rem}
+    .hud-left-column{top:max(104px,calc(env(safe-area-inset-top) + 100px))}
+    .hud-right-column{width:clamp(100px,26vw,135px);right:7px;top:max(52px,calc(env(safe-area-inset-top) + 48px))}
+    .hud-right-column .minimap-overlay{padding:3px;border-radius:8px;box-shadow:none;background:#111923e8}
+    .minimap-header{padding:2px;gap:2px}.minimap-header strong{font-size:.64rem;line-height:1.15}
+    .minimap-caption{display:none}
   }
   .potion-shop{margin:12px 0;border-top:1px solid #6b5541;padding:10px 0}
   .potion-shop h3{font-size:.9rem;margin:5px 0 10px}

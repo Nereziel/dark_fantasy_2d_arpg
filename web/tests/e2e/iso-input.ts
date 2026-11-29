@@ -19,10 +19,11 @@ export async function isoGroundPoint(canvas: Locator, world: { x: number; y: num
   const point = await canvas.evaluate((node, target) => {
     const element = node as HTMLCanvasElement;
     const rect = element.getBoundingClientRect();
-    const [sx, sy] = (element.dataset.cameraOrigin ?? '').split(',').map(Number);
-    if (!Number.isFinite(sx) || !Number.isFinite(sy) || !element.width || !element.height) return null;
-    const x = rect.left + (target.x - sx!) * rect.width / element.width;
-    const y = rect.top + (target.y - sy!) * rect.height / element.height;
+    const [sx, sy] = (element.dataset.cameraViewOrigin ?? element.dataset.cameraOrigin ?? '').split(',').map(Number);
+    const zoom = Number(element.dataset.cameraZoom ?? 1);
+    if (!Number.isFinite(zoom) || zoom <= 0 || !Number.isFinite(sx) || !Number.isFinite(sy) || !element.width || !element.height) return null;
+    const x = rect.left + (target.x - sx!) * zoom * rect.width / element.width;
+    const y = rect.top + (target.y - sy!) * zoom * rect.height / element.height;
     return document.elementFromPoint(x, y) === element ? { x, y } : null;
   }, projected);
   if (!point) throw new Error('Projected ground is not exposed at ' + world.x + ',' + world.y);

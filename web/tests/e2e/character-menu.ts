@@ -76,3 +76,25 @@ export async function openGuideFromMenu(page: Page, gesture: Gesture = 'click') 
   await page.getByTestId('pause-guide')[gesture]();
   await expect(page.getByTestId('onboarding-guide')).toBeVisible();
 }
+
+/** Stable, nearest ordinary finite actor; optional bosses and elite groups are
+ * not starter combat fixtures. No hidden coordinates or simulation access. */
+export async function nearestOrdinaryEnemy(page: Page): Promise<Locator> {
+  const candidates = page.locator('.enemy-roster button[data-enemy-id^="population-"]:not([disabled]):not(.eliteTarget)');
+  await expect(candidates.first()).toBeEnabled();
+  const id = await candidates.evaluateAll(nodes => nodes.map(n => ({
+    id:n.getAttribute('data-enemy-id'), distance:Number(n.getAttribute('data-enemy-distance'))
+  })).filter(n=>n.id && Number.isFinite(n.distance)).sort((a,b)=>a.distance-b.distance || a.id!.localeCompare(b.id!))[0]?.id);
+  if(!id) throw new Error('No reachable ordinary finite roster target');
+  return candidates.and(page.locator('[data-enemy-id="'+id+'"]'));
+}
+
+/** Fresh world uses the actual finite roster and never presents a wave. */
+export async function expectFreshFiniteRoster(page: Page) {
+  await expect(page.locator('.game-screen')).toHaveAttribute('data-population-mode','finite');
+  const roster = page.locator('.enemy-roster');
+  await expect.poll(()=>roster.locator('button[data-enemy-id^="population-"]').count()).toBeGreaterThan(3);
+  const total = await roster.locator('button[data-enemy-id]').count();
+  await expect(roster.locator('button[data-enemy-alive="true"]')).toHaveCount(total);
+  await expect(roster.locator('.enemy-roster-title')).toHaveText(new RegExp('^.+ · '+total+'/'+total+'\\s*$'));
+}

@@ -102,6 +102,11 @@ export class IsometricScene extends Phaser.Scene {
   private dungeonEntrances: ActIDungeonEntrance[] = [];
   private readonly held = new HeldPointerMovement();
 
+  private mobilePortrait():boolean {
+    return typeof window!=='undefined' && window.matchMedia('(max-width:650px) and (orientation:portrait) and (pointer:coarse)').matches;
+  }
+  private cameraZoom():number {return this.mobilePortrait()?.82:1;}
+
   constructor(private readonly bridge: GameBridge) { super({ key: 'Isometric' }); }
 
   create(): void {
@@ -117,7 +122,7 @@ export class IsometricScene extends Phaser.Scene {
     this.anchor = this.add.graphics().setPosition(p.x, p.y).setVisible(false);
     const bounds = isometricBounds(WORLD_WIDTH, WORLD_HEIGHT, 90, 40, ORIGIN);
     this.cameras.main.setBounds(bounds.x, bounds.y, bounds.width, bounds.height)
-      .setZoom(1).centerOn(p.x, p.y).startFollow(this.anchor, true, 0.12, 0.12);
+      .setZoom(this.cameraZoom()).centerOn(p.x, p.y).startFollow(this.anchor, true, 0.12, 0.12);
     this.syncGround(p);
     // Stable diagnostic value retained for existing browser tooling.
     this.game.canvas.dataset.renderer = 'isometric-preview';
@@ -160,6 +165,8 @@ export class IsometricScene extends Phaser.Scene {
         delete this.game.canvas.dataset.projectionOrigin;
         delete this.game.canvas.dataset.renderZone;
         delete this.game.canvas.dataset.cameraOrigin;
+        delete this.game.canvas.dataset.cameraZoom;
+        delete this.game.canvas.dataset.cameraViewOrigin;
         delete this.game.canvas.dataset.groundChunks;
         delete this.game.canvas.dataset.groundResidentChunks;
         delete this.game.canvas.dataset.propMaterials;
@@ -305,11 +312,13 @@ export class IsometricScene extends Phaser.Scene {
     const cameraOrigin = camera.scrollX + ',' + camera.scrollY;
     if (this.game.canvas.dataset.cameraOrigin !== cameraOrigin)
       this.game.canvas.dataset.cameraOrigin = cameraOrigin;
-    // The isometric camera has fixed zoom=1, no rotation, and follows the hero.
+    // The camera remains unrotated; the visible rectangle accounts for zoom.
     // Include both current scroll and the destination to cover follow lag.
     if (camera.width <= 0 || camera.height <= 0) return;
     const view=this.projectedCameraView();
     if(!view)return;
+    this.game.canvas.dataset.cameraZoom=String(camera.zoom);
+    this.game.canvas.dataset.cameraViewOrigin=view.x+','+view.y;
     const envelope = groundCameraEnvelope(view, follow);
     this.actorEnvelope=envelope;
     this.syncPopulationCamera();
@@ -547,6 +556,9 @@ export class IsometricScene extends Phaser.Scene {
       const kind=spec.id.split('/')[0]!;
       const npc=kind==='npc'?npcWorldLabel(spec.text,spec.marker??'',focused,prefs):null;
       if(kind==='npc'?!npc:!worldLabelVisible(kind,focused,prefs))continue;
+      // On touch, keep quest punctuation and focused names, not a floating
+      // service badge above every villager. Explicit names remain respected.
+      if(this.mobilePortrait() && npc?.markerOnly && !focused && !['!','?','…'].includes(npc.text))continue;
       const text=npc?.text??spec.text;
       const color=npc?.markerOnly?'#f4d18d':spec.color;
       const fontSize=npc?.markerOnly?'16px':'13px';
@@ -856,6 +868,8 @@ export class IsometricScene extends Phaser.Scene {
   }
 
   update(_time: number, delta: number): void {
+    const camera=this.cameras.main,zoom=this.cameraZoom();
+    if(camera.zoom!==zoom){camera.setZoom(zoom);const p=project(this.bridge.presentationSnapshot().player);camera.centerOn(p.x,p.y);}
     this.syncPopulationCamera();
     this.bridge.tick(delta);
     const state = this.bridge.presentationSnapshot();
