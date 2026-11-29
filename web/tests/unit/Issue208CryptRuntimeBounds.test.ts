@@ -10,7 +10,8 @@ import type { Point } from '../../src/game/core/types';
 
 const fixtures = vi.hoisted(() => ({
   current: undefined as { width: number; height: number; guardian: Point;
-    barrier?: boolean; reject?: boolean } | undefined
+    barrier?: boolean; reject?: boolean } | undefined,
+  generated: undefined as ProceduralDungeonResult | undefined
 }));
 vi.mock('../../src/game/world/proceduralDungeon', async importOriginal => {
   const actual = await importOriginal<typeof import('../../src/game/world/proceduralDungeon')>();
@@ -23,7 +24,7 @@ vi.mock('../../src/game/world/proceduralDungeon', async importOriginal => {
       const obstacles = f.barrier
         ? [{ id: 'fixture-full-height-wall', x: 880, y: 0, width: 40, height: f.height }]
         : [];
-      return {
+      const fixture: ProceduralDungeonResult = {
         ...base, width: f.width, height: f.height, obstacles,
         encounterSpawns: base.encounterSpawns.map(s => ({ ...s,
           position: s.kind === 'combat' ? { ...f.guardian } : { x: 500, y: 500 } })),
@@ -31,9 +32,14 @@ vi.mock('../../src/game/world/proceduralDungeon', async importOriginal => {
           ? { ...r, center: { x: 600, y: 900 } } : r),
         validation: { valid: false, errors: ['Adapter fixture; not generator acceptance'], checkedPaths: 0 }
       };
+      fixtures.generated = fixture;
+      return fixture;
     },
     validateProceduralDungeon(input: unknown) {
-      if (!fixtures.current) return actual.validateProceduralDungeon(input);
+      // Only substitute validation of the exact alternate geometry object.
+      // The legacy dungeon created for the real theme must still receive
+      // its real validation report, including the exact checkedPaths count.
+      if (!fixtures.current || input !== fixtures.generated) return actual.validateProceduralDungeon(input);
       // Substitute the upstream validation result, not the adapter's own
       // independent occupancy and reachability checks.
       return fixtures.current.reject
@@ -59,7 +65,7 @@ vi.mock('../../src/game/world/cryptTheme', async importOriginal => {
 function withGeometry<T>(geometry: NonNullable<typeof fixtures.current>, run: () => T): T {
   fixtures.current = geometry;
   try { return run(); }
-  finally { fixtures.current = undefined; }
+  finally { fixtures.current = undefined; fixtures.generated = undefined; }
 }
 
 describe('#208 mandatory crypt adapter area-local navigation', () => {
