@@ -48,7 +48,7 @@ import {
   type ActiveEffect, type ActiveEffects, type Cooldowns, type SkillSlot
 } from '../skills/skills';
 import {
-  ENEMY_DEFINITIONS, PACK_SIZE, createPack, createBlightedPack, createCryptPack, validEnemyType, validIntent,
+  ENEMY_DEFINITIONS, PACK_SIZE, createPack, createBlightedPack, createCryptPack, validEnemyType, validIntentInBounds,
   packTypesForWave, enemyArchetype,
   type EnemyIntent, type EnemySnapshot, type EnemyUnit
 } from '../enemies/enemies';
@@ -68,7 +68,7 @@ import { getEnemyArchetype } from '../enemies/archetypeCatalog';
 import { defaultHotbarLayout, validateHotbarLayout } from '../input/hotbarRegistry';
 import { copyBuildPresets, emptyBuildPresets, isBuildPresetIndex, validateBuildPresets,
   type BuildPresetSlots } from '../progression/buildPresets';
-import { ACTOR_RADIUS, WORLD_WIDTH, WORLD_HEIGHT, canOccupy, canApproachAttackDirectly, findAttackApproachPath, findPath, findMovementPath, movementSegmentClear, findPickupPath, hasLineOfSight, moveActor, resolveReachableDestination, type Obstacle } from '../world/navigation';
+import { ACTOR_RADIUS, WORLD_WIDTH, WORLD_HEIGHT, type Obstacle } from '../world/navigation';
 import {
   CAMP, CAMP_RADIUS, CRYPT_GATE, CRYPT_EXIT, CRYPT_BOSS_POSITIONS,
   type WorldLayout
@@ -5288,6 +5288,7 @@ export class GameSimulation {
       || (s.zone !== 'wilderness' && s.zone !== 'crypt')
       || (s.dungeonId !== undefined && (s.zone !== 'crypt' || (s.dungeonId !== 'mine' && s.dungeonId !== 'cave')))) return false;
     const restoredWilderness = buildWilderness(s.worldSeed);
+    const restoredSpatial = createRegionSpatialContext(restoredWilderness.terrain, restoredWilderness.layout.camp);
     let restoredPopulation:ActIWildernessSession|null=null;
     if(s.wildernessPopulation!==undefined){
       if(!s.wildernessPopulation||typeof s.wildernessPopulation.sessionId!=='string'
@@ -5350,7 +5351,7 @@ export class GameSimulation {
           ||u.actor.type!==getMiniBossDefinition(u.actor.id)?.enemyType)return false;
         ids.add(u.actor.id);
       }
-      const bosses=validatedPopulationUnits(a.bosses,a.bosses,restoredWilderness.layout.obstacles);
+      const bosses=validatedPopulationUnits(a.bosses,a.bosses,restoredWilderness.layout.obstacles,undefined,restoredSpatial.navigation);
       if(!bosses||Object.keys(a.miniBossStates).length!==bosses.length)return false;
       for(const u of bosses){
         const state=a.miniBossStates[u.actor.id];
@@ -5368,8 +5369,8 @@ export class GameSimulation {
     if(finiteZone){
       if(s.wave!==0||s.respawnTimer!==0||!Array.isArray(s.enemies))return false;
       const canonical=restoredPopulation!.population.allUnits();
-      const live=validatedPopulationUnits(s.enemies.slice(0,canonicalCount),canonical,restoredWilderness.layout.obstacles);
-      const archive=validatedPopulationUnits(restoredPopulation!.population.snapshot(),canonical,restoredWilderness.layout.obstacles);
+      const live=validatedPopulationUnits(s.enemies.slice(0,canonicalCount),canonical,restoredWilderness.layout.obstacles,undefined,restoredSpatial.navigation);
+      const archive=validatedPopulationUnits(restoredPopulation!.population.snapshot(),canonical,restoredWilderness.layout.obstacles,undefined,restoredSpatial.navigation);
       if(!live||!archive||JSON.stringify(live)!==JSON.stringify(archive))return false;
     }
     const entry = s.dungeonId ? planActIDungeonEntrances(restoredWilderness).find(e => e.id === s.dungeonId) : null;
@@ -5378,8 +5379,8 @@ export class GameSimulation {
     if (!validOptionalDungeonRewardIds(s.optionalDungeonRewardIds ?? [])) return false;
     const restoredCrypt=s.zone==='crypt'&&!restoredVisit?buildCryptWorld(s.worldSeed):null;
     const layout = s.zone === 'crypt' ? (restoredVisit?.layout ?? restoredCrypt!.layout) : restoredWilderness.layout;
-    const restoredSpatial = createRegionSpatialContext(restoredWilderness.terrain, restoredWilderness.layout.camp);
-    const incomingNavigation = (s.zone === 'wilderness' ? createRegionSpatialContext(restoredWilderness.terrain, restoredWilderness.layout.camp) : createInteriorSpatialContext(restoredVisit?.interior ?? restoredCrypt!.dungeon)).navigation;
+    const incomingNavigation = s.zone === 'wilderness' ? restoredSpatial.navigation
+      : createInteriorSpatialContext(restoredVisit?.interior ?? restoredCrypt!.dungeon).navigation;
     const restoredIndex = restoredSpatial.chunks.createChunkIndex(restoredWilderness);
     const restoredMapWorld = restoredWilderness ? this.mapInput(restoredWilderness) : null;
     const cryptManifest = layout && (s.zone === 'crypt'
@@ -5679,7 +5680,7 @@ export class GameSimulation {
           && Number.isFinite(unit.elite.speedMultiplier) && unit.elite.speedMultiplier >= 1 && unit.elite.speedMultiplier <= 8
           && Number.isFinite(unit.elite.elapsedSeconds) && unit.elite.elapsedSeconds >= 0 && unit.elite.elapsedSeconds <= 86400
           && typeof unit.elite.deathTriggered === 'boolean'))
-        && validIntent(unit.intent)
+        && validIntentInBounds(unit.intent,incomingNavigation.bounds)
         && (unit.intent?.abilityId === undefined
           || monsterAction(unit.actor.type, unit.intent.abilityId) !== undefined
           || (() => {
