@@ -728,8 +728,11 @@ async function clearCryptNaturally(page: Page, timeoutMs: number): Promise<void>
       && !(damageWarning && !shieldActive && evadedWarning === warningName)
       && (resumeAttack || !pressed || Date.now() - lastTargetAt > 10_000)) {
       try {
-        // Only the real click may race with a death or summon retirement.
-        await roster.locator('button[data-enemy-id="'+chosen.id+'"]:not([disabled])').click({ timeout: 750 });
+        // Native Enter activation of the enabled roster button is ordinary
+        // keyboard input, with the same attack handler as a pointer click.
+        // Avoid spending every combat decision on pointer stability/scrolling
+        // under render load (CI 46298993355: 20/20 boss-loop click timeouts).
+        await roster.locator('button[data-enemy-id="'+chosen.id+'"]:not([disabled])').press('Enter', { timeout: 750 });
         lastTargetAt = Date.now();
         resumeAttack = false;
       } catch (error) {
