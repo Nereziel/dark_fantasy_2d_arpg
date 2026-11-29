@@ -4258,7 +4258,8 @@ export class GameSimulation {
       unit.intent = null;
       unit.cooldown = def.cooldown;
       const special = bossAction && intent.abilityId === bossAction.id ? bossAction : undefined;
-      if (special && !canResolveOptionalDungeonBossAction(special,actor,intent,this.world.obstacles)) {
+      if (special && !canResolveOptionalDungeonBossAction(special,actor,intent,this.world.obstacles,
+        this.areaNavigation.movementSegmentClear)) {
         this.events.push({ type: 'enemyAttack', enemyId: actor.id, hit: false });
         return;
       }
@@ -4293,7 +4294,8 @@ export class GameSimulation {
     if (bossAction && unit.cooldown <= 0 && (unit.abilityCooldowns?.[bossAction.id] ?? 0) <= 0
       && distance(actor,this.player) <= bossAction.range
       && this.areaNavigation.hasLineOfSight(actor,this.player,this.world.obstacles)
-      && canResolveOptionalDungeonBossAction(bossAction,actor,this.player,this.world.obstacles)) {
+      && canResolveOptionalDungeonBossAction(bossAction,actor,this.player,this.world.obstacles,
+        this.areaNavigation.movementSegmentClear)) {
       this.beginMonsterAttack(unit,bossAction);
       return;
     }
@@ -5702,7 +5704,8 @@ export class GameSimulation {
             const action=optionalDungeonBossAction(restoredVisit?.identity.dungeonId,s.dungeonStage,unit.actor.id);
             return !!action && unit.intent?.abilityId===action.id && unit.intent.pattern===action.attack
               && unit.intent.radius===action.areaRadius && unit.intent.total===action.windup
-              && canResolveOptionalDungeonBossAction(action,unit.actor,unit.intent,layout.obstacles);
+              && canResolveOptionalDungeonBossAction(action,unit.actor,unit.intent,layout.obstacles,
+                 incomingNavigation.movementSegmentClear);
           })())
         && (unit.intent === null
           || unit.intent.abilityId !== undefined

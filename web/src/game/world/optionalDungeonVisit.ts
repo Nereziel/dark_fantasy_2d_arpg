@@ -1,7 +1,7 @@
 // MIT — pure authoritative transition planning. No reward or save side effects.
 import type {Point} from '../core/types';
 import type {WorldLayout} from './generator';
-import {ACTOR_RADIUS,canOccupy,hasLineOfSight} from './navigation';
+import {ACTOR_RADIUS,createZoneNavigation,type ZoneBounds} from './navigation';
 import {buildActIDungeonInterior,planActIDungeonEntrances,type ActIDungeonId} from './actIDungeonEntrances';
 import type {ProceduralDungeonResult} from './proceduralDungeon';
 import type {WildernessRuntimeWorld} from './wildernessRuntime';
@@ -23,11 +23,12 @@ const REACH=72;
 function optionalId(id:unknown):id is OptionalDungeonId{
   return id==='mine'||id==='cave';
 }
-function withinReach(actor:TransitionActor,target:Readonly<Point>,layout:WorldLayout):boolean{
+function withinReach(actor:TransitionActor,target:Readonly<Point>,layout:WorldLayout,bounds:ZoneBounds):boolean{
+  const navigation=createZoneNavigation(bounds);
   return actor?.alive===true&&Number.isFinite(actor.x)&&Number.isFinite(actor.y)
     &&Math.hypot(actor.x-target.x,actor.y-target.y)<=REACH
-    &&canOccupy(actor,ACTOR_RADIUS,layout.obstacles)
-    &&hasLineOfSight(actor,target,layout.obstacles);
+    &&navigation.canOccupy(actor,ACTOR_RADIUS,layout.obstacles)
+    &&navigation.hasLineOfSight(actor,target,layout.obstacles);
 }
 
 /** Prepare a complete visit before any mutation. The authoritative simulation
@@ -38,7 +39,7 @@ export function planOptionalDungeonEntry(world:WildernessRuntimeWorld,id:unknown
   actor:TransitionActor):OptionalDungeonVisit|null{
   if(!optionalId(id))return null;
   const entry=planActIDungeonEntrances(world).find(e=>e.id===id);
-  if(!entry||!withinReach(actor,entry.position,world.layout))return null;
+  if(!entry||!withinReach(actor,entry.position,world.layout,world.terrain))return null;
   const interior=buildActIDungeonInterior(world.layout.seed,id);
   const combat=interior.encounterSpawns.find(s=>s.kind==='combat');
   const elite=interior.encounterSpawns.find(s=>s.kind==='elite');
@@ -65,6 +66,6 @@ export function planOptionalDungeonExit(world:WildernessRuntimeWorld,active:Opti
   const interior=buildActIDungeonInterior(active.worldSeed,active.dungeonId);
   const layout:WorldLayout={seed:active.worldSeed,camp:{...interior.playerSpawn},
     obstacles:interior.obstacles.map(o=>({...o})),encounterPositions:[]};
-  if(!withinReach(actor,interior.exitPosition,layout))return null;
+  if(!withinReach(actor,interior.exitPosition,layout,interior))return null;
   return {...entry.returnPosition};
 }
