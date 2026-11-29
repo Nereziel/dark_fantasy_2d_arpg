@@ -4,6 +4,9 @@ import { GameSimulation } from '../../src/game/core/GameSimulation';
 import type { Point } from '../../src/game/core/types';
 import type { ClassId } from '../../src/game/data/classes';
 import { CRYPT_EXIT, CRYPT_GATE } from '../../src/game/world/generator';
+import { ENEMY_DEFINITIONS } from '../../src/game/enemies/enemies';
+import { buildWilderness } from '../../src/game/world/wildernessRuntime';
+import type { TerrainTile } from '../../src/game/world/wildernessTerrain';
 
 // The current generator deliberately accepts only legacy dimensions. Replace
 // its output at the builder boundary, NOT simulation, navigation or planners.
@@ -39,6 +42,30 @@ vi.mock('../../src/game/world/dungeonRuntime', async importOriginal => {
         },
         layout: { ...base.layout, obstacles }
       };
+    }
+  };
+});
+
+// A separate seed exercises the real finite-population owner in a region
+// larger than its interior. Preserve the generated metadata and supply a
+// complete tile grid with open collision, as in the population-owner tests.
+vi.mock('../../src/game/world/wildernessRuntime', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../src/game/world/wildernessRuntime')>();
+  return {
+    ...actual,
+    buildWilderness(seed: number) {
+      const base = actual.buildWilderness(seed);
+      if (seed !== 44) return base;
+      const width = 6600, height = 4200;
+      const layout = { ...base.layout, obstacles: [] };
+      const prior = new Map(base.terrain.tiles.map(tile => [tile.x + '/' + tile.y, tile]));
+      const tiles: TerrainTile[] = [];
+      for (let y = 0; y < height; y += 80) for (let x = 0; x < width; x += 80) {
+        const tile = prior.get(x + '/' + y);
+        tiles.push({ x, y, width: Math.min(80, width - x), height: Math.min(80, height - y),
+          terrainId: tile?.terrainId ?? 'dark_grass', variant: tile?.variant ?? 0 });
+      }
+      return { ...base, layout, terrain: { ...base.terrain, width, height, layout, tiles, roads: [] } };
     }
   };
 });
@@ -203,5 +230,71 @@ describe('#208 GameSimulation incoming-area restore and route lifecycle', () => 
     game.command({ type: 'usePortal' });
     expect(game.snapshot().zone).toBe('wilderness');
     expect(game.snapshot().worldSeed).toBe(42);
+  });
+});
+
+describe('#208 owning navigation for restored combat records', () => {
+  it('accepts a locked enemy target beyond legacy edges in a large incoming interior', () => {
+    const incoming = enterCrypt(1).snapshot();
+    const enemy = incoming.enemies[0]!;
+    enemy.intent = { x: 3000, y: 2000, pattern: ENEMY_DEFINITIONS[enemy.actor.type].attack,
+      radius: 50, remaining: 0.5, total: 1 };
+    const receiver = enterCrypt(0);
+    expect(receiver.restore(incoming)).toBe(true);
+    expect(receiver.snapshot().enemies[0]!.intent).toEqual(enemy.intent);
+  });
+
+  it.each([{ x: 1810, y: 300 }, { x: 180, y: 1300 }])(
+    'rejects a locked target outside a smaller incoming interior atomically: %j', target => {
+      const incoming = enterCrypt(0).snapshot();
+      const enemy = incoming.enemies[0]!;
+      enemy.intent = { ...target, pattern: ENEMY_DEFINITIONS[enemy.actor.type].attack,
+        radius: 50, remaining: 0.5, total: 1 };
+      const receiver = enterCrypt(1);
+      const before = receiver.snapshot();
+      expect(receiver.restore(incoming)).toBe(false);
+      expect(receiver.snapshot()).toEqual(before);
+      expect(receiver.drainEvents()).toEqual([]);
+    });
+
+  it('round-trips an active finite-region enemy and its intent beyond legacy edges', () => {
+    const game = new GameSimulation(44);
+    expect(game.startFinitePopulation('large-region')).toBe(true);
+    const incoming = game.snapshot();
+    expect(incoming.wildernessPopulation).toBeDefined();
+    const enemy = incoming.enemies[0]!;
+    const archived = incoming.wildernessPopulation!.enemies.find(unit => unit.actor.id === enemy.actor.id)!;
+    expect(archived).toBeDefined();
+    for (const unit of [enemy, archived]) {
+      Object.assign(unit.actor, { x: 3000, y: 2000, health: unit.actor.health - 1 });
+      unit.intent = { x: 3100, y: 2000, pattern: ENEMY_DEFINITIONS[unit.actor.type].attack,
+        radius: 50, remaining: 0.5, total: 1 };
+    }
+    const receiver = new GameSimulation(42);
+    expect(receiver.restore(incoming)).toBe(true);
+    const restored = receiver.snapshot();
+    expect(restored.enemies[0]!.actor).toEqual(enemy.actor);
+    expect(restored.enemies[0]!.intent).toEqual(enemy.intent);
+    expect(restored.wildernessPopulation).toEqual(incoming.wildernessPopulation);
+  });
+
+  it('restores a wilderness boss archive with region bounds while inside a smaller crypt', () => {
+    const game = new GameSimulation(44);
+    expect(game.startFinitePopulation('large-archive')).toBe(true);
+    const marker = buildWilderness(44).features.find(feature => feature.id === 'wild.poi.1');
+    expect(marker).toBeDefined();
+    place(game, marker!.position);
+    tick(game, 1);
+    expect(game.snapshot().enemies.some(unit => unit.actor.id === 'corrupted_knight')).toBe(true);
+    place(game, CRYPT_GATE);
+    game.command({ type: 'usePortal' });
+    const incoming = game.snapshot();
+    expect(incoming.zone).toBe('crypt');
+    const boss = incoming.wildernessCombat?.bosses.find(unit => unit.actor.id === 'corrupted_knight');
+    expect(boss).toBeDefined();
+    Object.assign(boss!.actor, { x: 3000, y: 2000 });
+    const receiver = new GameSimulation(42);
+    expect(receiver.restore(incoming)).toBe(true);
+    expect(receiver.snapshot().wildernessCombat?.bosses.find(unit => unit.actor.id === 'corrupted_knight')?.actor).toEqual(boss!.actor);
   });
 });
