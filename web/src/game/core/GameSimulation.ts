@@ -4709,7 +4709,7 @@ export class GameSimulation {
       this.follow(this.player, point, speed, dt);
       // Never cut a corner simply because the previous waypoint is close.
       // Continue to its exact position until the next swept segment is clear.
-      if (distance(this.player, point) <= 6 &&
+      if (distance(this.player, point) <= (this.movePath.length === 1 ? 1 : 6) &&
         (this.movePath.length===1||this.areaNavigation.movementSegmentClear(this.player,this.movePath[1]!,this.world.obstacles)))this.movePath.shift();
     }
 
