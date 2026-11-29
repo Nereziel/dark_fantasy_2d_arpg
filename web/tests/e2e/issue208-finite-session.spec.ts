@@ -1,9 +1,9 @@
 import {test,expect} from '@playwright/test';
 import {openCharacterCreation,enterWorld,returnToMenu,continueGame} from './character-menu';
-test('finite playtest opens a new instance only on application reload',async({page})=>{
+test('default finite world opens a new instance only on application reload',async({page})=>{
   test.setTimeout(60_000);
   await page.setViewportSize({width:800,height:600});
-  await page.goto('./?population=finite');
+  await page.goto('./');
   await page.locator('#menu-language').selectOption('en');
   await openCharacterCreation(page,'Finite Session');
   await enterWorld(page);

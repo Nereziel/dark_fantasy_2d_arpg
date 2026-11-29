@@ -1,4 +1,4 @@
-import { openCharacterCreation, enterWorld, continueGame, saveFromMenu, returnToMenu } from './character-menu';
+import { openCharacterCreation, enterWorld, continueGame, saveFromMenu, returnToMenu, nearestOrdinaryEnemy, expectFreshFiniteRoster } from './character-menu';
 import { test, expect } from '@playwright/test';
 import { heldIsoMoveEast } from './iso-input';
 
@@ -14,21 +14,18 @@ test('switches Czech/English in the menu and game without losing the scene', asy
   await expect(page.locator('.game-hud')).toBeVisible();
   await expect(page.locator('canvas[data-renderer="isometric-preview"]')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Poražení nepřátelé')).toBeVisible();
-  await expect(page.locator('.enemy-roster')).toContainText('Přízrak');
-
+  await expectFreshFiniteRoster(page);
+  // Select an actual ordinary actor by stable identity, not a legacy wave's
+  // assumed monster species. The generated biome decides the enemy types.
+  const target = await nearestOrdinaryEnemy(page);
+  const czech = await target.locator('.roster-label').innerText();
   await page.locator('#game-language').selectOption('en');
   await expect(page.getByText('Enemies defeated')).toBeVisible();
-  await expect(page.locator('.enemy-roster')).toContainText('Wraith');
-  // The overworld can add deterministic optional enemies; roster cardinality is not fixed.
-  const roster = page.locator('.enemy-roster button');
-  await expect(roster.nth(2)).toBeVisible();
-  const rosterCount = await roster.count();
-  expect(rosterCount).toBeGreaterThanOrEqual(3);
-  await expect(page.locator('.enemy-roster-title')).toContainText(`${rosterCount}/${rosterCount}`);
-  const skeleton = page.locator('.enemy-roster button').filter({ hasText: 'Skeleton Warrior' });
-  await skeleton.click();
-  await expect(skeleton).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('.enemy-roster button.targeted')).toContainText('Skeleton Warrior');
+  await expect(target.locator('.roster-label')).not.toHaveText(czech);
+  const english = await target.locator('.roster-label').innerText();
+  await target.click();
+  await expect(target).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.enemy-roster button.targeted .roster-label')).toHaveText(english);
   await expect(page.locator('.game-hud')).toBeVisible();
 
   await saveFromMenu(page);
@@ -82,8 +79,7 @@ test('casts a Paladin ability and localizes effects without restarting the game'
   await expect(page.getByText('Paladin · Úroveň 1')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Posvěcená půda' })).toBeEnabled();
   await expect(page.locator('.effect-chip.beneficial')).toHaveCount(0);
-  // Seeded optional encounters can add an extra hostile actor to the initial pack.
-  await expect(page.locator('.enemy-roster-title')).toContainText(new RegExp('[34]/[34]'));
+  await expectFreshFiniteRoster(page);
 });
 
 test('retains character-only save v11 and creates a fresh seed-scoped world on reload', async ({ page }) => {
@@ -95,10 +91,7 @@ test('retains character-only save v11 and creates a fresh seed-scoped world on r
   await expect(page.locator('.zone-name')).toHaveText('Emberwatch Camp');
   const firstSeed = await page.locator('.game-screen').getAttribute('data-world-seed');
   expect(firstSeed).not.toBeNull();
-  // Optional seeded encounters can add an enemy. Verify the original full
-  // roster rather than assuming every random seed has exactly three.
-  const roster = page.locator('.enemy-roster-title');
-  await expect(roster).toHaveText(/^Enemies · (3\/3|4\/4) · Wave 1$/);
+  await expectFreshFiniteRoster(page);
   // New character creation triggers a real IndexedDB autosave, no manual button.
   await expect.poll(async () => page.evaluate(async () => {
     return await new Promise<number | null>((resolve) => {
@@ -132,7 +125,7 @@ test('retains character-only save v11 and creates a fresh seed-scoped world on r
   const secondSeed = await page.locator('.game-screen').getAttribute('data-world-seed');
   // A new application launch regenerates the world; character v11 persists.
   expect(secondSeed).not.toBe(firstSeed);
-  await expect(roster).toHaveText(/^Enemies · (3\/3|4\/4) · Wave 1$/);
+  await expectFreshFiniteRoster(page);
   await expect(page.locator('.effect-chip')).toHaveCount(0);
 });
 
@@ -243,8 +236,8 @@ test('enters a separate procedurally generated crypt, returns to camp and reload
   await page.getByRole('button', { name: 'Enter the crypt' }).click();
   await expect(page.locator('.game-screen')).toHaveAttribute('data-zone', 'crypt', { timeout: 20_000 });
   await expect(page.locator('.zone-name')).toHaveText('Crypt of the Hollow Crown');
-  await expect(page.getByText('Crypt guardians')).toBeVisible();
-  await expect(page.locator('.enemy-roster button')).toHaveCount(3);
+  await expect(page.locator('.dungeon-panel')).toContainText('The Hollow King');
+  await expect(page.locator('.enemy-roster button[data-enemy-id]')).toHaveCount(6);
   await expect(page.getByRole('button', { name: 'Browse wares' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Speak to the warden' })).toBeDisabled();
   await expect(page.locator('.game-screen')).toHaveAttribute('data-world-seed', seed!);
@@ -253,15 +246,14 @@ test('enters a separate procedurally generated crypt, returns to camp and reload
   await expect(page.locator('.game-screen')).toHaveAttribute('data-zone', 'wilderness');
   await expect(page.locator('.zone-name')).toHaveText('Emberwatch Camp');
   await expect(page.getByRole('button', { name: 'Browse wares' })).toBeVisible();
-  const rosterBefore=await page.locator('.enemy-roster-title').innerText();
-  expect(rosterBefore).toMatch(/[3-6]\/[3-6]/);
+  await expectFreshFiniteRoster(page);
   await saveFromMenu(page);
   await expect(page.getByRole('status')).toContainText('Hero saved');
   await page.reload();
   await continueGame(page);
   await expect(page.locator('.game-screen')).toHaveAttribute('data-zone', 'wilderness');
   await expect(page.locator('.game-screen')).not.toHaveAttribute('data-world-seed',seed!);
-  await expect(page.locator('.enemy-roster-title')).toHaveText(/^Enemies · (3\/3|4\/4) · Wave 1$/);
+  await expectFreshFiniteRoster(page);
   await expect(page.locator('canvas[data-renderer="isometric-preview"]')).toHaveAttribute('data-prop-visuals', /"soul-shrine":"shrine"/);
 });
 

@@ -811,7 +811,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   // A missing HUD control must fail at the specific action, not consume
   // the entire fifteen-minute playthrough allowance.
   page.setDefaultTimeout(8_000);
-  await page.goto('./?population=finite');
+  await page.goto('./');
   await page.locator('#menu-language').selectOption('en');
   await openCharacterCreation(page);
   await page.getByRole('button', { name: /Paladin/ }).click();
@@ -1233,7 +1233,7 @@ test.describe('touch input', () => {
   const dialog = page.getByRole('dialog', { name: 'Strážkyně Vesna' });
   await dialog.getByRole('button', { name: 'Přijmout úkol' }).click();
   await dialog.getByRole('button', { name: 'Odejít' }).click();
-  const target = page.locator('.enemy-roster button:not([disabled])').first();
+  const target = await nearestRosterTarget(page.locator('.enemy-roster button[data-enemy-id^="population-"]:not([disabled]):not(.eliteTarget)'));
   await target.tap();
   await expect.poll(() => activeQuestCount(page), { timeout: 55_000 })
     .toBeGreaterThan(0);

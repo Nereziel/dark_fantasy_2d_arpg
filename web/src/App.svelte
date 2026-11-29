@@ -70,7 +70,7 @@
   import { xpRequiredForLevel } from './game/progression/progressionRules';
 
   // Explicit playtest opt-in until the existing campaign browser suite is migrated.
-  const bridge = new GameBridge({finitePopulation:new URLSearchParams(window.location.search).get('population')==='finite'});
+  const bridge = new GameBridge();
   // No browser AudioContext is created until an explicit trusted user gesture.
   const audio = new WebAudioDirector();
   let playing = $state(false);

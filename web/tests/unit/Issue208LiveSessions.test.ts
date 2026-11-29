@@ -4,7 +4,7 @@ import {GameBridge} from '../../src/game/bridge/GameBridge';
 const a='char-'+'a'.repeat(32),b='char-'+'b'.repeat(32);
 function bridge(seeds:number[]){
   let i=0;
-  return new GameBridge({finitePopulation:true,nextSeed:()=>seeds[i++]!,
+  return new GameBridge({nextSeed:()=>seeds[i++]!,
     nextSessionId:()=> 'instance-'+i});
 }
 describe('live character sessions',()=>{

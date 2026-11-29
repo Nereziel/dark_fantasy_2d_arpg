@@ -32,7 +32,7 @@ export class GameBridge implements GameStateReader {
     this.emit();return true;
   }
   private prepareFiniteWorld(simulation:GameSimulation):boolean {
-    return !this.sessions.finitePopulation||simulation.startFinitePopulation(
+    return this.sessions.finitePopulation===false||simulation.startFinitePopulation(
       (this.sessions.nextSessionId??(()=>crypto.randomUUID()))());
   }
   /** New named hero, new instance. Existing live heroes remain frozen. */
