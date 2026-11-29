@@ -1,6 +1,6 @@
 // GPL-3.0-only
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { resolveActorFacing, directionalPixelView, activeFacingAim } from '../../src/game/phaser/isometricActorFacing';
+import { resolveActorFacing, directionalPixelView, activeFacingAim, sampleEnemyMotion, type EnemyMotionMemory } from '../../src/game/phaser/isometricActorFacing';
 import { renderPixelAtlas, pixelAtlasKey, directionalPixelAtlasKey, type PixelActor } from '../../src/game/phaser/pixelSpriteAtlas';
 import type { IsometricFacing } from '../../src/game/phaser/isometricProjection';
 
@@ -83,5 +83,52 @@ describe('active skill facing', () => {
     expect(activeFacingAim(position, { mode: 'SELF' }, 'enemy', lookup)).toBeUndefined();
     expect(activeFacingAim(position, { mode: 'TARGET_ENTITY', targetId: 'missing' }, 'enemy', lookup)).toBeUndefined();
     expect(activeFacingAim(position, undefined, null, lookup)).toBeUndefined();
+  });
+});
+
+
+describe('enemy idle animation stability', () => {
+  it('keeps idle facing despite alternating visible collision corrections', () => {
+    let memory = sampleEnemyMotion(position, 0, undefined, { x: 140, y: 60 });
+    for (let frame = 1; frame <= 120; frame++) {
+      const p = { x: 100 + (frame % 2 ? 3 : -3), y: 100 - (frame % 2 ? 3 : -3) };
+      memory = sampleEnemyMotion(p, frame * 16, memory);
+      expect(memory.moving).toBe(false);
+      expect(memory.facing).toBe('e');
+    }
+  });
+  it.each([16,33])('recognizes sustained travel at a %dms render interval, then idles and reverses', dt => {
+    let memory: EnemyMotionMemory | undefined;
+    let now = 0;
+    let x = 100;
+    for (; now <= 400; now += dt) {
+      x = 100 + now * .08;
+      memory = sampleEnemyMotion({ x, y: 100 }, now, memory);
+    }
+    expect(memory).toMatchObject({moving:true,facing:'se'});
+    for (let i = 0; i < 250 / dt; i++, now += dt)
+      memory = sampleEnemyMotion({x,y:100},now,memory);
+    expect(memory).toMatchObject({moving:false,facing:'se'});
+    for (let i = 0; i < 400 / dt; i++, now += dt) {
+      x -= dt * .08;
+      memory = sampleEnemyMotion({x,y:100},now,memory);
+    }
+    expect(memory).toMatchObject({moving:true,facing:'nw'});
+  });
+  it('does not animate running on duplicate fixed-step snapshots or after a long pause', () => {
+    let memory = sampleEnemyMotion(position,0);
+    for(let i=1;i<=12;i++) memory=sampleEnemyMotion(position,i*16,memory);
+    expect(memory.moving).toBe(false);
+    memory=sampleEnemyMotion({x:500,y:500},2000,memory);
+    expect(memory).toMatchObject({moving:false,facing:'s'});
+  });
+  it('uses immediate combat aim instead of movement and preserves that facing at rest', () => {
+    let memory=sampleEnemyMotion(position,0);
+    memory=sampleEnemyMotion({x:110,y:100},110,memory);
+    expect(memory).toMatchObject({moving:true,facing:'se'});
+    memory=sampleEnemyMotion({x:110,y:100},120,memory,{x:70,y:140});
+    expect(memory).toMatchObject({moving:false,facing:'w'});
+    memory=sampleEnemyMotion({x:110,y:100},240,memory);
+    expect(memory).toMatchObject({moving:false,facing:'w'});
   });
 });
