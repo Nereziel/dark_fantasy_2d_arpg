@@ -3443,7 +3443,7 @@ export class GameSimulation {
         maxHits: Math.min(8, (spell.bounceCount ?? 3) + bonuses.chainCount),
         hopRange: spell.bounceRange ?? 160,
         maxRange: spell.range, obstacles: this.world.obstacles
-      })) {
+      }, this.areaNavigation)) {
         const unit = this.units.find(u => u.actor.id === hit.id && u.actor.alive);
         if (!unit) continue;
         const dealt = this.applyDamage(spell.power * hit.multiplier
@@ -3458,7 +3458,7 @@ export class GameSimulation {
       if (!next) return;
       const delay = spell.impactDelay ?? 0.85;
       const zone = createMageZone('mage-zone-' + next, 'hero', aim.position,
-        spell.radius * (1 + bonuses.areaRadius), delay, delay, 'fire');
+        spell.radius * (1 + bonuses.areaRadius), delay, delay, 'fire', this.areaNavigation.bounds);
       if (zone) this.mageZones.push(zone);
     } else if (id === 'teleport' && aim?.mode === 'GROUND_POSITION') {
       const destination = planMageTeleport(this.player, aim.position,
@@ -3481,7 +3481,7 @@ export class GameSimulation {
       if (!next) return;
       const zone = createMageZone('mage-zone-' + next, 'hero', aim.position,
         spell.radius * (1 + bonuses.areaRadius), spell.duration,
-        spell.tickInterval ?? 0.75, 'frost');
+        spell.tickInterval ?? 0.75, 'frost', this.areaNavigation.bounds);
       if (zone) this.mageZones.push(zone);
     }
   }
@@ -3495,7 +3495,7 @@ export class GameSimulation {
     const bonuses = projectTalentBonuses(this.talentRanks);
     const stillActive: MageTimedZone[] = [];
     for (const zone of this.mageZones) {
-      const result = stepMageZone(zone, dt, roster, this.world.obstacles);
+      const result = stepMageZone(zone, dt, roster, this.world.obstacles, this.areaNavigation);
       if (!result) continue;
       for (const ids of result.pulses) {
         for (const enemyId of ids) {
@@ -5543,7 +5543,7 @@ export class GameSimulation {
       || (s.classId !== 'MAGE' && Object.keys(s.mageCooldowns ?? {}).length > 0)
       || (s.mageZones !== undefined && (!Array.isArray(s.mageZones)
         || s.mageZones.length > 3 || (s.classId !== 'MAGE' && s.mageZones.length > 0)
-        || s.mageZones.some(z => !validMageZone(z))
+        || s.mageZones.some(z => !validMageZone(z, incomingNavigation.bounds))
         || new Set(s.mageZones.map(z => z.id)).size !== s.mageZones.length))
       || (s.classAction?.warlockAbilityId !== undefined
         && !((s.warlockCooldowns?.[s.classAction.warlockAbilityId] ?? 0)>0))
