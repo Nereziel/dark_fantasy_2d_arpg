@@ -32,7 +32,7 @@ Tyto součásti se nyní načítají ze vzdálených CDN v `dark_fantasy_2d_arpg
 
 ## Modern web client / Moderní webový klient
 
-Inventory from `web/package-lock.json` at `f6d90aaa` (includes optional and development packages; not a claim about the final bundle). Keep actual distributed license texts, notices and any applicable source obligations with release artifacts. Review the generated bundle separately before PWA/desktop/Steam distribution.
+Inventory generated from `web/package-lock.json` (includes optional and development packages; not a claim about the final bundle). Keep actual distributed license texts, notices and any applicable source obligations with release artifacts. Review the generated bundle separately before PWA/desktop/Steam distribution.
 
 ### 0BSD (1)
 
@@ -40,13 +40,13 @@ Inventory from `web/package-lock.json` at `f6d90aaa` (includes optional and deve
 
 ### Apache-2.0 (8)
 
-- `@playwright/test@1.56.1 (dev)`
+- `@playwright/test@1.65.1 (dev)`
 - `aria-query@5.3.1`
 - `axobject-query@4.1.0`
 - `detect-libc@2.1.2 (dev)`
 - `expect-type@1.4.0 (dev)`
-- `playwright@1.56.1 (dev)`
-- `playwright-core@1.56.1 (dev)`
+- `playwright-core@1.65.1 (dev)`
+- `playwright@1.65.1 (dev)`
 - `typescript@6.0.3 (dev)`
 
 ### BSD-3-Clause (2)
@@ -70,37 +70,8 @@ Inventory from `web/package-lock.json` at `f6d90aaa` (includes optional and deve
 - `timers-ext@0.1.8`
 - `type@2.7.3`
 
-### MIT (143)
+### MIT (110)
 
-- `@emnapi/core@2.0.0-beta.2 (dev)`
-- `@emnapi/runtime@2.0.0-beta.2 (dev)`
-- `@emnapi/wasi-threads@2.2.0 (dev)`
-- `@esbuild/aix-ppc64@0.28.2 (dev)`
-- `@esbuild/android-arm@0.28.2 (dev)`
-- `@esbuild/android-arm64@0.28.2 (dev)`
-- `@esbuild/android-x64@0.28.2 (dev)`
-- `@esbuild/darwin-arm64@0.28.2 (dev)`
-- `@esbuild/darwin-x64@0.28.2 (dev)`
-- `@esbuild/freebsd-arm64@0.28.2 (dev)`
-- `@esbuild/freebsd-x64@0.28.2 (dev)`
-- `@esbuild/linux-arm@0.28.2 (dev)`
-- `@esbuild/linux-arm64@0.28.2 (dev)`
-- `@esbuild/linux-ia32@0.28.2 (dev)`
-- `@esbuild/linux-loong64@0.28.2 (dev)`
-- `@esbuild/linux-mips64el@0.28.2 (dev)`
-- `@esbuild/linux-ppc64@0.28.2 (dev)`
-- `@esbuild/linux-riscv64@0.28.2 (dev)`
-- `@esbuild/linux-s390x@0.28.2 (dev)`
-- `@esbuild/linux-x64@0.28.2 (dev)`
-- `@esbuild/netbsd-arm64@0.28.2 (dev)`
-- `@esbuild/netbsd-x64@0.28.2 (dev)`
-- `@esbuild/openbsd-arm64@0.28.2 (dev)`
-- `@esbuild/openbsd-x64@0.28.2 (dev)`
-- `@esbuild/openharmony-arm64@0.28.2 (dev)`
-- `@esbuild/sunos-x64@0.28.2 (dev)`
-- `@esbuild/win32-arm64@0.28.2 (dev)`
-- `@esbuild/win32-ia32@0.28.2 (dev)`
-- `@esbuild/win32-x64@0.28.2 (dev)`
 - `@formatjs/ecma402-abstract@2.3.6`
 - `@formatjs/fast-memoize@2.2.7`
 - `@formatjs/icu-messageformat-parser@2.11.4`
@@ -111,36 +82,34 @@ Inventory from `web/package-lock.json` at `f6d90aaa` (includes optional and deve
 - `@jridgewell/resolve-uri@3.1.3`
 - `@jridgewell/sourcemap-codec@1.6.0`
 - `@jridgewell/trace-mapping@0.3.31`
-- `@napi-rs/wasm-runtime@1.2.6 (dev)`
-- `@oxc-project/types@0.156.0 (dev)`
-- `@rolldown/binding-android-arm-eabi@1.2.19 (dev)`
-- `@rolldown/binding-android-arm64@1.2.19 (dev)`
-- `@rolldown/binding-darwin-arm64@1.2.19 (dev)`
-- `@rolldown/binding-darwin-x64@1.2.19 (dev)`
-- `@rolldown/binding-freebsd-x64@1.2.19 (dev)`
-- `@rolldown/binding-linux-arm-gnueabihf@1.2.19 (dev)`
-- `@rolldown/binding-linux-arm64-gnu@1.2.19 (dev)`
-- `@rolldown/binding-linux-arm64-musl@1.2.19 (dev)`
-- `@rolldown/binding-linux-ppc64-gnu@1.2.19 (dev)`
-- `@rolldown/binding-linux-s390x-gnu@1.2.19 (dev)`
-- `@rolldown/binding-linux-x64-gnu@1.2.19 (dev)`
-- `@rolldown/binding-linux-x64-musl@1.2.19 (dev)`
-- `@rolldown/binding-openharmony-arm64@1.2.19 (dev)`
-- `@rolldown/binding-wasm32-wasi@1.2.19 (dev)`
-- `@rolldown/binding-win32-arm64-msvc@1.2.19 (dev)`
-- `@rolldown/binding-win32-x64-msvc@1.2.19 (dev)`
+- `@oxc-project/types@0.160.0 (dev)`
+- `@rolldown/binding-android-arm-eabi@1.3.4 (dev)`
+- `@rolldown/binding-android-arm64@1.3.4 (dev)`
+- `@rolldown/binding-darwin-arm64@1.3.4 (dev)`
+- `@rolldown/binding-darwin-x64@1.3.4 (dev)`
+- `@rolldown/binding-freebsd-x64@1.3.4 (dev)`
+- `@rolldown/binding-linux-arm-gnueabihf@1.3.4 (dev)`
+- `@rolldown/binding-linux-arm64-gnu@1.3.4 (dev)`
+- `@rolldown/binding-linux-arm64-musl@1.3.4 (dev)`
+- `@rolldown/binding-linux-ppc64-gnu@1.3.4 (dev)`
+- `@rolldown/binding-linux-s390x-gnu@1.3.4 (dev)`
+- `@rolldown/binding-linux-x64-gnu@1.3.4 (dev)`
+- `@rolldown/binding-linux-x64-musl@1.3.4 (dev)`
+- `@rolldown/binding-openharmony-arm64@1.3.4 (dev)`
+- `@rolldown/binding-wasm32-wasi@1.3.4 (dev)`
+- `@rolldown/binding-win32-arm64-msvc@1.3.4 (dev)`
+- `@rolldown/binding-win32-x64-msvc@1.3.4 (dev)`
 - `@rolldown/pluginutils@1.1.1 (dev)`
 - `@sveltejs/acorn-typescript@1.0.13`
 - `@sveltejs/load-config@0.2.3 (dev)`
-- `@sveltejs/vite-plugin-svelte@7.3.1 (dev)`
-- `@tybys/wasm-util@0.10.5 (dev)`
+- `@sveltejs/vite-plugin-svelte@7.3.2 (dev)`
 - `@types/chai@5.2.3 (dev)`
 - `@types/deep-eql@4.0.2 (dev)`
 - `@types/estree@1.0.10`
-- `@types/node@22.18.6 (dev)`
-- `@vitest/mocker@5.1.1 (dev)`
+- `@types/node@26.6.11 (dev)`
 - `@vitest/mocker/node_modules/estree-walker@3.0.3 (dev)`
-- `@vitest/spy@5.1.1 (dev)`
+- `@vitest/mocker@5.1.2 (dev)`
+- `@vitest/spy@5.1.2 (dev)`
 - `acorn@8.19.0`
 - `assertion-error@2.0.1 (dev)`
 - `chai@6.3.0 (dev)`
@@ -148,16 +117,14 @@ Inventory from `web/package-lock.json` at `f6d90aaa` (includes optional and deve
 - `clsx@2.1.1`
 - `decimal.js@10.6.0`
 - `deepmerge@4.3.1`
-- `devalue@5.9.4`
+- `devalue@6.0.4`
 - `es-module-lexer@2.3.2 (dev)`
 - `es6-iterator@2.0.3`
-- `esbuild@0.28.2 (dev)`
 - `esm-env@1.2.2`
 - `esrap@2.4.2`
 - `estree-walker@2.0.2`
 - `eventemitter3@5.0.4`
 - `fdir@6.5.0 (dev)`
-- `fsevents@2.3.2 (dev)`
 - `globalyzer@0.1.0`
 - `globrex@0.1.2`
 - `is-promise@2.2.2`
@@ -167,27 +134,26 @@ Inventory from `web/package-lock.json` at `f6d90aaa` (includes optional and deve
 - `magic-string@1.4.5 (dev)`
 - `mri@1.2.0`
 - `nanoid@3.3.20 (dev)`
-- `obug@2.2.1 (dev)`
+- `napi-windows-process-start-time@0.1.0 (dev)`
+- `obug@3.0.0 (dev)`
 - `phaser@4.2.1`
 - `picomatch@4.0.7 (dev)`
 - `postcss@8.5.33 (dev)`
 - `readdirp@4.1.2 (dev)`
-- `rolldown@1.2.19 (dev)`
+- `rolldown@1.3.4 (dev)`
 - `sade@1.8.1`
 - `std-env@4.3.0 (dev)`
-- `svelte@5.58.0`
 - `svelte-check@4.7.8 (dev)`
-- `svelte-i18n@4.0.1`
 - `svelte-i18n/node_modules/@esbuild/aix-ppc64@0.19.12`
-- `svelte-i18n/node_modules/@esbuild/android-arm@0.19.12`
 - `svelte-i18n/node_modules/@esbuild/android-arm64@0.19.12`
+- `svelte-i18n/node_modules/@esbuild/android-arm@0.19.12`
 - `svelte-i18n/node_modules/@esbuild/android-x64@0.19.12`
 - `svelte-i18n/node_modules/@esbuild/darwin-arm64@0.19.12`
 - `svelte-i18n/node_modules/@esbuild/darwin-x64@0.19.12`
 - `svelte-i18n/node_modules/@esbuild/freebsd-arm64@0.19.12`
 - `svelte-i18n/node_modules/@esbuild/freebsd-x64@0.19.12`
-- `svelte-i18n/node_modules/@esbuild/linux-arm@0.19.12`
 - `svelte-i18n/node_modules/@esbuild/linux-arm64@0.19.12`
+- `svelte-i18n/node_modules/@esbuild/linux-arm@0.19.12`
 - `svelte-i18n/node_modules/@esbuild/linux-ia32@0.19.12`
 - `svelte-i18n/node_modules/@esbuild/linux-loong64@0.19.12`
 - `svelte-i18n/node_modules/@esbuild/linux-mips64el@0.19.12`
@@ -202,23 +168,23 @@ Inventory from `web/package-lock.json` at `f6d90aaa` (includes optional and deve
 - `svelte-i18n/node_modules/@esbuild/win32-ia32@0.19.12`
 - `svelte-i18n/node_modules/@esbuild/win32-x64@0.19.12`
 - `svelte-i18n/node_modules/esbuild@0.19.12`
+- `svelte-i18n@4.0.1`
 - `svelte/node_modules/magic-string@0.30.21`
+- `svelte@5.59.2`
 - `tiny-glob@0.2.9`
 - `tinybench@6.2.4 (dev)`
 - `tinyexec@1.3.1 (dev)`
 - `tinyglobby@0.2.17 (dev)`
-- `undici-types@6.21.0 (dev)`
-- `vite@8.3.2 (dev)`
+- `undici-types@8.9.0 (dev)`
 - `vite/node_modules/fsevents@2.3.3 (dev)`
+- `vite@8.4.0 (dev)`
 - `vitefu@1.1.4 (dev)`
-- `vitest@5.1.1 (dev)`
-- `vitest/node_modules/obug@3.0.0 (dev)`
+- `vitest@5.1.2 (dev)`
 - `why-is-node-running@3.2.1 (dev)`
 - `zimmerframe@1.1.5`
 
 ### MPL-2.0 (12)
 
-- `lightningcss@1.33.0 (dev)`
 - `lightningcss-android-arm64@1.33.0 (dev)`
 - `lightningcss-darwin-arm64@1.33.0 (dev)`
 - `lightningcss-darwin-x64@1.33.0 (dev)`
@@ -230,3 +196,4 @@ Inventory from `web/package-lock.json` at `f6d90aaa` (includes optional and deve
 - `lightningcss-linux-x64-musl@1.33.0 (dev)`
 - `lightningcss-win32-arm64-msvc@1.33.0 (dev)`
 - `lightningcss-win32-x64-msvc@1.33.0 (dev)`
+- `lightningcss@1.33.0 (dev)`
