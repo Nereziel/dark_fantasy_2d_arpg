@@ -1,0 +1,207 @@
+// MIT - #208 WG1d2e: public simulation commands obey the owning area's bounds.
+import { describe, expect, it, vi } from 'vitest';
+import { GameSimulation } from '../../src/game/core/GameSimulation';
+import type { Point } from '../../src/game/core/types';
+import type { ClassId } from '../../src/game/data/classes';
+import { CRYPT_EXIT, CRYPT_GATE } from '../../src/game/world/generator';
+
+// The current generator deliberately accepts only legacy dimensions. Replace
+// its output at the builder boundary, NOT simulation, navigation or planners.
+// Seed 0: small open arena; 1: large open arena; 3: small divided arena.
+// These are consumer fixtures, not accepted generated-world manifests. Keep
+// that distinction explicit instead of carrying the original validation PASS.
+vi.mock('../../src/game/world/dungeonRuntime', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../src/game/world/dungeonRuntime')>();
+  return {
+    ...actual,
+    buildCryptWorld(seed: number) {
+      const base = actual.buildCryptWorld(seed);
+      if (seed !== 0 && seed !== 1 && seed !== 3) return base;
+      const width = seed === 1 ? 6600 : 1800;
+      const height = seed === 1 ? 4200 : 1280;
+      const obstacles = seed === 3
+        ? [{ id: 'fixture-divider', x: 880, y: 0, width: 40, height }]
+        : [];
+      const columns = width / 40;
+      const tiles = Array.from({ length: columns * height / 40 }, (_, index) => {
+        const x = index % columns * 40, y = Math.floor(index / columns) * 40;
+        return {
+          id: 'fixture/' + seed + '/tile/' + index, x, y,
+          kind: obstacles.some(w => x >= w.x && x < w.x + w.width
+            && y >= w.y && y < w.y + w.height) ? 'wall' as const : 'floor' as const
+        };
+      });
+      return {
+        ...base,
+        dungeon: {
+          ...base.dungeon, width, height, tiles, obstacles,
+          validation: { valid: false, errors: ['Consumer fixture, not generator acceptance'], checkedPaths: 0 }
+        },
+        layout: { ...base.layout, obstacles }
+      };
+    }
+  };
+});
+
+function enterCrypt(seed: number, classId: ClassId = 'WARRIOR'): GameSimulation {
+  const game = new GameSimulation(seed);
+  game.command({ type: 'reset', classId, seed });
+  const outside = game.snapshot();
+  expect(game.restore({ ...outside, player: { ...outside.player, ...CRYPT_GATE } }),
+    'The real exterior portal approach must remain valid').toBe(true);
+  game.command({ type: 'usePortal' });
+  expect(game.snapshot().zone).toBe('crypt');
+  game.drainEvents();
+  return game;
+}
+
+function place(game: GameSimulation, position: Point): void {
+  const state = game.snapshot();
+  expect(game.restore({ ...state, player: { ...state.player, ...position },
+    moveDestination: null, selectedTargetId: null }),
+  'Fixture placement is valid in both legacy and local geometry').toBe(true);
+  game.drainEvents();
+}
+
+function tick(game: GameSimulation, count = 90): void {
+  for (let i = 0; i < count; i++) game.advance(1000 / 60);
+}
+
+function position(game: GameSimulation): Point {
+  const { x, y } = game.snapshot().player;
+  return { x, y };
+}
+
+describe('#208 GameSimulation area-local movement', () => {
+  it.each([
+    { start: { x: 2180, y: 300 }, target: { x: 2280, y: 300 } },
+    { start: { x: 180, y: 1380 }, target: { x: 180, y: 1480 } }
+  ])('moves across the old edge inside a larger interior: %j', ({ start, target }) => {
+    const game = enterCrypt(1);
+    place(game, start);
+    game.command({ type: 'move', destination: target });
+    tick(game);
+    const at = position(game);
+    expect(Math.hypot(at.x - target.x, at.y - target.y)).toBeLessThan(2);
+  });
+
+  it.each([
+    { start: { x: 1780, y: 300 }, target: { x: 1900, y: 300 } },
+    { start: { x: 180, y: 1260 }, target: { x: 180, y: 1380 } }
+  ])('repeated movement cannot leave a smaller interior: %j', ({ start, target }) => {
+    const game = enterCrypt(0);
+    place(game, start);
+    for (let i = 0; i < 90; i++) {
+      game.command({ type: 'move', destination: target });
+      game.advance(1000 / 60);
+      const at = position(game);
+      expect(at.x).toBeLessThanOrEqual(1782);
+      expect(at.y).toBeLessThanOrEqual(1262);
+    }
+  });
+
+  it('does not use legacy A* to escape around a full-height local divider', () => {
+    const game = enterCrypt(3);
+    place(game, { x: 860, y: 1240 });
+    game.command({ type: 'move', destination: { x: 960, y: 1240 } });
+    for (let i = 0; i < 180; i++) {
+      game.advance(1000 / 60);
+      const at = position(game);
+      expect(at.y).toBeLessThanOrEqual(1262);
+      expect(at.x).toBeLessThanOrEqual(862);
+    }
+  });
+
+  it('preserves hold-position suppression in a larger area', () => {
+    const game = enterCrypt(1);
+    place(game, { x: 2180, y: 300 });
+    game.command({ type: 'holdPosition', value: true });
+    game.command({ type: 'move', destination: { x: 2280, y: 300 } });
+    tick(game);
+    expect(position(game)).toEqual({ x: 2180, y: 300 });
+  });
+});
+
+describe('#208 GameSimulation movement-skill integration', () => {
+  it('executes a legal Mage teleport beyond the old world edge', () => {
+    const game = enterCrypt(1, 'MAGE');
+    place(game, { x: 2180, y: 300 });
+    game.command({ type: 'mageAbility', id: 'teleport', position: { x: 2300, y: 300 } });
+    tick(game, 60);
+    expect(position(game)).toEqual({ x: 2300, y: 300 });
+    expect(game.snapshot().mageCooldowns?.teleport ?? 0).toBeGreaterThan(0);
+    expect(game.drainEvents().some(e => e.type === 'cast' && e.skillId === 'teleport')).toBe(true);
+  });
+
+  it('rejects a locally illegal teleport before spending Mana or cooldown', () => {
+    const game = enterCrypt(0, 'MAGE');
+    place(game, { x: 1680, y: 300 });
+    const before = game.snapshot();
+    // The point is inside the 1800-wide rectangle but not its 18-unit clearance.
+    game.command({ type: 'mageAbility', id: 'teleport', position: { x: 1790, y: 300 } });
+    const after = game.snapshot();
+    expect(after.resource).toBe(before.resource);
+    expect(after.mageCooldowns?.teleport ?? 0).toBe(0);
+    expect(after.classAction).toBeNull();
+    tick(game, 60);
+    expect(position(game)).toEqual({ x: 1680, y: 300 });
+  });
+});
+
+describe('#208 GameSimulation incoming-area restore and route lifecycle', () => {
+  it('accepts a large-area snapshot while the receiver is in a smaller interior', () => {
+    const incoming = enterCrypt(1).snapshot();
+    const receiver = enterCrypt(0);
+    expect(receiver.restore({ ...incoming, player: { ...incoming.player, x: 3000, y: 2000 } })).toBe(true);
+    receiver.command({ type: 'move', destination: { x: 3100, y: 2000 } });
+    tick(receiver);
+    expect(position(receiver).x).toBeGreaterThan(3098);
+    expect(position(receiver).y).toBeCloseTo(2000, 6);
+  });
+
+  it.each([{ x: 1810, y: 300 }, { x: 180, y: 1300 }])(
+    'rejects a small-area snapshot atomically despite a larger current area: %j', invalid => {
+      const incoming = enterCrypt(0).snapshot();
+      const receiver = enterCrypt(1);
+      const before = receiver.snapshot();
+      expect(receiver.restore({ ...incoming, player: { ...incoming.player, ...invalid } })).toBe(false);
+      expect(receiver.snapshot()).toEqual(before);
+      expect(receiver.drainEvents()).toEqual([]);
+    }
+  );
+
+  it('retires the pending interior route on a real portal return', () => {
+    const game = enterCrypt(1);
+    place(game, CRYPT_EXIT);
+    game.command({ type: 'move', destination: { x: 700, y: CRYPT_EXIT.y } });
+    expect(game.snapshot().moveDestination).not.toBeNull();
+    game.command({ type: 'usePortal' });
+    expect(game.snapshot().zone).toBe('wilderness');
+    const returned = position(game);
+    tick(game, 60);
+    expect(position(game)).toEqual(returned);
+    expect(game.snapshot().moveDestination).toBeNull();
+  });
+
+  it('retires the old route when another area snapshot is restored', () => {
+    const receiver = enterCrypt(1);
+    receiver.command({ type: 'move', destination: { x: 700, y: CRYPT_EXIT.y } });
+    expect(receiver.snapshot().moveDestination).not.toBeNull();
+    const incoming = enterCrypt(0).snapshot();
+    expect(receiver.restore(incoming)).toBe(true);
+    const restored = position(receiver);
+    tick(receiver, 60);
+    expect(position(receiver)).toEqual(restored);
+    expect(receiver.snapshot().moveDestination).toBeNull();
+  });
+
+  it('retains the unchanged generated crypt as a compatibility control', () => {
+    const game = enterCrypt(42);
+    const snapshot = game.snapshot();
+    expect(game.restore(snapshot)).toBe(true);
+    expect(position(game)).toEqual({ x: CRYPT_EXIT.x, y: CRYPT_EXIT.y });
+    game.command({ type: 'usePortal' });
+    expect(game.snapshot().zone).toBe('wilderness');
+    expect(game.snapshot().worldSeed).toBe(42);
+  });
+});
