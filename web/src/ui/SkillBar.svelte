@@ -24,6 +24,8 @@
     infoMode?: boolean; editorOnly?: boolean; closeEditor?:()=>void;
   } = $props();
   let skillRoot = $state<HTMLElement>();
+  let potionPickerOpen = $state(false);
+  $effect(()=>{if(view.paused || !view.player.alive) potionPickerOpen=false;});
   let hint = $state<{name:string;description:string;shortcut:string;cooldown:string}|null>(null);
   let previousInfo = false;
   $effect(()=>{ if(previousInfo && !infoMode) hint=null; previousInfo=infoMode; });
@@ -389,7 +391,7 @@
       · {$t('rogue.stealth')}: {(view.rogueStealthSeconds??0).toFixed(1)}s
     </div>
   {/if}
-  <div class="potion-row" aria-label={$t('potions.bar')}>
+  <div class="potion-row" class:picker-open={potionPickerOpen} aria-label={$t('potions.bar')}>
     <button class="potion-use" data-testid="use-potion"
       disabled={!view.potions || !view.player.alive || view.paused
         || view.potions.cooldown > 0 || view.potions.charges[view.potions.selected] <= 0
@@ -404,13 +406,14 @@
         <span class="potion-timer">{(view.potions?.cooldown ?? 0).toFixed(1)}s</span>
       {/if}
     </button>
+    <button type="button" class="potion-picker-toggle" data-testid="mobile-potion-picker" aria-expanded={potionPickerOpen} onclick={()=>{potionPickerOpen=!potionPickerOpen;}}>{$locale==='cs'?'Lektvary':'Potions'} {potionPickerOpen?'▴':'▾'}</button>
     {#each POTION_IDS as potionId}
       <button class="potion-select" class:chosen={view.potions?.selected === potionId}
         data-potion-id={potionId} aria-pressed={view.potions?.selected === potionId}
         disabled={!view.player.alive || view.paused}
         aria-label={$t('potions.select') + ' ' + $t('potions.' + potionId + '.name')}
         title={$t('potions.' + potionId + '.description')}
-        onclick={() => bridge.command({ type: 'selectPotion', potionId })}>
+        onclick={() => {bridge.command({ type: 'selectPotion', potionId }); potionPickerOpen=false;}}>
         {$t('potions.' + potionId + '.short')} {view.potions?.charges[potionId] ?? 0}
       </button>
     {/each}
@@ -551,5 +554,18 @@
     .potion-row button { padding:2px 3px; min-height:20px; font-size:.52rem; }
     .potion-timer { display:none; }
     .necro-minions,.rogue-status { font-size:.51rem; }
+  }
+  .potion-picker-toggle{display:none}
+  @media(max-width:650px) and (orientation:portrait) and (pointer:coarse){
+    .skill-ui:not(.editor-only){gap:4px}
+    .skill-row .skill-toolbar{flex:1 1 auto;scroll-snap-type:x proximity;scrollbar-width:thin}
+    .skill-slot{scroll-snap-align:start}.skill-slot .skill-button,.skill-slot .skill-button.extra,.skill-info-button{border-radius:6px}
+    .potion-row{justify-content:flex-start;flex-wrap:wrap;gap:3px}
+    .potion-row .potion-use,.potion-row .potion-picker-toggle{flex:1 1 0;min-height:44px;justify-content:center;font-size:.72rem;border-radius:5px}
+    .potion-picker-toggle{display:block}.potion-use span:nth-child(2){display:inline}.potion-key{display:none}
+    .potion-row:not(.picker-open) .potion-select{display:none}
+    .potion-row.picker-open .potion-select{flex:1 1 21%;min-height:44px;font-size:.62rem}
+    .necro-minions,.rogue-status{font-size:.66rem;color:#e2cba7}
+    .active-effects{justify-content:flex-start;max-height:25px}
   }
 </style>

@@ -105,3 +105,22 @@ test('map stays above combat dock and has an accessible close control on every s
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('world-map-dialog')).toHaveCount(0);
 });
+
+
+test.describe('portrait touch HUD',()=>{
+ test.use({hasTouch:true,isMobile:true,viewport:{width:390,height:740}});
+ test('keeps compact map, visible vitals and expandable potion choices at wider camera view',async({page})=>{
+  await page.goto('./');await page.locator('#menu-language').selectOption('en');
+  await openCharacterCreation(page);await enterWorld(page);
+  const canvas=page.locator('canvas[data-renderer="isometric-preview"]');
+  await expect(canvas).toHaveAttribute('data-camera-zoom','0.82');
+  const dock=page.getByTestId('combat-dock');
+  await expect(dock.locator('.health-meter')).toBeVisible();await expect(dock.locator('.resource-meter')).toBeVisible();
+  await expect(dock.locator('.potion-select').first()).toBeHidden();
+  const picker=dock.getByTestId('mobile-potion-picker');await picker.tap();
+  await expect(picker).toHaveAttribute('aria-expanded','true');
+  await expect(dock.locator('.potion-select').first()).toBeVisible();await picker.tap();
+  const bounds=await dock.boundingBox();expect(bounds).not.toBeNull();expect(bounds!.height).toBeLessThan(250);
+  const mini=await page.locator('.minimap-overlay').boundingBox();expect(mini).not.toBeNull();expect(mini!.width).toBeLessThanOrEqual(135);
+ });
+});

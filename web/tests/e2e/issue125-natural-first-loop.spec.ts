@@ -18,17 +18,18 @@ async function exposedIsometricClick(canvas: Locator, goal: { x: number; y: numb
   const click = await canvas.evaluate((node, { desired, origin }) => {
     const element = node as HTMLCanvasElement;
     const rect = element.getBoundingClientRect();
-    const [sx, sy] = (element.dataset.cameraOrigin ?? '').split(',').map(Number);
-    if (!Number.isFinite(sx) || !Number.isFinite(sy) || !element.width || !element.height
+    const [sx, sy] = (element.dataset.cameraViewOrigin ?? element.dataset.cameraOrigin ?? '').split(',').map(Number);
+    const zoom = Number(element.dataset.cameraZoom ?? 1);
+    if (!Number.isFinite(zoom) || zoom <= 0 || !Number.isFinite(sx) || !Number.isFinite(sy) || !element.width || !element.height
       || rect.width <= 0 || rect.height <= 0) return null;
-    const desiredX = rect.left + (desired.x - sx!) * rect.width / element.width;
-    const desiredY = rect.top + (desired.y - sy!) * rect.height / element.height;
+    const desiredX = rect.left + (desired.x - sx!) * zoom * rect.width / element.width;
+    const desiredY = rect.top + (desired.y - sy!) * zoom * rect.height / element.height;
     let best: { x: number; y: number; projectedX: number; projectedY: number; score: number } | null = null;
     const consider = (x: number, y: number) => {
       if (x < rect.left + 12 || x > rect.right - 12 || y < rect.top + 12 || y > rect.bottom - 12
         || document.elementFromPoint(x, y) !== element) return;
-      const projectedX = sx! + (x - rect.left) * element.width / rect.width;
-      const projectedY = sy! + (y - rect.top) * element.height / rect.height;
+      const projectedX = sx! + (x - rect.left) * element.width / rect.width / zoom;
+      const projectedY = sy! + (y - rect.top) * element.height / rect.height / zoom;
       // Exclude the empty corners outside the projected wilderness diamond.
       const px = projectedX - origin.x, py = projectedY - origin.y;
       const wx = py + px / 2, wy = py - px / 2;
