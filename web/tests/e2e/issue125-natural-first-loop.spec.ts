@@ -351,6 +351,14 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
   const lastSteps: string[] = [];
   const journal = page.locator('.quest-journal');
   let inspectAttempts = 0;
+  const miniEvidence = page.locator('[data-minimap="active"] [data-map-mode="minimap"] [data-map-marker="act1.evidence_lead"]');
+  const rememberEvidence = async (marker: Locator) => {
+    knownEvidence = await mapMarkerPoint(marker);
+    bestDistance = Infinity;
+    stalled = 0;
+    detours = 0;
+    ticks = 0;
+  };
   // A survey route can cross the interaction radius without ending there.
   // Stop by the normal Shift hold-position binding before using the real
   // button. The simulation still checks proximity and quest prerequisites.
@@ -424,6 +432,9 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
     }
     // A player can consult the discovered-only map. Do not inspect the
     // generator, reveal fog, or read undiscovered target coordinates.
+    // The minimap already projects discovered markers in the local viewport.
+    // Use that ordinary player information immediately, without a modal round trip.
+    if (!knownEvidence && await miniEvidence.isVisible()) await rememberEvidence(miniEvidence);
     if (!knownEvidence && Date.now() >= nextMapCheck) {
       // The onboarding guide can disappear after its last milestone. The
       // ordinary HUD map remains available throughout the wilderness.
@@ -435,11 +446,7 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
       if (await marker.count()) {
         // Read the visible marker's world anchor, not its local SVG glyph.
         // Missing attributes fail immediately instead of becoming Number(null)=0.
-        knownEvidence = await mapMarkerPoint(marker);
-        bestDistance = Infinity;
-        stalled = 0;
-        detours = 0;
-        ticks = 0;
+        await rememberEvidence(marker);
       }
       await map.getByTestId('map-close').click();
       nextMapCheck = Date.now() + 10_000;
@@ -453,7 +460,7 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
     const distanceBefore = Math.hypot(currentX - destination.x, currentY - destination.y);
     bestDistance = Math.min(bestDistance, distanceBefore);
     let waypoint = destination;
-    if (stalled >= 2 && distanceBefore > 32) {
+    if (stalled >= 2 && (knownEvidence !== null || distanceBefore > 32)) {
       // After a blocked direct attempt, sample distinct points around the
       // objective, alternating with a new direct attempt. Do not oscillate
       // between two relative offsets as in seed 546989644.
@@ -461,7 +468,11 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
       if (attempt % 2 === 0) {
         const turn = Math.floor(attempt / 2);
         const angle = turn * Math.PI * (3 - Math.sqrt(5));
-        const radius = Math.min(360, 110 + 45 * Math.floor(turn / 4));
+        // Once discovered, inspect range may still be blocked by a wall.
+        // Sample nearer sides first instead of walking far past the objective.
+        const radius = knownEvidence
+          ? Math.min(200, 55 + 35 * Math.floor(turn / 4))
+          : Math.min(360, 110 + 45 * Math.floor(turn / 4));
         waypoint = {
           x: Math.max(120, Math.min(2080, destination.x + Math.cos(angle) * radius)),
           y: Math.max(140, Math.min(1250, destination.y + Math.sin(angle) * radius))
@@ -480,6 +491,12 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
     while (Date.now() < observationDeadline) {
       await page.waitForTimeout(300);
       if (await inspectIfInReach()) return;
+      if (!knownEvidence && await miniEvidence.isVisible()) {
+        await rememberEvidence(miniEvidence);
+        // Replan from the current position to the discovered target rather
+        // than finish the obsolete survey waypoint.
+        break;
+      }
       if (await page.getByTestId('death-overlay').count()) {
         throw new Error('Natural Act I evidence search: hero died during movement; seed='
           + await game.getAttribute('data-world-seed'));
@@ -506,7 +523,7 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
       stalled++;
     }
     ticks++;
-    if (!knownEvidence && (distanceAfter < 32 || ticks >= 9 || detours >= 4)) {
+    if (!knownEvidence && (distanceAfter < 32 || ticks >= 5 || detours >= 2)) {
       index = (index + 1) % waypoints.length;
       ticks = 0;
       stalled = 0;
