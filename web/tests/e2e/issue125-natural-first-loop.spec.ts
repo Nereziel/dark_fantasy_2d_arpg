@@ -843,28 +843,50 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('.enemy-roster button:not([disabled])').first()).toBeEnabled();
   await timedNaturalStage('starter first kill', () => keepFighting(page, 1, 45_000));
-  await expect(guide).toHaveAttribute('data-guide-step', 'loot');
+  // A different living auto-attack target may still move the hero when the
+  // quest counter advances. Stop the approach using normal HOLD_POSITION
+  // before inspecting the range-limited list, then release for pickup travel.
   const loot = page.getByTestId('nearby-loot');
-  await expect(loot).toBeVisible({ timeout: 10_000 });
-  const target = loot.locator('[data-loot-id]').first();
-  const lootId = await target.getAttribute('data-loot-id');
-  expect(lootId).not.toBeNull();
-  // The nearby list is distance-sorted and can gain a closer drop during
-  // combat. Resolve the click by the SAME ID used in the assertion.
+  let lootId: string | null = null;
+  let lootedItemId: string | null = null;
+  await page.keyboard.down('Shift');
+  try {
+    await expect(game).toHaveAttribute('data-hold-position', 'true');
+    await expect(guide).toHaveAttribute('data-guide-step', 'loot');
+    await expect(loot).toBeVisible({ timeout: 10_000 });
+    const target = loot.locator('[data-loot-id]').first();
+    // Read both identities atomically: distance order may change between
+    // frames. Inventory must contain this exact drop, not merely any item.
+    const identity = await target.evaluate(node => ({
+      drop: node.getAttribute('data-loot-id'),
+      item: node.getAttribute('data-loot-item-id')
+    }));
+    lootId = identity.drop;
+    lootedItemId = identity.item;
+    expect(lootId).toBeTruthy();
+    expect(lootedItemId).toBeTruthy();
+    await loot.locator('[data-loot-id="' + lootId + '"]').click();
+  } catch (error) {
+    throw new Error('Natural first loot interaction failed; seed='
+      +await game.getAttribute('data-world-seed')+'; player='
+      +await game.getAttribute('data-player-x')+','+await game.getAttribute('data-player-y')
+      +'; drop='+lootId+'; item='+lootedItemId+'; death='
+      +await page.getByTestId('death-overlay').count(), { cause: error });
+  } finally {
+    await page.keyboard.up('Shift');
+  }
+  await expect(game).toHaveAttribute('data-hold-position', 'false');
   const chosenDrop = loot.locator('[data-loot-id="' + lootId + '"]');
-  await chosenDrop.click();
   await expect(chosenDrop).toHaveCount(0, { timeout: 12_000 });
+  await expect(page.getByTestId('death-overlay')).toHaveCount(0);
 
   await page.locator('[data-quick-action="inventory"]').click();
   const inventory = page.getByRole('dialog', { name: 'Inventory & Equipment' });
   await expect(inventory).toBeVisible();
   const bag = inventory.locator('.bag-slot.occupied');
-  await expect(bag.first()).toBeVisible();
-  // This item was genuinely looted from a defeated enemy, not purchased or
-  // placed into the test via GameBridge. Preserve its canonical identity.
-  const lootedItemId = await bag.first().getAttribute('data-item-id');
-  expect(lootedItemId).toBeTruthy();
-  await bag.first().click();
+  const acquired = bag.and(inventory.locator('[data-item-id="' + lootedItemId + '"]'));
+  await expect(acquired).toHaveCount(1);
+  await acquired.click();
   const equip = inventory.getByRole('button', { name: 'Equip', exact: true });
   await expect(equip).toBeEnabled();
   await equip.click();
