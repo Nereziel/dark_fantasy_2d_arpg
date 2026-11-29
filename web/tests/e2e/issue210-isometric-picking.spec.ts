@@ -75,8 +75,15 @@ test('canvas loot picking collects a naturally defeated enemy drop', async ({ pa
     x: Number(node.getAttribute('data-loot-x')), y: Number(node.getAttribute('data-loot-y'))
   }));
   const canvas = page.locator('canvas[data-renderer="isometric-preview"]');
-  const point = await isoGroundPoint(canvas, world);
+  // A living enemy body can legitimately cover the ground diamond. Pick the
+  // visible item label instead, after clearing hostile hover label displacement.
+  await drop.hover();
+  await expect(canvas).not.toHaveAttribute('data-enemy-hover', /.+/);
+  // Subtracting both XY coordinates preserves projected X and raises Y by 30;
+  // isoGroundPoint still applies the current camera, zoom and canvas scaling.
+  const point = await isoGroundPoint(canvas, { x: world.x - 30, y: world.y - 30 });
   await page.mouse.move(point.x, point.y);
+  await expect(canvas).toHaveAttribute('data-focused-world-object', 'loot/' + id);
   await expect(canvas).toHaveCSS('cursor', 'grab');
   await page.mouse.click(point.x, point.y);
   await expect(drop).toHaveCount(0, { timeout: 12000 });

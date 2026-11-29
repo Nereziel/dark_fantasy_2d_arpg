@@ -100,13 +100,12 @@ import {
   chooseRespawnDestination, validCheckpointIds, RESPAWN_PROTECTION_SECONDS,
   type RespawnCheckpointId, type RespawnDestination
 } from './deathRespawn';
+import { createRegionSpatialContext, createInteriorSpatialContext } from '../world/areaSpatialContext';
 import {
-  createChunkIndex, createWorldFactLedger, applyWorldFact, makeWorldFact,
-  validateWorldFactLedger, type ChunkIndex, type WorldFactLedger, type WorldFactKind
+  type ChunkIndex, type WorldFactLedger, type WorldFactKind
 } from '../world/chunkStreaming';
 import {
-  createMapDiscovery, revealAtPosition, revealTravelSegment, activateMapWaypoint,
-  validateMapDiscovery, projectMap, projectVisibleTerrain,
+  projectVisibleTerrain,
   type MapDiscoveryState, type MapWorldInput,
   type MapProjection, type MapQuestHint, type MapProjectionOptions, type MapViewport
 } from '../world/mapDiscovery';
@@ -387,6 +386,8 @@ export class GameSimulation {
   private readonly hollowKingAddActors = new Map<string, string>();
   private readonly hollowKingHazardDelays = new Map<string, number>();
   private pendingCryptPropId: string | null = null;
+  private regionSpatial = createRegionSpatialContext({width:WORLD_WIDTH,height:WORLD_HEIGHT},CAMP);
+  private interiorSpatial = createInteriorSpatialContext({width:WORLD_WIDTH,height:WORLD_HEIGHT});
   private worldIndex: ChunkIndex | null = null;
   private worldFacts: WorldFactLedger | null = null;
   private mapWorld: MapWorldInput | null = null;
@@ -396,6 +397,7 @@ export class GameSimulation {
   private dungeonSecretBounds:readonly MapViewport[]=[];
   private dungeonSecretSeen=false;
   private prepareDungeonMinimap(dungeon:Parameters<typeof publicDungeonMinimapWalls>[0]|undefined):void{
+    this.interiorSpatial=createInteriorSpatialContext(dungeon??{width:WORLD_WIDTH,height:WORLD_HEIGHT});
     this.dungeonLocalWalls=dungeon?publicDungeonMinimapWalls(dungeon):undefined;
     this.dungeonSecretBounds=dungeon?.rooms.filter(r=>r.type==='secret').map(r=>r.bounds)??[];
     this.dungeonSecretSeen=false;
@@ -606,12 +608,14 @@ export class GameSimulation {
     this.dungeonEntrances = planActIDungeonEntrances(world);
     this.regionalTownEntries = villageTownEntries(world.villages);
     this.villageSafeZones = villageSanctuaries(world);
-    const index = createChunkIndex(world);
+    const spatial = createRegionSpatialContext(world.terrain, world.layout.camp);
+    const index = spatial.chunks.createChunkIndex(world);
     const input = this.mapInput(world);
-    const initial = createMapDiscovery(input, CAMP, WILDERNESS_REVEAL_RADIUS);
+    const initial = spatial.map.createMapDiscovery(input, world.layout.camp, WILDERNESS_REVEAL_RADIUS);
     if (!initial.ok) throw new Error('Cannot initialize wilderness exploration');
+    this.regionSpatial = spatial;
     this.worldIndex = index;
-    this.worldFacts = createWorldFactLedger(index, 'hero');
+    this.worldFacts = spatial.chunks.createWorldFactLedger(index, 'hero');
     this.mapWorld = input;
     this.mapDiscovery = initial.value;
     this.mapTerrain = world.terrain;
@@ -624,8 +628,8 @@ export class GameSimulation {
   /** World facts are idempotent historical observations, not a second reward executor. */
   private recordWorldFact(kind: WorldFactKind, entityId: string): void {
     if (!this.worldIndex || !this.worldFacts) return;
-    const fact = makeWorldFact(this.worldIndex, this.worldFacts.worldInstanceId, kind, entityId);
-    this.worldFacts = applyWorldFact(this.worldIndex, this.worldFacts, fact).state;
+    const fact = this.regionSpatial.chunks.makeWorldFact(this.worldIndex, this.worldFacts.worldInstanceId, kind, entityId);
+    this.worldFacts = this.regionSpatial.chunks.applyWorldFact(this.worldIndex, this.worldFacts, fact).state;
   }
 
   private get questArea():QuestArea {
@@ -634,20 +638,21 @@ export class GameSimulation {
   private dungeonMapState():{layout:WorldLayout;input:MapWorldInput;state:MapDiscoveryState}|null{
     if(this.dungeonMap?.layout===this.world)return this.dungeonMap;
     const input:MapWorldInput={seed:this.world.seed,worldInstanceId:'dungeon-'+this.questArea,features:[]};
-    const initial=createMapDiscovery(input,this.player,DUNGEON_REVEAL_RADIUS);
+    const initial=this.interiorSpatial.map.createMapDiscovery(input,this.player,DUNGEON_REVEAL_RADIUS);
     return initial.ok?{layout:this.world,input,state:initial.value}:null;
   }
   private observedQuestRoute(target:Readonly<Point>,state:MapDiscoveryState):Point[]{
     const from={x:this.player.x,y:this.player.y},to={...target};
+    const navigation=(this.zone==='wilderness'?this.regionSpatial:this.interiorSpatial).navigation;
     let cache=this.questRouteCache;
     if(!cache||cache.layout!==this.world||distance(cache.from,from)>12||distance(cache.to,to)>12){
-      cache={layout:this.world,from,to,path:findPath(from,to,ACTOR_RADIUS,this.world.obstacles)};
+      cache={layout:this.world,from,to,path:navigation.findPath(from,to,ACTOR_RADIUS,this.world.obstacles)};
       this.questRouteCache=cache;
     }
     // Revalidate every displayed segment from the live position; never reuse a
     // stale path across a corner, layout switch, or newly occupied target.
     const path=cache.path.length?[...cache.path.slice(0,-1),to]:[];
-    return knownQuestRoute(from,to,this.world.obstacles,state.revealedCells,path);
+    return knownQuestRoute(from,to,this.world.obstacles,state.revealedCells,path,navigation);
   }
   private questDestinationArea(id:string):QuestArea{
     return ACT_I_MILESTONES.find(beat=>beat.questId===id)?.regionHint==='crypt'?'crypt':'wilderness';
@@ -677,7 +682,7 @@ export class GameSimulation {
     const route=target?this.observedQuestRoute(target,observed.state):[];
     const projection=projectDungeonMap(observed.state,observed.input,this.player,this.world.obstacles,hint,mode,
       mode==='world'?options:{},area,route,
-      this.dungeonSecretSeen||this.inSecretRoom()?this.world.obstacles:this.dungeonLocalWalls);
+      this.dungeonSecretSeen||this.inSecretRoom()?this.world.obstacles:this.dungeonLocalWalls,this.interiorSpatial.map.projectMap);
     return projection?{...projection,...(leg?{navigationStage:leg}:{})}:null;
   }
   private observeExploration(): void {
@@ -690,7 +695,7 @@ export class GameSimulation {
       const last=observed.state.lastObservedPosition;
       if(last&&distance(last,this.player)<18)return;
       // Only actual position observations, not the route, reveal dungeon cells.
-      const next=revealAtPosition(observed.state,this.player,DUNGEON_REVEAL_RADIUS,observed.input);
+      const next=this.interiorSpatial.map.revealAtPosition(observed.state,this.player,DUNGEON_REVEAL_RADIUS,observed.input);
       if(next.ok)this.dungeonMap={...observed,state:next.value};
       return;
     }
@@ -700,8 +705,8 @@ export class GameSimulation {
     const last = previous.lastObservedPosition;
     if (last && distance(last, this.player) < 18) return;
     const next = last && distance(last, this.player) <= 160
-      ? revealTravelSegment(previous, last, this.player, WILDERNESS_REVEAL_RADIUS, this.mapWorld)
-      : revealAtPosition(previous, this.player, WILDERNESS_REVEAL_RADIUS, this.mapWorld);
+      ? this.regionSpatial.map.revealTravelSegment(previous, last, this.player, WILDERNESS_REVEAL_RADIUS, this.mapWorld)
+      : this.regionSpatial.map.revealAtPosition(previous, this.player, WILDERNESS_REVEAL_RADIUS, this.mapWorld);
     if (!next.ok) return;
     this.mapDiscovery = next.value;
     for (const id of next.value.discoveredLandmarkIds) {
@@ -753,7 +758,7 @@ export class GameSimulation {
       if (target) hints.push({id:quest.id,status:'active',position:{...target.position},
         presentationKey:'quest.village.' + quest.id + '.title'});
     }
-    const result = projectMap(this.mapDiscovery, this.mapWorld, this.player, hints, { mode,
+    const result = this.regionSpatial.map.projectMap(this.mapDiscovery, this.mapWorld, this.player, hints, { mode,
       ...(mode === 'world' ? options : {trackedQuestId:options.trackedQuestId})
     });
     if (!result.ok) return null;
@@ -786,7 +791,7 @@ export class GameSimulation {
       || !canInteractTownEntry(this.player, 'waypoint_camp')) return;
     this.observeExploration();
     const already = this.mapDiscovery.activatedWaypointIds.includes('town.waypoint');
-    const result = activateMapWaypoint(this.mapDiscovery, 'town.waypoint', this.mapWorld);
+    const result = this.regionSpatial.map.activateMapWaypoint(this.mapDiscovery, 'town.waypoint', this.mapWorld);
     if (!result.ok) return;
     this.mapDiscovery = result.value;
     if (!already) {
@@ -848,9 +853,9 @@ export class GameSimulation {
     this.units=this.units.filter(unit=>!enemyIds.has(unit.actor.id));
     for(const id of enemyIds)delete this.statusEffects.enemies[id];
     if(!this.worldIndex||!this.worldFacts)return;
-    const fact=makeWorldFact(this.worldIndex,this.worldFacts.worldInstanceId,
+    const fact=this.regionSpatial.chunks.makeWorldFact(this.worldIndex,this.worldFacts.worldInstanceId,
       'eventCompleted',plan.id);
-    const applied=applyWorldFact(this.worldIndex,this.worldFacts,fact);
+    const applied=this.regionSpatial.chunks.applyWorldFact(this.worldIndex,this.worldFacts,fact);
     if(!applied.changed)return;
     this.worldFacts=applied.state;
     this.kills+=plan.enemySpawns.length; // commit fight kills only with the one-shot fact
@@ -960,8 +965,8 @@ export class GameSimulation {
   restoreWorldProgress(progress: WorldSessionProgress): boolean {
     if (!progress || progress.version !== 1 || !this.mapWorld || !this.worldIndex
       || progress.seed !== this.mapWorld.seed
-      || !validateMapDiscovery(progress.mapDiscovery, this.mapWorld)
-      || !validateWorldFactLedger(this.worldIndex, progress.worldFacts)) return false;
+      || !this.regionSpatial.map.validateMapDiscovery(progress.mapDiscovery, this.mapWorld)
+      || !this.regionSpatial.chunks.validateWorldFactLedger(this.worldIndex, progress.worldFacts)) return false;
     if (!validOptionalDungeonRewardIds(progress.optionalDungeonRewardIds ?? [])) return false;
     const theme = buildCryptWorld(progress.seed).theme;
     const allowedProps = new Set(theme.interactables.map(prop => prop.id));
@@ -5369,7 +5374,8 @@ export class GameSimulation {
     if (!validOptionalDungeonRewardIds(s.optionalDungeonRewardIds ?? [])) return false;
     const restoredCrypt=s.zone==='crypt'&&!restoredVisit?buildCryptWorld(s.worldSeed):null;
     const layout = s.zone === 'crypt' ? (restoredVisit?.layout ?? restoredCrypt!.layout) : restoredWilderness.layout;
-    const restoredIndex = restoredWilderness ? createChunkIndex(restoredWilderness) : null;
+    const restoredSpatial = createRegionSpatialContext(restoredWilderness.terrain, restoredWilderness.layout.camp);
+    const restoredIndex = restoredSpatial.chunks.createChunkIndex(restoredWilderness);
     const restoredMapWorld = restoredWilderness ? this.mapInput(restoredWilderness) : null;
     const cryptManifest = layout && (s.zone === 'crypt'
       || !!s.cryptUsedPropIds?.length || !!s.cryptTriggeredTrapIds?.length)
@@ -5467,9 +5473,9 @@ export class GameSimulation {
     if (!s || !layout || s.version !== 5 || !isClassId(s.classId)
       || (s.characterId !== undefined && !isCharacterId(s.characterId))
       || (s.mapDiscovery !== undefined && (!restoredMapWorld
-        || !validateMapDiscovery(s.mapDiscovery, restoredMapWorld)))
+        || !restoredSpatial.map.validateMapDiscovery(s.mapDiscovery, restoredMapWorld)))
       || (s.worldFacts !== undefined && (!restoredIndex
-        || !validateWorldFactLedger(restoredIndex, s.worldFacts)))
+        || !restoredSpatial.chunks.validateWorldFactLedger(restoredIndex, s.worldFacts)))
       || !validCheckpointIds(checkpointIds)
       || (s.respawnAt !== undefined
         && JSON.stringify(s.respawnAt) !== JSON.stringify(canonicalRespawn))
