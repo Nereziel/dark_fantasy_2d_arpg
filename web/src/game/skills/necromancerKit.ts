@@ -5,6 +5,8 @@
  * GPL-3.0-only.
  */
 import type { SkillAim } from '../input/skillAiming';
+import {WORLD_WIDTH,WORLD_HEIGHT,type ZoneBounds} from '../world/navigation';
+const LEGACY_BOUNDS:ZoneBounds=Object.freeze({width:WORLD_WIDTH,height:WORLD_HEIGHT});
 export const NECRO_EXTRA_IDS=Object.freeze([
   'corpseExplosion','bloodDrain','curse','summonGolem','deathNova'
 ] as const);
@@ -71,25 +73,25 @@ export type NecroCastPlan={
   readonly cooldowns:NecroCooldowns;readonly aim:SkillAim;
 }|{readonly ok:false;readonly reason:
   'invalid'|'unknown'|'essence'|'cooldown'|'aim'|'target'|'range'|'corpse'|'lineOfSight'};
-const point=(p:unknown):p is NecroPoint=>!!p&&typeof p==='object'
+const point=(p:unknown,bounds:ZoneBounds):p is NecroPoint=>!!p&&typeof p==='object'
   &&typeof (p as NecroPoint).x==='number'&&Number.isFinite((p as NecroPoint).x)
   &&typeof (p as NecroPoint).y==='number'&&Number.isFinite((p as NecroPoint).y)
   &&(p as NecroPoint).x>=0&&(p as NecroPoint).y>=0
-  &&(p as NecroPoint).x<=2200&&(p as NecroPoint).y<=1400;
-export function planNecroCast(id:unknown,ctx:unknown):NecroCastPlan{
+  &&(p as NecroPoint).x<=bounds.width&&(p as NecroPoint).y<=bounds.height;
+export function planNecroCast(id:unknown,ctx:unknown,bounds:ZoneBounds=LEGACY_BOUNDS):NecroCastPlan{
   const spell=getNecroSpell(id);
   if(!spell)return {ok:false,reason:'unknown'};
   if(!ctx||typeof ctx!=='object')return {ok:false,reason:'invalid'};
   const c=ctx as Partial<NecroCastContext>;
   if(typeof c.essence!=='number'||!Number.isFinite(c.essence)
     ||c.essence<0||c.essence>100000||!validNecroCooldowns(c.cooldowns)
-    ||!point(c.origin)||typeof c.targetAlive!=='boolean'
+    ||!point(c.origin,bounds)||typeof c.targetAlive!=='boolean'
     ||typeof c.corpseAvailable!=='boolean'
     ||(c.targetVisible!==undefined&&typeof c.targetVisible!=='boolean')
     ||(c.targetId!==null && c.targetId!==undefined
       &&(typeof c.targetId!=='string'||c.targetId.length===0||c.targetId.length>128))
-    ||(c.targetPosition!==null&&c.targetPosition!==undefined&&!point(c.targetPosition))
-    ||(c.cursor!==null&&c.cursor!==undefined&&!point(c.cursor)))
+    ||(c.targetPosition!==null&&c.targetPosition!==undefined&&!point(c.targetPosition,bounds))
+    ||(c.cursor!==null&&c.cursor!==undefined&&!point(c.cursor,bounds)))
     return {ok:false,reason:'invalid'};
   if((c.cooldowns[spell.id]??0)>0.0001)return {ok:false,reason:'cooldown'};
   if(c.essence<spell.cost)return {ok:false,reason:'essence'};

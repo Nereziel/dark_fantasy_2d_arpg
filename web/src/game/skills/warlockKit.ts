@@ -5,6 +5,8 @@
  * GPL-3.0-only.
  */
 import type {SkillAim} from '../input/skillAiming';
+import {WORLD_WIDTH,WORLD_HEIGHT,type ZoneBounds} from '../world/navigation';
+const LEGACY_BOUNDS:ZoneBounds=Object.freeze({width:WORLD_WIDTH,height:WORLD_HEIGHT});
 
 export const WARLOCK_EXTRA_IDS=Object.freeze([
   'shadowBolt','demonSummoning','corruption','fear','hellfire'
@@ -54,11 +56,11 @@ export function advanceWarlockCooldowns(value:unknown,dt:unknown):WarlockCooldow
     [id,Math.max(0,Math.round((n-dt)*10000)/10000)])) as WarlockCooldowns;
 }
 interface Position{readonly x:number;readonly y:number}
-function point(p:unknown):p is Position{
+function point(p:unknown,bounds:ZoneBounds):p is Position{
   if(!p||typeof p!=='object')return false;
   const q=p as Partial<Position>;
-  return typeof q.x==='number'&&Number.isFinite(q.x)&&q.x>=0&&q.x<=2200
-    &&typeof q.y==='number'&&Number.isFinite(q.y)&&q.y>=0&&q.y<=1400;
+  return typeof q.x==='number'&&Number.isFinite(q.x)&&q.x>=0&&q.x<=bounds.width
+    &&typeof q.y==='number'&&Number.isFinite(q.y)&&q.y>=0&&q.y<=bounds.height;
 }
 export interface WarlockCastContext{
   readonly soul:number;readonly cooldowns:WarlockCooldowns;
@@ -71,17 +73,17 @@ export type WarlockCastPlan=
     readonly aim:SkillAim}
   |{readonly ok:false;readonly reason:'unknown'|'invalid'|'soul'|'cooldown'|
     'target'|'range'|'lineOfSight'};
-export function planWarlockCast(id:unknown,value:unknown):WarlockCastPlan{
+export function planWarlockCast(id:unknown,value:unknown,bounds:ZoneBounds=LEGACY_BOUNDS):WarlockCastPlan{
   const spell=getWarlockSpell(id);
   if(!spell)return {ok:false,reason:'unknown'};
   if(!value||typeof value!=='object')return {ok:false,reason:'invalid'};
   const c=value as Partial<WarlockCastContext>;
   if(typeof c.soul!=='number'||!Number.isFinite(c.soul)||c.soul<0||c.soul>100000
-    ||!validWarlockCooldowns(c.cooldowns)||!point(c.origin)
+    ||!validWarlockCooldowns(c.cooldowns)||!point(c.origin,bounds)
     ||typeof c.targetAlive!=='boolean'||typeof c.targetVisible!=='boolean'
     ||(c.targetId!==null&&c.targetId!==undefined
       &&(typeof c.targetId!=='string'||c.targetId.length===0||c.targetId.length>128))
-    ||(c.targetPosition!==null&&c.targetPosition!==undefined&&!point(c.targetPosition)))
+    ||(c.targetPosition!==null&&c.targetPosition!==undefined&&!point(c.targetPosition,bounds)))
     return {ok:false,reason:'invalid'};
   if((c.cooldowns[spell.id]??0)>0.0001)return {ok:false,reason:'cooldown'};
   if(c.soul<spell.cost)return {ok:false,reason:'soul'};
