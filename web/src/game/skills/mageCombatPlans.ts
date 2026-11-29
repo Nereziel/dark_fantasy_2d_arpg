@@ -73,11 +73,11 @@ function validObstacles(obstacles: unknown, bounds: ZoneBounds = LEGACY_BOUNDS):
   }
   return true;
 }
-function validTargets(targets: unknown): targets is readonly MageTarget[] {
+function validTargets(targets: unknown, bounds: ZoneBounds): targets is readonly MageTarget[] {
   if (!Array.isArray(targets) || targets.length > 256) return false;
   const ids = new Set<string>();
   for (const t of targets as MageTarget[]) {
-    if (!t || !identifier(t.id) || !worldPoint(t)
+    if (!t || !identifier(t.id) || !worldPoint(t, bounds)
       || typeof t.alive !== 'boolean' || ids.has(t.id)) return false;
     ids.add(t.id);
   }
@@ -94,9 +94,12 @@ function byDistanceThenId(anchor: MagePoint, a: MageTarget, b: MageTarget): numb
  * Stable across enemy insertion order and replay, with no RNG.
  */
 export function planMageChain(
-  origin: unknown, initialId: unknown, targets: unknown, options: unknown
+  origin: unknown, initialId: unknown, targets: unknown, options: unknown,
+  navigation?: ReturnType<typeof createZoneNavigation>
 ): readonly MageChainHit[] {
-  if (!worldPoint(origin) || !identifier(initialId) || !validTargets(targets)
+  const bounds = navigation?.bounds ?? LEGACY_BOUNDS;
+  const lineOfSight = navigation?.hasLineOfSight ?? hasLineOfSight;
+  if (!worldPoint(origin, bounds) || !identifier(initialId) || !validTargets(targets, bounds)
     || !options || typeof options !== 'object') return [];
   const opt = options as Partial<MageChainOptions>;
   if (!Number.isSafeInteger(opt.maxHits) || opt.maxHits! < 1 || opt.maxHits! > 8
@@ -104,11 +107,11 @@ export function planMageChain(
     || opt.hopRange <= 0 || opt.hopRange > 650
     || typeof opt.maxRange !== 'number' || !Number.isFinite(opt.maxRange)
     || opt.maxRange <= 0 || opt.maxRange > 750
-    || !validObstacles(opt.obstacles)) return [];
+    || !validObstacles(opt.obstacles, bounds)) return [];
   const safe = opt as MageChainOptions;
   const first = targets.find(t => t.id === initialId && t.alive);
   if (!first || distance(origin, first) > safe.maxRange
-    || !hasLineOfSight(origin, first, safe.obstacles)) return [];
+    || !lineOfSight(origin, first, safe.obstacles)) return [];
   const hits: MageChainHit[] = [];
   const used = new Set<string>();
   let current: MageTarget | undefined = first;
@@ -118,7 +121,7 @@ export function planMageChain(
     const anchor: MageTarget = current;
     current = targets.filter(t => t.alive && !used.has(t.id)
         && distance(anchor, t) <= safe.hopRange
-        && hasLineOfSight(anchor, t, safe.obstacles))
+        && lineOfSight(anchor, t, safe.obstacles))
       .sort((a, b) => byDistanceThenId(anchor, a, b))[0];
   }
   return hits;
@@ -126,13 +129,16 @@ export function planMageChain(
 
 /** Deterministic cover-aware enemy IDs inside a circular blast. */
 export function planMageArea(
-  center: unknown, radius: unknown, targets: unknown, obstacles: unknown
+  center: unknown, radius: unknown, targets: unknown, obstacles: unknown,
+  navigation?: ReturnType<typeof createZoneNavigation>
 ): readonly string[] {
-  if (!worldPoint(center) || typeof radius !== 'number' || !Number.isFinite(radius)
-    || radius < 0 || radius > 650 || !validTargets(targets) || !validObstacles(obstacles))
+  const bounds = navigation?.bounds ?? LEGACY_BOUNDS;
+  const lineOfSight = navigation?.hasLineOfSight ?? hasLineOfSight;
+  if (!worldPoint(center, bounds) || typeof radius !== 'number' || !Number.isFinite(radius)
+    || radius < 0 || radius > 650 || !validTargets(targets, bounds) || !validObstacles(obstacles, bounds))
     return [];
   return targets.filter(t => t.alive && distance(center, t) <= radius
-      && hasLineOfSight(center, t, obstacles))
+      && lineOfSight(center, t, obstacles))
     .map(t => t.id)
     .sort();
 }
@@ -172,9 +178,10 @@ export function planMageTeleport(
 /** A queued world-space area pulse. Not persisted in character save records. */
 export function createMageZone(
   id: unknown, ownerId: unknown, position: unknown, radius: unknown,
-  duration: unknown, tickSeconds: unknown, element: unknown
+  duration: unknown, tickSeconds: unknown, element: unknown,
+  bounds: ZoneBounds = LEGACY_BOUNDS
 ): MageTimedZone | null {
-  if (!identifier(id) || !identifier(ownerId) || !worldPoint(position)
+  if (!identifier(id) || !identifier(ownerId) || !worldPoint(position, bounds)
     || typeof radius !== 'number' || !Number.isFinite(radius)
     || radius <= 0 || radius > 650
     || typeof duration !== 'number' || !Number.isFinite(duration)
@@ -188,10 +195,10 @@ export function createMageZone(
   };
 }
 
-export function validMageZone(value: unknown): value is MageTimedZone {
+export function validMageZone(value: unknown, bounds: ZoneBounds = LEGACY_BOUNDS): value is MageTimedZone {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const v = value as Partial<MageTimedZone>;
-  return identifier(v.id) && identifier(v.ownerId) && worldPoint(v.position)
+  return identifier(v.id) && identifier(v.ownerId) && worldPoint(v.position, bounds)
     && (v.element === 'fire' || v.element === 'frost')
     && typeof v.radius === 'number' && Number.isFinite(v.radius) && v.radius > 0 && v.radius <= 650
     && typeof v.remaining === 'number' && Number.isFinite(v.remaining) && v.remaining > 0 && v.remaining <= 30
@@ -206,10 +213,12 @@ export function validMageZone(value: unknown): value is MageTimedZone {
  * damage/status pipeline, and must not save zones in character-only v11 data.
  */
 export function stepMageZone(
-  state: unknown, dt: unknown, targets: unknown, obstacles: unknown
+  state: unknown, dt: unknown, targets: unknown, obstacles: unknown,
+  navigation?: ReturnType<typeof createZoneNavigation>
 ): MageZoneStep | null {
-  if (!validMageZone(state) || typeof dt !== 'number' || !Number.isFinite(dt)
-    || dt <= 0 || dt > 1 || !validTargets(targets) || !validObstacles(obstacles))
+  const bounds = navigation?.bounds ?? LEGACY_BOUNDS;
+  if (!validMageZone(state, bounds) || typeof dt !== 'number' || !Number.isFinite(dt)
+    || dt <= 0 || dt > 1 || !validTargets(targets, bounds) || !validObstacles(obstacles, bounds))
     return null;
   const elapsed = Math.min(dt, state.remaining);
   let timeToNext = state.nextPulseIn;
@@ -217,7 +226,7 @@ export function stepMageZone(
   let available = elapsed;
   for (let i = 0; i < 20 && available + 1e-8 >= timeToNext; i++) {
     available -= timeToNext;
-    pulses.push([...planMageArea(state.position, state.radius, targets, obstacles)]);
+    pulses.push([...planMageArea(state.position, state.radius, targets, obstacles, navigation)]);
     timeToNext = state.tickSeconds;
   }
   const nextPulseIn = Math.max(0.000001, timeToNext - Math.max(0, available));
