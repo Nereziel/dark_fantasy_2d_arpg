@@ -1429,7 +1429,7 @@
             aria-label={$t('menu.system')} title={$t('menu.system')}
             data-testid="system-menu" data-quick-action="menu"><span aria-hidden="true">☰</span><span class="quick-label" aria-hidden="true">Menu</span></button>
         </div>
-        <div class="experience-track"><div style:width={`${xpRequiredForLevel(view.level) > 0 ? 100 * view.xp / xpRequiredForLevel(view.level) : 100}%`}></div></div>
+        <div class="experience-track" role="progressbar" aria-label="XP" aria-valuemin={0} aria-valuemax={Math.max(1,xpRequiredForLevel(view.level))} aria-valuenow={Math.min(view.xp,Math.max(1,xpRequiredForLevel(view.level)))} aria-valuetext={$t('onboarding.progress',{values:{level:view.level,xp:view.xp,xpRequired:xpRequiredForLevel(view.level)}})}><div style:width={`${xpRequiredForLevel(view.level) > 0 ? 100 * view.xp / xpRequiredForLevel(view.level) : 100}%`}></div></div>
       </div>
 
       {#if messageKey}

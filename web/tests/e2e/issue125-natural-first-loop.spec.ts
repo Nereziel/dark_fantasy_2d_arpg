@@ -1047,7 +1047,8 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   // and ensure the unlocked objective, stats and looted gear ID persist.
   await openSystemMenu(page);
   const afterHuntHud = await page.locator('.hud-details span').allTextContents();
-  const afterHuntProgress = await guide.getByTestId('onboarding-xp').innerText();
+  const afterHuntProgress = await page.locator('.experience-track').getAttribute('aria-valuetext');
+  expect(afterHuntProgress).toMatch(/Level \d+ · XP \d+\/\d+/);
   const afterHuntObjective = await journalProgress.allTextContents();
   await savePausedAndReload(page);
   await continueGame(page);
@@ -1056,7 +1057,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await expect(page.locator('.quest-journal')).not.toContainText('The Blighted Pack');
   await expect(journalProgress).toHaveText(afterHuntObjective);
   await expect(page.locator('.hud-details span')).toHaveText(afterHuntHud);
-  await expect(guide.getByTestId('onboarding-xp')).toHaveText(afterHuntProgress);
+  await expect(guide.getByTestId('onboarding-xp')).toHaveText(afterHuntProgress!);
   await page.locator('[data-quick-action="inventory"]').click();
   await expect(inventory.locator('.equipment-slot[data-item-id="' + lootedItemId + '"]'))
     .toHaveCount(1);
@@ -1082,7 +1083,8 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   // boss quest active, and the unique actor must respawn exactly once.
   await openSystemMenu(page);
   const afterGravesHud = await page.locator('.hud-details span').allTextContents();
-  const afterGravesProgress = await guide.getByTestId('onboarding-xp').innerText();
+  const afterGravesProgress = await page.locator('.experience-track').getAttribute('aria-valuetext');
+  expect(afterGravesProgress).toMatch(/Level \d+ · XP \d+\/\d+/);
   const afterGravesObjective = await journalProgress.allTextContents();
   await savePausedAndReload(page);
   await continueGame(page);
@@ -1092,7 +1094,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await expect(page.locator('.quest-journal')).not.toContainText('The Forgotten Graves');
   await expect(journalProgress).toHaveText(afterGravesObjective);
   await expect(page.locator('.hud-details span')).toHaveText(afterGravesHud);
-  await expect(guide.getByTestId('onboarding-xp')).toHaveText(afterGravesProgress);
+  await expect(guide.getByTestId('onboarding-xp')).toHaveText(afterGravesProgress!);
   await expect(morrow).toHaveCount(1, { timeout: 15_000 });
   await expect(morrow).toHaveAttribute('data-threat', 'boss');
   await page.locator('[data-quick-action="inventory"]').click();
@@ -1117,7 +1119,8 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   // completed boss may never respawn or award its one-time reward again.
   await openSystemMenu(page);
   const afterMorrowHud = await page.locator('.hud-details span').allTextContents();
-  const afterMorrowXp = await guide.getByTestId('onboarding-xp').innerText();
+  const afterMorrowXp = await page.locator('.experience-track').getAttribute('aria-valuetext');
+  expect(afterMorrowXp).toMatch(/Level \d+ · XP \d+\/\d+/);
   const afterMorrowJournal = await journalProgress.allTextContents();
   await savePausedAndReload(page);
   await continueGame(page);
@@ -1127,7 +1130,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await expect(page.locator('.quest-journal')).not.toContainText('Morrow, Gravebound');
   await expect(journalProgress).toHaveText(afterMorrowJournal);
   await expect(page.locator('.hud-details span')).toHaveText(afterMorrowHud);
-  await expect(guide.getByTestId('onboarding-xp')).toHaveText(afterMorrowXp);
+  await expect(guide.getByTestId('onboarding-xp')).toHaveText(afterMorrowXp!);
   await expect(morrow).toHaveCount(0);
   await page.locator('[data-quick-action="inventory"]').click();
   await expect(inventory.locator('.equipment-slot[data-item-id="' + lootedItemId + '"]'))
@@ -1151,7 +1154,8 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   // quest is authoritative, and the earlier looted equipment keeps its ID.
   await openSystemMenu(page);
   const afterEvidenceHud = await page.locator('.hud-details span').allTextContents();
-  const afterEvidenceXp = await guide.getByTestId('onboarding-xp').innerText();
+  const afterEvidenceXp = await page.locator('.experience-track').getAttribute('aria-valuetext');
+  expect(afterEvidenceXp).toMatch(/Level \d+ · XP \d+\/\d+/);
   const afterEvidenceJournal = await journalProgress.allTextContents();
   await savePausedAndReload(page);
   await continueGame(page);
@@ -1161,7 +1165,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await expect(page.locator('.quest-journal')).not.toContainText('The Seal of Rot');
   await expect(journalProgress).toHaveText(afterEvidenceJournal);
   await expect(page.locator('.hud-details span')).toHaveText(afterEvidenceHud);
-  await expect(guide.getByTestId('onboarding-xp')).toHaveText(afterEvidenceXp);
+  await expect(guide.getByTestId('onboarding-xp')).toHaveText(afterEvidenceXp!);
   await expect(evidence).toHaveCount(0);
   await page.locator('[data-quick-action="inventory"]').click();
   await expect(inventory.locator('.equipment-slot[data-item-id="' + lootedItemId + '"]'))
@@ -1230,7 +1234,8 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   // lose item identity, or restart the finished story.
   await openSystemMenu(page);
   const completedHud = await page.locator('.hud-details span').allTextContents();
-  const completedXp = await guide.getByTestId('onboarding-xp').innerText();
+  const completedXp = await page.locator('.experience-track').getAttribute('aria-valuetext');
+  expect(completedXp).toMatch(/Level \d+ · XP \d+\/\d+/);
   await savePausedAndReload(page);
   await continueGame(page);
   await openGuideFromMenu(page);
@@ -1239,7 +1244,7 @@ test('Issue #125 — natural first Act I loop: Warden, movement, combat, loot, e
   await expect(page.locator('.quest-journal')).toContainText('Act I complete');
   await expect(page.locator('.quest-journal')).not.toContainText('Report to Vesna');
   await expect(page.locator('.hud-details span')).toHaveText(completedHud);
-  await expect(guide.getByTestId('onboarding-xp')).toHaveText(completedXp);
+  await expect(guide.getByTestId('onboarding-xp')).toHaveText(completedXp!);
   await page.locator('[data-quick-action="inventory"]').click();
   await expect(inventory.locator('.equipment-slot[data-item-id="' + lootedItemId + '"]'))
     .toHaveCount(1);
