@@ -381,3 +381,145 @@ describe('#208 Mage effects use owning area geometry', () => {
       expect(receiver.drainEvents()).toEqual([]);
     });
 });
+
+
+// WG1d2g: owning-area Rogue cast, hit-frame, trap and restore consumers.
+function rogueFight(seed: number, center: Point, enemies: Point[] = [], stealth = 0): GameSimulation {
+  const game = enterCrypt(seed, 'ROGUE');
+  const before = game.snapshot();
+  for (const [index, at] of enemies.entries()) {
+    Object.assign(before.enemies[index]!.actor, at);
+    before.enemies[index]!.cooldown = 2;
+  }
+  expect(game.restore({ ...before, player: { ...before.player, ...center }, rogueStealthSeconds: stealth }),
+    'Combat fixture must restore before testing the ability').toBe(true);
+  game.drainEvents();
+  return game;
+}
+function rogueTrapAt(at: Point) {
+  return { id: 'rogue-trap.hero.1', ownerId: 'hero', zone: 'crypt' as const,
+    ...at, remaining: 18, radius: 58, damage: 1.25 };
+}
+describe('#208 Rogue combat uses owning area geometry', () => {
+  it.each([
+    { id: 'backstab', cost: 24, count: 1 },
+    { id: 'multishot', cost: 28, count: 2 },
+    { id: 'fanOfKnives', cost: 32, count: 2 }
+  ] as const)('casts $id and damages legal targets beyond the legacy edges', ({ id, cost, count }) => {
+    const game = rogueFight(1, { x: 3000, y: 2000 }, [{ x: 3050, y: 2000 }, { x: 3120, y: 2000 }]);
+    const before = game.snapshot();
+    game.command({ type: 'rogueAbility', id, targetId: before.enemies[0]!.actor.id,
+      ...(id === 'multishot' ? { position: { x: 3100, y: 2000 } } : {}) });
+    expect(game.snapshot().resource).toBe(before.resource - cost);
+    expect(game.snapshot().classAction?.rogueAbilityId).toBe(id);
+    tick(game, 38);
+    for (let i = 0; i < count; i++) {
+      expect(game.snapshot().enemies[i]!.actor.health).toBeLessThan(before.enemies[i]!.actor.health);
+    }
+  });
+
+  it('executes Shadow Step in a larger area with unchanged cost and landing offset', () => {
+    const game = rogueFight(1, { x: 3000, y: 2000 }, [{ x: 3050, y: 2000 }]);
+    const before = game.snapshot();
+    game.command({ type: 'rogueAbility', id: 'shadowStep', targetId: before.enemies[0]!.actor.id });
+    expect(game.snapshot().resource).toBe(before.resource - 30);
+    tick(game, 38);
+    expect(position(game)).toEqual({ x: 3096, y: 2000 });
+    expect(game.snapshot().rogueStealthSeconds).toBeGreaterThan(0);
+  });
+
+  it('creates a real timed trap at a legal large-area target', () => {
+    const game = rogueFight(1, { x: 3000, y: 2000 });
+    const before = game.snapshot();
+    const at = { x: 3100, y: 2000 };
+    game.command({ type: 'rogueAbility', id: 'trap', position: at });
+    expect(game.snapshot().resource).toBe(before.resource - 22);
+    tick(game, 38);
+    expect(game.snapshot().rogueTraps).toHaveLength(1);
+    expect(game.snapshot().rogueTraps![0]).toMatchObject({ id: 'rogue-trap.hero.1', ownerId: 'hero', zone: 'crypt', ...at });
+    expect(game.snapshot().rogueTraps![0]!.remaining).toBeGreaterThan(0);
+    expect(game.snapshot().rogueNextTrapSequence).toBe(2);
+  });
+
+  it.each([
+    { id: 'multishot', origin: { x: 1760, y: 300 }, target: { x: 1810, y: 300 } },
+    { id: 'multishot', origin: { x: 180, y: 1240 }, target: { x: 180, y: 1300 } },
+    { id: 'trap', origin: { x: 1760, y: 300 }, target: { x: 1810, y: 300 } },
+    { id: 'trap', origin: { x: 180, y: 1240 }, target: { x: 180, y: 1300 } }
+  ] as const)('rejects $id outside smaller bounds before payment: $target', ({ id, origin, target }) => {
+    const game = rogueFight(0, origin);
+    const before = game.snapshot();
+    game.command({ type: 'rogueAbility', id, position: target });
+    const after = game.snapshot();
+    expect(after.resource).toBe(before.resource);
+    expect(after.rogueCooldowns).toEqual(before.rogueCooldowns);
+    expect(after.classAction).toBeNull();
+  });
+
+  it('Multishot hits an eligible enemy beyond the old edge after a legal in-bounds cast', () => {
+    const game = rogueFight(1, { x: 2050, y: 300 }, [{ x: 2120, y: 300 }, { x: 2250, y: 300 }]);
+    const before = game.snapshot();
+    game.command({ type: 'rogueAbility', id: 'multishot', targetId: before.enemies[0]!.actor.id,
+      position: { x: 2180, y: 300 } });
+    expect(game.snapshot().resource).toBe(before.resource - 28);
+    tick(game, 38);
+    expect(game.snapshot().enemies[0]!.actor.health).toBeLessThan(before.enemies[0]!.actor.health);
+    expect(game.snapshot().enemies[1]!.actor.health).toBeLessThan(before.enemies[1]!.actor.health);
+  });
+
+  it('preserves the stealth Backstab damage bonus in the hit frame beyond old edges', () => {
+    const game = rogueFight(1, { x: 1000, y: 500 }, [{ x: 1050, y: 500 }], 2);
+    const before = game.snapshot();
+    game.command({ type: 'rogueAbility', id: 'backstab', targetId: before.enemies[0]!.actor.id });
+    const moved = structuredClone(game.snapshot());
+    expect(moved.classAction?.rogueAbilityId).toBe('backstab');
+    Object.assign(moved.player, { x: 3000, y: 2000 });
+    Object.assign(moved.enemies[0]!.actor, { x: 3050, y: 2000 });
+    const receiver = enterCrypt(1, 'ROGUE');
+    expect(receiver.restore(moved)).toBe(true);
+    tick(game, 38);
+    tick(receiver, 38);
+    const reference = game.snapshot().enemies[0]!.actor.health;
+    expect(reference).toBeLessThan(before.enemies[0]!.actor.health);
+    expect(receiver.snapshot().enemies[0]!.actor.health).toBe(reference);
+  });
+
+  it('triggers an active trap once on an enemy across the legacy edge', () => {
+    const game = rogueFight(1, { x: 2100, y: 300 }, [{ x: 2220, y: 300 }]);
+    const before = game.snapshot();
+    expect(game.restore({ ...before, rogueTraps: [rogueTrapAt({ x: 2180, y: 300 })], rogueNextTrapSequence: 2 })).toBe(true);
+    tick(game, 1);
+    expect(game.snapshot().enemies[0]!.actor.health).toBeLessThan(before.enemies[0]!.actor.health);
+    expect(game.snapshot().rogueTraps).toEqual([]);
+    expect(game.snapshot().rogueNextTrapSequence).toBe(2);
+  });
+
+  it('restores a legal active trap in the incoming large interior', () => {
+    const game = rogueFight(1, { x: 3000, y: 2000 });
+    const incoming = { ...game.snapshot(), rogueTraps: [rogueTrapAt({ x: 3100, y: 2000 })], rogueNextTrapSequence: 2 };
+    const receiver = enterCrypt(0, 'ROGUE');
+    expect(receiver.restore(incoming)).toBe(true);
+    expect(receiver.snapshot().rogueTraps).toEqual(incoming.rogueTraps);
+    expect(receiver.snapshot().rogueNextTrapSequence).toBe(2);
+  });
+
+  it('rejects a trap outside the incoming smaller interior atomically', () => {
+    const incoming = { ...enterCrypt(0, 'ROGUE').snapshot(), rogueTraps: [rogueTrapAt({ x: 1810, y: 300 })], rogueNextTrapSequence: 2 };
+    const receiver = enterCrypt(1, 'ROGUE');
+    const before = receiver.snapshot();
+    expect(receiver.restore(incoming)).toBe(false);
+    expect(receiver.snapshot()).toEqual(before);
+    expect(receiver.drainEvents()).toEqual([]);
+  });
+
+  it('preserves the Multishot line-of-sight wall control', () => {
+    const game = rogueFight(3, { x: 820, y: 300 }, [{ x: 840, y: 300 }, { x: 960, y: 300 }]);
+    const before = game.snapshot();
+    game.command({ type: 'rogueAbility', id: 'multishot', targetId: before.enemies[0]!.actor.id,
+      position: { x: 960, y: 300 } });
+    expect(game.snapshot().resource).toBe(before.resource - 28);
+    tick(game, 38);
+    expect(game.snapshot().enemies[0]!.actor.health).toBeLessThan(before.enemies[0]!.actor.health);
+    expect(game.snapshot().enemies[1]!.actor.health).toBe(before.enemies[1]!.actor.health);
+  });
+});
