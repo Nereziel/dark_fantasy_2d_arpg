@@ -4,6 +4,8 @@
  * Five extras complete the seven-skill class. GPL-3.0-only.
  */
 import type {SkillAim} from '../input/skillAiming';
+import {WORLD_WIDTH,WORLD_HEIGHT,type ZoneBounds} from '../world/navigation';
+const LEGACY_BOUNDS:ZoneBounds=Object.freeze({width:WORLD_WIDTH,height:WORLD_HEIGHT});
 export const ROGUE_EXTRA_IDS=Object.freeze([
   'backstab','multishot','shadowStep','trap','fanOfKnives'
 ] as const);
@@ -52,11 +54,11 @@ export function advanceRogueCooldowns(value:unknown,dt:unknown):RogueCooldowns|n
     [k,Math.max(0,Math.round((n-dt)*10000)/10000)])) as RogueCooldowns;
 }
 interface Position{readonly x:number;readonly y:number}
-const point=(v:unknown):v is Position=>{
+const point=(v:unknown,bounds:ZoneBounds):v is Position=>{
   if(!v||typeof v!=='object')return false;
   const {x,y}=v as Partial<Position>;
-  return typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=2200
-    &&typeof y==='number'&&Number.isFinite(y)&&y>=0&&y<=1400;
+  return typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=bounds.width
+    &&typeof y==='number'&&Number.isFinite(y)&&y>=0&&y<=bounds.height;
 };
 export interface RogueCastContext {
   readonly energy:number;readonly cooldowns:RogueCooldowns;readonly origin:Position;
@@ -68,18 +70,18 @@ export type RogueCastPlan={readonly ok:true;readonly energyAfter:number;
   readonly cooldowns:RogueCooldowns;readonly aim:SkillAim}|
   {readonly ok:false;readonly reason:'unknown'|'invalid'|'cooldown'|'energy'|
     'target'|'range'|'aim'|'lineOfSight'};
-export function planRogueCast(id:unknown,value:unknown):RogueCastPlan{
+export function planRogueCast(id:unknown,value:unknown,bounds:ZoneBounds=LEGACY_BOUNDS):RogueCastPlan{
   const spell=getRogueAbility(id);
   if(!spell)return {ok:false,reason:'unknown'};
   if(!value||typeof value!=='object')return {ok:false,reason:'invalid'};
   const c=value as Partial<RogueCastContext>;
   if(typeof c.energy!=='number'||!Number.isFinite(c.energy)||c.energy<0
-    ||c.energy>100000||!validRogueCooldowns(c.cooldowns)||!point(c.origin)
+    ||c.energy>100000||!validRogueCooldowns(c.cooldowns)||!point(c.origin,bounds)
     ||typeof c.targetAlive!=='boolean'||typeof c.targetVisible!=='boolean'
     ||(c.targetId!==null&&c.targetId!==undefined
       &&(typeof c.targetId!=='string'||c.targetId.length===0||c.targetId.length>128))
-    ||(c.targetPosition!==null&&c.targetPosition!==undefined&&!point(c.targetPosition))
-    ||(c.cursor!==null&&c.cursor!==undefined&&!point(c.cursor)))
+    ||(c.targetPosition!==null&&c.targetPosition!==undefined&&!point(c.targetPosition,bounds))
+    ||(c.cursor!==null&&c.cursor!==undefined&&!point(c.cursor,bounds)))
     return {ok:false,reason:'invalid'};
   if((c.cooldowns[spell.id]??0)>0.0001)return {ok:false,reason:'cooldown'};
   if(c.energy<spell.cost)return {ok:false,reason:'energy'};
