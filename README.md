@@ -8,7 +8,7 @@ Hratelný Akt I nabízí šest tříd, tábor s NPC a obchodníky, proceduráln�
 
 ## Lokální spuštění
 
-Vyžaduje Node.js **22.12 nebo novější** a npm.
+Vyžaduje Node.js **26 LTS nebo novější** a npm.
 
 ```bash
 cd web
