@@ -25,7 +25,7 @@ export class ActIWildernessSession {
     this.ordinary=planWildernessPopulation(world);
     this.hunt=planQuestPopulation(world,this.ordinary);
     this.manifest={seed:this.ordinary.seed,groups:[...this.ordinary.groups,this.hunt]};
-    this.population=new WildernessPopulationSession(this.manifest,level);
+    this.population=new WildernessPopulationSession(this.manifest,level,world.terrain);
     this.combatIndex=createPopulationCombatIndex(this.ordinary,this.hunt,world.layout.camp);
   }
   snapshot():PopulationSnapshot{

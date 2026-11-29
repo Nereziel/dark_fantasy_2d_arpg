@@ -5,7 +5,7 @@ import type {Point} from '../core/types';
 import {ENEMY_DEFINITIONS,validEnemyType,type EnemyUnit} from '../enemies/enemies';
 import type {PopulationGroup} from './wildernessPopulation';
 import {validatedPopulationUnits} from './populationSnapshot';
-import type {Obstacle} from './navigation';
+import {createZoneNavigation,WORLD_WIDTH,WORLD_HEIGHT,type Obstacle,type ZoneBounds} from './navigation';
 
 /** Common roster contract: quest groups need not have a terrain/chunk assignment. */
 export type PopulationRosterGroup=Pick<PopulationGroup,'id'|'members'>;
@@ -60,8 +60,10 @@ function createGroup(group:PopulationRosterGroup,level:number):RuntimeGroup{
 export class WildernessPopulationSession {
   readonly seed:number;
   private readonly groups:RuntimeGroup[];
+  private readonly navigation:ReturnType<typeof createZoneNavigation>;
   private active=new Set<string>();
-  constructor(manifest:PopulationRoster,level:number){
+  constructor(manifest:PopulationRoster,level:number,
+    bounds:ZoneBounds={width:WORLD_WIDTH,height:WORLD_HEIGHT}){
     if(!Number.isSafeInteger(manifest.seed)||manifest.seed<0||manifest.seed>0xffffffff
       ||!Number.isSafeInteger(level)||level<1||level>100)
       throw new RangeError('Invalid population identity or level');
@@ -76,6 +78,8 @@ export class WildernessPopulationSession {
         ids.add(member.id);
       }
     }
+    // Capture validated dimensions once; later source edits cannot change restore bounds.
+    this.navigation=createZoneNavigation(bounds);
     this.seed=manifest.seed;
     this.groups=manifest.groups.map(group=>createGroup(group,level));
   }
@@ -90,7 +94,7 @@ export class WildernessPopulationSession {
    * activation from the next viewport; serialized activation is not authority. */
   restore(raw:unknown,obstacles:readonly Obstacle[]):boolean{
     const live=this.allUnits();
-    const restored=validatedPopulationUnits(raw,live,obstacles);
+    const restored=validatedPopulationUnits(raw,live,obstacles,undefined,this.navigation);
     if(!restored)return false;
     for(let i=0;i<live.length;i++){
       const unit=live[i]!,next=restored[i]!;

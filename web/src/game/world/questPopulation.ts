@@ -3,7 +3,7 @@
 import type {Point} from '../core/types';
 import type {EnemyType} from '../enemies/enemies';
 import type {QuestLedger} from '../quests/questDialogue';
-import {ACTOR_RADIUS,canOccupy,findPath} from './navigation';
+import {ACTOR_RADIUS,createZoneNavigation} from './navigation';
 import {planWildernessPopulation,populationReservations,type WildernessPopulation,type PopulationMember} from './wildernessPopulation';
 import type {WildernessRuntimeWorld} from './wildernessRuntime';
 
@@ -33,6 +33,7 @@ export function planQuestPopulation(world:WildernessRuntimeWorld,
   ordinary:WildernessPopulation=planWildernessPopulation(world)):QuestPopulation{
   const {layout,features}=world;
   if(ordinary.seed!==layout.seed)throw new RangeError('Mismatched population seed');
+  const navigation=createZoneNavigation(world.terrain);
   const feature=features.find(f=>f.id==='act1.tainted_beasts');
   if(!feature)throw new RangeError('Required hunt anchor missing');
   const anchor={...feature.position};
@@ -51,12 +52,12 @@ export function planQuestPopulation(world:WildernessRuntimeWorld,
   const valid=candidates.filter(p=>distance(p,anchor)<=TERRITORY
     &&reservations.every(r=>distance(p,r.position)>=r.radius)
     &&occupied.every(o=>distance(p,o)>=SEPARATION)
-    &&canOccupy(p,ACTOR_RADIUS,layout.obstacles));
+    &&navigation.canOccupy(p,ACTOR_RADIUS,layout.obstacles));
   const members:PopulationMember[]=[];
   for(const p of valid){
     if(members.some(m=>distance(m.spawn,p)<SEPARATION)
-      ||findPath(layout.camp,p,ACTOR_RADIUS,layout.obstacles).length===0
-      ||(distance(anchor,p)>0&&findPath(anchor,p,ACTOR_RADIUS,layout.obstacles).length===0))continue;
+      ||navigation.findPath(layout.camp,p,ACTOR_RADIUS,layout.obstacles).length===0
+      ||(distance(anchor,p)>0&&navigation.findPath(anchor,p,ACTOR_RADIUS,layout.obstacles).length===0))continue;
     members.push({id:HUNT_MEMBER_IDS[members.length]!,type:'corruptedBoar',spawn:{...p}});
     if(members.length===HUNT_MEMBER_IDS.length)break;
   }
