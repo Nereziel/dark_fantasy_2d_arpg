@@ -4,7 +4,9 @@
  * statuses, cooldowns, Mana, enemy death and session state. GPL-3.0-only.
  */
 import { ACTOR_RADIUS, WORLD_HEIGHT, WORLD_WIDTH, canOccupy, hasLineOfSight,
-  type Obstacle } from '../world/navigation';
+  type Obstacle, type ZoneBounds, type createZoneNavigation } from '../world/navigation';
+
+const LEGACY_BOUNDS: ZoneBounds = Object.freeze({ width: WORLD_WIDTH, height: WORLD_HEIGHT });
 
 export interface MagePoint { readonly x: number; readonly y: number }
 export interface MageTarget extends MagePoint {
@@ -46,8 +48,8 @@ function point(p: unknown): p is MagePoint {
     && typeof (p as MagePoint).y === 'number'
     && Number.isFinite((p as MagePoint).x) && Number.isFinite((p as MagePoint).y);
 }
-function worldPoint(p: unknown): p is MagePoint {
-  return point(p) && p.x >= 0 && p.y >= 0 && p.x <= WORLD_WIDTH && p.y <= WORLD_HEIGHT;
+function worldPoint(p: unknown, bounds: ZoneBounds = LEGACY_BOUNDS): p is MagePoint {
+  return point(p) && p.x >= 0 && p.y >= 0 && p.x <= bounds.width && p.y <= bounds.height;
 }
 function identifier(id: unknown): id is string {
   return typeof id === 'string' && id.length > 0 && id.length <= 128
@@ -57,7 +59,7 @@ function identifier(id: unknown): id is string {
 function distance(a: MagePoint, b: MagePoint): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
-function validObstacles(obstacles: unknown): obstacles is readonly Obstacle[] {
+function validObstacles(obstacles: unknown, bounds: ZoneBounds = LEGACY_BOUNDS): obstacles is readonly Obstacle[] {
   if (!Array.isArray(obstacles) || obstacles.length > 512) return false;
   const seen = new Set<string>();
   for (const o of obstacles as Obstacle[]) {
@@ -65,8 +67,8 @@ function validObstacles(obstacles: unknown): obstacles is readonly Obstacle[] {
       || !Number.isFinite(o.x) || !Number.isFinite(o.y)
       || !Number.isFinite(o.width) || !Number.isFinite(o.height)
       || o.width <= 0 || o.height <= 0
-      || o.x < 0 || o.y < 0 || o.x + o.width > WORLD_WIDTH
-      || o.y + o.height > WORLD_HEIGHT) return false;
+      || o.x < 0 || o.y < 0 || o.x + o.width > bounds.width
+      || o.y + o.height > bounds.height) return false;
     seen.add(o.id);
   }
   return true;
@@ -139,23 +141,27 @@ export function planMageArea(
  * Teleport directly to the clicked destination, never through blocked tiles.
  * The full actor-radius swept segment prevents skipping dungeon doors/walls.
  * The final GameSimulation command must revalidate with its live world.
+ * An optional owning-area context scopes both validation and collision.
  */
 export function planMageTeleport(
   origin: unknown, destination: unknown, maxRange: unknown,
-  obstacles: unknown, radius = ACTOR_RADIUS
+  obstacles: unknown, radius = ACTOR_RADIUS,
+  navigation?: ReturnType<typeof createZoneNavigation>
 ): MagePoint | null {
-  if (!worldPoint(origin) || !worldPoint(destination)
+  const bounds = navigation?.bounds ?? LEGACY_BOUNDS;
+  const occupy = navigation?.canOccupy ?? canOccupy;
+  if (!worldPoint(origin, bounds) || !worldPoint(destination, bounds)
     || typeof maxRange !== 'number' || !Number.isFinite(maxRange)
     || maxRange <= 0 || maxRange > 1500
     || !Number.isFinite(radius) || radius < 1 || radius > 100
-    || !validObstacles(obstacles)) return null;
+    || !validObstacles(obstacles, bounds)) return null;
   const travel = distance(origin, destination);
-  if (travel > maxRange || !canOccupy(origin, radius, obstacles)
-    || !canOccupy(destination, radius, obstacles)) return null;
+  if (travel > maxRange || !occupy(origin, radius, obstacles)
+    || !occupy(destination, radius, obstacles)) return null;
   const steps = Math.max(1, Math.ceil(travel / Math.max(3, radius / 2)));
   for (let i = 1; i <= steps; i++) {
     const part = i / steps;
-    if (!canOccupy({
+    if (!occupy({
       x: origin.x + (destination.x - origin.x) * part,
       y: origin.y + (destination.y - origin.y) * part
     }, radius, obstacles)) return null;
