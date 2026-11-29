@@ -3024,7 +3024,7 @@ export class GameSimulation {
       id==='trap'?{x:this.player.x+54,y:this.player.y}:undefined);
     if(id==='trap' && (this.rogueTraps.length>=3
       ||!aimCursor||!createRogueTrap('hero',this.rogueNextTrapSequence,
-        this.zone,aimCursor,this.world.obstacles)))return;
+        this.zone,aimCursor,this.world.obstacles,this.areaNavigation)))return;
     if(id==='shadowStep' && (!target
       ||!planRogueStep(this.player,target.actor,spell.range,this.world.obstacles,this.areaNavigation)))return;
     const plan=planRogueCast(id,{
@@ -3033,7 +3033,7 @@ export class GameSimulation {
       targetAlive:!!target?.actor.alive,
       targetVisible:!!target&&this.areaNavigation.hasLineOfSight(this.player,target.actor,this.world.obstacles),
       cursor:aimCursor??null
-    });
+    },this.areaNavigation.bounds);
     if(!plan.ok)return;
     this.resource=plan.energyAfter;
     this.rogueCooldowns=plan.cooldowns;
@@ -3074,7 +3074,7 @@ export class GameSimulation {
         ?{x:enemy.intent.x-enemy.actor.x,y:enemy.intent.y-enemy.actor.y}
         :{x:this.player.x-enemy.actor.x,y:this.player.y-enemy.actor.y};
       const bonus=planRogueBackstab(this.player,enemy.actor,face,
-        this.rogueStealthSeconds>0);
+        this.rogueStealthSeconds>0,this.areaNavigation.bounds);
       this.applyDamage(skill.power*bonus*(1+talents.rogueBackstabPower)
         *(this.rogueStealthSeconds>0?1+talents.rogueStealthStrike:1)
         *(this.equipment.MAIN_HAND?.weaponType==='DAGGER'
@@ -3084,7 +3084,7 @@ export class GameSimulation {
       const hits=planRogueMultishot(this.player,aim.position,
         this.units.map(u=>({
           id:u.actor.id,x:u.actor.x,y:u.actor.y,alive:u.actor.alive
-        })),skill.range,Math.PI/2,this.world.obstacles,5);
+        })),skill.range,Math.PI/2,this.world.obstacles,5,this.areaNavigation);
       for(const hit of hits){
         const enemy=this.units.find(u=>u.actor.alive&&u.actor.id===hit);
         if(enemy)this.applyDamage(skill.power
@@ -3107,7 +3107,7 @@ export class GameSimulation {
     }else if(id==='trap'&&aim?.mode==='GROUND_POSITION'){
       if(this.rogueTraps.length>=3)return;
       const next=createRogueTrap(this.player.id,this.rogueNextTrapSequence,
-        this.zone,aim.position,this.world.obstacles);
+        this.zone,aim.position,this.world.obstacles,this.areaNavigation);
       if(!next || distance(this.player,next)>skill.range)return;
       this.rogueTraps.push(next);
       this.rogueNextTrapSequence++;
@@ -3130,7 +3130,7 @@ export class GameSimulation {
       this.inSettlementSafety()
         ?[]:this.units.map(u=>({
           id:u.actor.id,x:u.actor.x,y:u.actor.y,alive:u.actor.alive
-        })),this.world.obstacles);
+        })),this.world.obstacles,this.areaNavigation);
     if(!result){this.rogueTraps=[];return;}
     this.rogueTraps=[...result.traps];
     const talents=projectTalentBonuses(this.talentRanks);
@@ -5518,7 +5518,7 @@ export class GameSimulation {
       || !Number.isFinite(s.rogueStealthSeconds ?? 0)
       || (s.rogueStealthSeconds??0)<0 || (s.rogueStealthSeconds??0)>3
       || (!s.player.alive && (s.rogueStealthSeconds??0)>0)
-      || !validRogueTraps(s.rogueTraps ?? [])
+      || !validRogueTraps(s.rogueTraps ?? [],incomingNavigation.bounds)
       || (s.rogueTraps??[]).some(t=>t.ownerId!=='hero'
         || t.zone!==s.zone || !incomingNavigation.canOccupy(t,ACTOR_RADIUS,layout.obstacles))
       || (s.rogueNextTrapSequence!==undefined
