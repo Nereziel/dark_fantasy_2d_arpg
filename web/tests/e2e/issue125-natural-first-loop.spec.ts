@@ -331,12 +331,20 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
   const canvas = page.locator('.phaser-container canvas');
   const inspect = page.getByTestId('story-inspect-evidence');
   const deadline = Date.now() + timeoutMs;
-  const waypoints = [
-    // Travel west on the southern road to avoid the old tower, then survey
-    // both sides of the authored evidence region without reading its marker.
+  const startX = Number(await game.getAttribute('data-player-x'));
+  const startY = Number(await game.getAttribute('data-player-y'));
+  expect(Number.isFinite(startX) && Number.isFinite(startY)).toBe(true);
+  // A character-only reload returns the hero to camp, not Morrow's graveyard.
+  // Approach the public quest's southwest search region from the current side;
+  // never cross the entire hostile east just because Morrow was killed there.
+  const approach = startX < 1200 ? [
+    { x: 560, y: 650 }, { x: 690, y: 860 }
+  ] : [
     { x: 1700, y: 965 }, { x: 1500, y: 1020 },
-    { x: 1310, y: 1050 }, { x: 1110, y: 1050 },
-    { x: 930, y: 1050 }, { x: 850, y: 1050 },
+    { x: 1310, y: 1050 }, { x: 1110, y: 1050 }
+  ];
+  const waypoints = [
+    ...approach, { x: 930, y: 1050 }, { x: 850, y: 1050 },
     { x: 790, y: 960 }, { x: 910, y: 940 },
     { x: 970, y: 1120 }, { x: 820, y: 1140 },
     { x: 740, y: 1030 }, { x: 870, y: 1050 }
@@ -351,6 +359,31 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
   const lastSteps: string[] = [];
   const journal = page.locator('.quest-journal');
   let inspectAttempts = 0;
+  const recentDefense: string[] = [];
+  // Monitor the actual HUD while travelling, not just between multi-second
+  // path segments. A class skill can interrupt movement; the caller then
+  // issues a fresh ordinary ground click instead of waiting on a stale path.
+  const protectTraveller = async (): Promise<boolean> => {
+    const frame = await game.evaluate(root => {
+      const text = root.querySelector<HTMLElement>('.health-meter .vital-top strong')?.innerText ?? '';
+      const hp = text.match(/(\d+)\s*\/\s*(\d+)/);
+      const ready = (s: string) => {const b = root.querySelector<HTMLButtonElement>(s); return !!b && !b.disabled;};
+      return {hp: hp ? Number(hp[1])/Number(hp[2]) : null,
+        shieldActive: !!root.querySelector('.health-meter .resource-label'),
+        heal: ready('[data-paladin-ability="healingLight"]'),
+        shield: ready('[data-paladin-ability="divineShield"]'),
+        potion: ready('[data-testid="use-potion"]')};
+    });
+    if (frame.hp === null || !Number.isFinite(frame.hp)) throw new Error('Missing visible health during evidence travel');
+    let action = '';
+    if (frame.hp < 0.68 && frame.potion) { await page.keyboard.press('q'); action = 'potion'; }
+    let interrupted = false;
+    if (frame.hp < 0.82 && frame.heal) { await page.keyboard.press('4'); action += ' heal'; interrupted = true; }
+    else if (frame.hp < 0.91 && !frame.shieldActive && frame.shield) { await page.keyboard.press('3'); action += ' shield'; interrupted = true; }
+    recentDefense.push(Math.round(frame.hp*100) + '% ' + action);
+    if (recentDefense.length > 12) recentDefense.shift();
+    return interrupted;
+  };
   const miniEvidence = page.locator('[data-minimap="active"] [data-map-mode="minimap"] [data-map-marker="act1.evidence_lead"]');
   const rememberEvidence = async (marker: Locator) => {
     knownEvidence = await mapMarkerPoint(marker);
@@ -401,30 +434,15 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
     if (await inspectIfInReach()) return;
     if (await page.getByTestId('death-overlay').count()) {
       throw new Error('Natural Act I evidence search: hero died; seed=' + await game.getAttribute('data-world-seed')
-        + '; last steps=' + lastSteps.join(' | '));
+        + '; defense=' + recentDefense.join(' | ') + '; last steps=' + lastSteps.join(' | '));
     }
     const x = Number(await game.getAttribute('data-player-x'));
     const y = Number(await game.getAttribute('data-player-y'));
     expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true);
-    const hp = (await page.locator('.vital-top').first().innerText())
-      .match(/(\d+)\s*\/\s*(\d+)/);
-    if (hp && Number(hp[1]) / Number(hp[2]) < 0.78) {
-      const heal = page.locator('[data-paladin-ability="healingLight"]');
-      if (await heal.isEnabled()) await heal.click();
-      else {
-        const potion = page.getByTestId('use-potion');
-        if (await potion.isEnabled()) await potion.click();
-      }
-    }
-    // Same ordinary defensive HUD action used in the earlier forest search.
-    // The route crosses hostile territory after Morrow; do not wait for
-    // critical health before protecting the travelling Paladin.
-    if (hp && Number(hp[1]) / Number(hp[2]) < 0.85) {
-      const shield = page.locator('[data-paladin-ability="divineShield"]');
-      if (await shield.isEnabled()) {
-        try { await shield.click({ timeout: 1_500 }); }
-        catch (error) { if (!(error instanceof errors.TimeoutError)) throw error; }
-      }
+    if (await protectTraveller()) {
+      // Let the real cast commit before a new movement command can cancel it.
+      await page.waitForTimeout(850);
+      continue;
     }
     if (await page.getByTestId('death-overlay').count()) {
       throw new Error('Natural Act I evidence search: hero died before map check; seed='
@@ -507,6 +525,10 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
       still = Math.hypot(observedX - nextX, observedY - nextY) < 2 ? still + 1 : 0;
       nextX = observedX;
       nextY = observedY;
+      if (await protectTraveller()) {
+        await page.waitForTimeout(850);
+        break;
+      }
       if (still >= 3 || Math.hypot(nextX - click.worldX, nextY - click.worldY) < 20) break;
     }
     const distanceAfter = Math.hypot(nextX - destination.x, nextY - destination.y);
@@ -537,6 +559,7 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
     + ', seed=' + await game.getAttribute('data-world-seed')
     + ', inspect attempts=' + inspectAttempts
     + ', discovered evidence=' + JSON.stringify(knownEvidence)
+    + ', defense=' + recentDefense.join(' | ')
     + ', last steps=' + lastSteps.join(' | ')
     + ', journal=' + await page.locator('.quest-journal').innerText());
 }
