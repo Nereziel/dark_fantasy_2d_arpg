@@ -298,3 +298,86 @@ describe('#208 owning navigation for restored combat records', () => {
     expect(receiver.snapshot().wildernessCombat?.bosses.find(unit => unit.actor.id === 'corrupted_knight')?.actor).toEqual(boss!.actor);
   });
 });
+
+
+// WG1d2f: prove the actual Mage cast, hit-frame, tick and restore consumers
+// share the same area geometry as movement. Reuse the builder-only fixtures.
+function mageFight(seed: number, center: Point, enemies: Point[]) {
+  const game = enterCrypt(seed, 'MAGE');
+  const before = game.snapshot();
+  for (const [index, at] of enemies.entries()) {
+    Object.assign(before.enemies[index]!.actor, at);
+    before.enemies[index]!.cooldown = 2;
+  }
+  expect(game.restore({ ...before, player: { ...before.player, ...center } }),
+    'Combat fixture must restore before testing the spell').toBe(true);
+  game.drainEvents();
+  return { game, enemies: game.snapshot().enemies.slice(0, enemies.length) };
+}
+function frostZone(at: Point) {
+  return { id: 'mage-zone-1', ownerId: 'hero', position: { ...at },
+    radius: 165, element: 'frost' as const, remaining: 3,
+    tickSeconds: 0.75, nextPulseIn: 0.25 };
+}
+
+describe('#208 Mage effects use owning area geometry', () => {
+  it('resolves deterministic Chain Lightning hits beyond both legacy edges', () => {
+    const { game, enemies } = mageFight(1, { x: 3000, y: 2000 }, [
+      { x: 3050, y: 2000 }, { x: 3120, y: 2000 }
+    ]);
+    const before = game.snapshot();
+    game.command({ type: 'mageAbility', id: 'chainLightning', targetId: enemies[0]!.actor.id });
+    expect(game.snapshot().resource).toBe(before.resource - 30);
+    tick(game, 32);
+    for (const enemy of enemies) {
+      expect(game.snapshot().enemies.find(u => u.actor.id === enemy.actor.id)!.actor.health)
+        .toBeLessThan(enemy.actor.health);
+    }
+  });
+
+  it.each(['meteor', 'blizzard'] as const)(
+    'creates and applies %s at a legal large-area target', id => {
+      const center = { x: 3000, y: 2000 };
+      const { game, enemies } = mageFight(1, center, [{ x: 3040, y: 2000 }]);
+      const before = game.snapshot();
+      game.command({ type: 'mageAbility', id, position: center });
+      expect(game.snapshot().resource).toBe(before.resource - (id === 'meteor' ? 40 : 42));
+      expect(game.snapshot().classAction?.mageAbilityId).toBe(id);
+      tick(game, 32);
+      expect(game.snapshot().mageZones?.[0]?.position).toEqual(center);
+      tick(game, 90);
+      expect(game.snapshot().enemies.find(u => u.actor.id === enemies[0]!.actor.id)!.actor.health)
+        .toBeLessThan(enemies[0]!.actor.health);
+      if (id === 'meteor') expect(game.snapshot().mageZones).toEqual([]);
+      else expect(game.snapshot().mageZones?.[0]?.remaining).toBeGreaterThan(0);
+    });
+
+  it('pulses an existing zone when a valid target is beyond the old boundary', () => {
+    const center = { x: 2180, y: 300 };
+    const { game, enemies } = mageFight(1, center, [{ x: 2260, y: 300 }]);
+    const incoming = { ...game.snapshot(), mageZones: [frostZone(center)] };
+    expect(game.restore(incoming)).toBe(true);
+    tick(game, 40);
+    expect(game.snapshot().mageZones?.[0]?.remaining).toBeGreaterThan(0);
+    expect(game.snapshot().enemies.find(u => u.actor.id === enemies[0]!.actor.id)!.actor.health)
+      .toBeLessThan(enemies[0]!.actor.health);
+  });
+
+  it('restores a legal active zone in the incoming large interior, not the current small one', () => {
+    const center = { x: 3000, y: 2000 };
+    const incoming = { ...enterCrypt(1, 'MAGE').snapshot(), mageZones: [frostZone(center)] };
+    const receiver = enterCrypt(0, 'MAGE');
+    expect(receiver.restore(incoming)).toBe(true);
+    expect(receiver.snapshot().mageZones).toEqual(incoming.mageZones);
+  });
+
+  it.each([{ x: 1810, y: 300 }, { x: 180, y: 1300 }])(
+    'rejects a zone outside the incoming smaller interior atomically: %j', at => {
+      const incoming = { ...enterCrypt(0, 'MAGE').snapshot(), mageZones: [frostZone(at)] };
+      const receiver = enterCrypt(1, 'MAGE');
+      const before = receiver.snapshot();
+      expect(receiver.restore(incoming)).toBe(false);
+      expect(receiver.snapshot()).toEqual(before);
+      expect(receiver.drainEvents()).toEqual([]);
+    });
+});
