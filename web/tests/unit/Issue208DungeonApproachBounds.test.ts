@@ -16,7 +16,7 @@ function region(width: number, height: number, positions: readonly Point[],
   return { ...original, layout, structures: [],
     terrain: { ...original.terrain, width, height, layout },
     features: positions.map((position, index) => ({ ...poi,
-      id: 'wild.poi.' + (index + 2), position: { ...position } })) };
+      id: `wild.poi.${index + 2}` as const, position: { ...position } })) };
 }
 const distant = [{ x: 5000, y: 3500 }, { x: 5800, y: 3500 }];
 
