@@ -11,6 +11,40 @@ import { buildCryptWorld, CRYPT_RUNTIME_BOSS_POSITIONS } from '../../src/game/wo
 import { ACTOR_RADIUS, canOccupy, findPath, findMovementPath, findPickupPath, findAttackApproachPath, hasLineOfSight, moveActor, resolveReachableDestination } from '../../src/game/world/navigation';
 
 describe('F0 — click-to-interact auto-navigation around solid walls', () => {
+
+  it.each([
+    { x: 105.56384568811909, y: 336.19836295098617 },
+    { x: 233.9866996819359, y: 419.9999999999998 }
+  ])('reaches Warden Vesna from the reported camp corner on seed 4181354428: %j', origin => {
+    // CI 46296250933, artifact 15324407003: real Paladin return-to-Warden
+    // stall, before and after the approach hit the expanded house corner.
+    const seed = 4181354428;
+    const game = new GameSimulation(seed);
+    game.command({ type: 'reset', classId: 'PALADIN', seed });
+    expect(game.startFinitePopulation('trace-reproduction')).toBe(true);
+    const before = game.snapshot();
+    expect(game.restore({ ...before, player: { ...before.player, ...origin } })).toBe(true);
+    game.drainEvents();
+    const { obstacles } = buildWilderness(seed).layout;
+    game.command({ type: 'interactNpc', npcId: 'warden_vesna' });
+    let dialogue = false;
+    for (let tick = 0; tick < 1080; tick++) {
+      const previous = game.snapshot().player;
+      game.advance(1000 / 60);
+      const current = game.snapshot().player;
+      expect(current.alive).toBe(true);
+      expect(canOccupy(current, ACTOR_RADIUS, obstacles)).toBe(true);
+      expect(Math.hypot(current.x - previous.x, current.y - previous.y)).toBeLessThanOrEqual(4);
+      if (game.drainEvents().some(event =>
+        event.type === 'npcDialogue' && event.npcId === 'warden_vesna')) {
+        dialogue = true;
+        break;
+      }
+    }
+    expect(dialogue, 'Normal NPC dialogue must open within the original 18 seconds').toBe(true);
+    const player = game.snapshot().player;
+    expect(Math.hypot(player.x - 432, player.y - 407)).toBeLessThanOrEqual(106);
+  });
   it('recovers an actual Act I ground route at the reported main CI stall',()=>{
     const {layout}=buildWilderness(342942136);
     const from={x:1594.2073051011469,y:940.0000000000009};
