@@ -5,7 +5,7 @@ import {
   generateProceduralDungeon, validateProceduralDungeon,
   type ProceduralDungeonResult
 } from './proceduralDungeon';
-import { ACTOR_RADIUS, canOccupy, findPath } from './navigation';
+import { ACTOR_RADIUS, createZoneNavigation } from './navigation';
 import { buildCryptTheme, type CryptThemePlan } from './cryptTheme';
 
 /**
@@ -48,10 +48,11 @@ export function buildCryptWorld(seed: number): DungeonRuntimeWorld {
     obstacles: dungeon.obstacles.map(wall => ({ ...wall })),
     encounterPositions: encounters
   };
+  const navigation = createZoneNavigation(dungeon, layout.obstacles);
   if (layout.camp.x !== CRYPT_EXIT.x || layout.camp.y !== CRYPT_EXIT.y
     || [layout.camp, ...encounters, ...CRYPT_RUNTIME_BOSS_POSITIONS]
-      .some(position => !canOccupy(position, ACTOR_RADIUS, layout.obstacles)
-        || findPath(layout.camp, position, ACTOR_RADIUS, layout.obstacles).length === 0)) {
+      .some(position => !navigation.canOccupy(position, ACTOR_RADIUS)
+        || navigation.findPath(layout.camp, position, ACTOR_RADIUS).length === 0)) {
     throw new RangeError('Crypt pathing or legacy portal invariant failed');
   }
   return { dungeon, layout, theme: buildCryptTheme(dungeon) };
