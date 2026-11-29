@@ -5,7 +5,6 @@ import type { Point } from '../../src/game/core/types';
 import type { ClassId } from '../../src/game/data/classes';
 import { CRYPT_EXIT, CRYPT_GATE } from '../../src/game/world/generator';
 import { ENEMY_DEFINITIONS } from '../../src/game/enemies/enemies';
-import { buildWilderness } from '../../src/game/world/wildernessRuntime';
 import type { TerrainTile } from '../../src/game/world/wildernessTerrain';
 
 // The current generator deliberately accepts only legacy dimensions. Replace
@@ -65,7 +64,11 @@ vi.mock('../../src/game/world/wildernessRuntime', async importOriginal => {
         tiles.push({ x, y, width: Math.min(80, width - x), height: Math.min(80, height - y),
           terrainId: tile?.terrainId ?? 'dark_grass', variant: tile?.variant ?? 0 });
       }
-      return { ...base, layout, terrain: { ...base.terrain, width, height, layout, tiles, roads: [] } };
+      return { ...base, layout, terrain: { ...base.terrain, width, height, layout, tiles, roads: [] },
+        // Spawn the real boss on the portal approach, so this test can archive
+        // it via normal fixed ticks without first requiring restore to work.
+        features: base.features.map(feature => feature.id === 'wild.poi.1'
+          ? { ...feature, position: { x: 560, y: 450 } } : feature) };
     }
   };
 });
@@ -281,13 +284,10 @@ describe('#208 owning navigation for restored combat records', () => {
   it('restores a wilderness boss archive with region bounds while inside a smaller crypt', () => {
     const game = new GameSimulation(44);
     expect(game.startFinitePopulation('large-archive')).toBe(true);
-    const marker = buildWilderness(44).features.find(feature => feature.id === 'wild.poi.1');
-    expect(marker).toBeDefined();
-    place(game, marker!.position);
     tick(game, 1);
     expect(game.snapshot().enemies.some(unit => unit.actor.id === 'corrupted_knight')).toBe(true);
-    place(game, CRYPT_GATE);
     game.command({ type: 'usePortal' });
+    tick(game, 180);
     const incoming = game.snapshot();
     expect(incoming.zone).toBe('crypt');
     const boss = incoming.wildernessCombat?.bosses.find(unit => unit.actor.id === 'corrupted_knight');
