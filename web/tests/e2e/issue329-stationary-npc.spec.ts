@@ -140,7 +140,7 @@ test('Issue #329: actual stationary Warden raster stays planted before and after
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('./');
   await page.locator('#menu-language').selectOption('en');
-  await openCharacterCreation(page, 'Stationary NPC diagnostic');
+  await openCharacterCreation(page, 'NPC test');
   // Use the ordinary minimal HUD; the pointer must not highlight the sampled NPC.
   await page.evaluate(() => localStorage.removeItem('aether-ruin-world-hud-v2'));
   await enterWorld(page);
