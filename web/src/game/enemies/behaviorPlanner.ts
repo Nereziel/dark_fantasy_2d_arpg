@@ -147,14 +147,15 @@ function move(action: 'patrol' | 'chase' | 'reposition' | 'flee' | 'return',
 }
 
 function settle(ctx: EnemyBehaviorContext, distanceFromHome: number): EnemyBehaviorDecision {
-  if (distanceFromHome > EPSILON) {
-    return ctx.navigation.originReachable ? move('return', ctx.origin) : IDLE;
-  }
+  // A fixed, explicitly supplied guard post is a destination, not a phase
+  // toggled by distance from home. Once reached, remain there.
   const patrol = ctx.patrolTarget;
-  return patrol && validPoint(patrol) && ctx.navigation.patrolReachable
-    && distance(patrol, ctx.origin) <= ctx.config.aggroRange
-    ? move('patrol', patrol)
-    : IDLE;
+  if (patrol && validPoint(patrol) && ctx.navigation.patrolReachable
+    && distance(patrol, ctx.origin) <= Math.min(ctx.config.aggroRange, ctx.config.leashRange)) {
+    return distance(ctx.actor, patrol) > EPSILON ? move('patrol', patrol) : IDLE;
+  }
+  return distanceFromHome > EPSILON && ctx.navigation.originReachable
+    ? move('return', ctx.origin) : IDLE;
 }
 
 function stepAway(actor: EnemyBehaviorActor, target: EnemyBehaviorActor, step: number): EnemyBehaviorPoint {
