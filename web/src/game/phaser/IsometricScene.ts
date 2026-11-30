@@ -23,13 +23,13 @@ import { groundCameraEnvelope } from './isometricGroundResidency';
 import { actorResident, populationCameraContext } from './isometricPopulationViewport';
 import { staticPaintBounds, staticPaintVisible } from './isometricStaticCulling';
 import type { IsometricRect } from './isometricProjection';
-import { wildernessGroundLayout, cryptGroundLayout } from './isometricTerrain';
+import { wildernessGroundLayout, cryptGroundLayout, type GroundLayout } from './isometricTerrain';
 import { getTownManifest, townEntry } from '../world/townManifest';
 import { npcVisualPreset, renderNpcTexture, type NpcVisualPreset } from './npcVisuals';
 import { propPreset, propBody, renderPropTexture, decorativeCryptProps, type PropPreset } from './propVisuals';
 import type { CryptProp } from '../world/cryptTheme';
 import type { EnvironmentObjectId } from '../world/environmentInteractions';
-import { ACTOR_RADIUS, WORLD_WIDTH, WORLD_HEIGHT, canOccupy, type Obstacle } from '../world/navigation';
+import { ACTOR_RADIUS, createZoneNavigation, type Obstacle } from '../world/navigation';
 import { contextToCommand, cursorForContext } from '../input/contextResolver';
 import { resolveWorldPointerAction } from '../input/bindings';
 import { dispatchCombatAction } from '../input/combatActionDispatcher';
@@ -56,7 +56,8 @@ import {
   type PixelActor, type PixelAnimation
 } from './pixelSpriteAtlas';
 
-const ORIGIN = { x: WORLD_HEIGHT, y: 100 };
+// Stable projection translation, independent of the current area's dimensions.
+const ORIGIN = { x: 1400, y: 100 };
 const project = (p: Readonly<Point>, z = 0) => projectIsometric(p, z, ORIGIN);
 
 
@@ -96,6 +97,7 @@ export class IsometricScene extends Phaser.Scene {
   private actorEnvelope:IsometricRect|null=null;
   private readonly facingMemory = new Map<string, { point: Point; facing: IsometricFacing }>();
   private obstacles: readonly Obstacle[] = [];
+  private navigation!: ReturnType<typeof createZoneNavigation>;
   private seed: number | undefined;
   private zone: ZoneId | undefined;
   private dungeonId: GameSnapshot['dungeonId'];
@@ -120,9 +122,8 @@ export class IsometricScene extends Phaser.Scene {
     const p = project(state.player);
     this.focusRing = this.add.graphics().setDepth(9340);
     this.anchor = this.add.graphics().setPosition(p.x, p.y).setVisible(false);
-    const bounds = isometricBounds(WORLD_WIDTH, WORLD_HEIGHT, 90, 40, ORIGIN);
-    this.cameras.main.setBounds(bounds.x, bounds.y, bounds.width, bounds.height)
-      .setZoom(this.cameraZoom()).centerOn(p.x, p.y).startFollow(this.anchor, true, 0.12, 0.12);
+    this.cameras.main.setZoom(this.cameraZoom()).centerOn(p.x, p.y)
+      .startFollow(this.anchor, true, 0.12, 0.12);
     this.syncGround(p);
     // Stable diagnostic value retained for existing browser tooling.
     this.game.canvas.dataset.renderer = 'isometric-preview';
@@ -192,6 +193,16 @@ export class IsometricScene extends Phaser.Scene {
     g.fillStyle(color).fillPoints(points.map(p => new Phaser.Math.Vector2(p.x, p.y)), true);
   }
 
+  /** Ground, camera and picking consume the same area's geometry. */
+  private rebuildArea(layout: GroundLayout, obstacles: readonly Obstacle[]): void {
+    const navigation = createZoneNavigation(layout, obstacles);
+    const bounds = isometricBounds(layout.width, layout.height, 90, 40, ORIGIN);
+    this.ground.rebuild(layout, ORIGIN);
+    this.obstacles = obstacles;
+    this.navigation = navigation;
+    this.cameras.main.setBounds(bounds.x, bounds.y, bounds.width, bounds.height);
+  }
+
   private rebuild(state: GameSnapshot): void {
     this.seed = state.worldSeed;
     this.zone = state.zone;
@@ -228,12 +239,10 @@ export class IsometricScene extends Phaser.Scene {
       this.villageResidents = (world.villages ?? []).flatMap(v=>v.residents);
       for(const npc of [...getTownManifest(),...this.villageResidents])
         this.npcPresets.set(npc.id,npcVisualPreset(npc.id,npc.role));
-      this.obstacles = world.layout.obstacles;
-      this.ground.rebuild(wildernessGroundLayout(world.terrain), ORIGIN);
+      this.rebuildArea(wildernessGroundLayout(world.terrain), world.layout.obstacles);
     } else {
       const world = buildCryptWorld(dungeonRenderSeed(state));
-      this.obstacles = world.layout.obstacles;
-      this.ground.rebuild(cryptGroundLayout(world.dungeon,state.dungeonId), ORIGIN);
+      this.rebuildArea(cryptGroundLayout(world.dungeon,state.dungeonId), world.layout.obstacles);
       if(!state.dungeonId)this.decorativeProps=decorativeCryptProps(world.theme);
       // Open passages only: never paint or announce a hidden secret entrance.
       for(const door of world.dungeon.doors) {
@@ -390,7 +399,7 @@ export class IsometricScene extends Phaser.Scene {
       projected: this.cameras.main.getWorldPoint(pointer.x, pointer.y), origin: ORIGIN,
       uiCaptured: this.captured(), targets: this.targets(this.bridge.presentationSnapshot()),
       occluders: this.opaqueOccluders,
-      canWalk: point => canOccupy(point, ACTOR_RADIUS, this.obstacles)
+      canWalk: point => this.navigation.canOccupy(point, ACTOR_RADIUS)
     });
   }
 
@@ -877,6 +886,7 @@ export class IsometricScene extends Phaser.Scene {
       this.release();
       this.rebuild(state);
       const p = project(state.player);
+      this.anchor.setPosition(p.x, p.y);
       this.cameras.main.centerOn(p.x, p.y);
     }
     this.updateCutaway(state.player);
