@@ -1,13 +1,19 @@
 // MIT - #208 WG1d2i: optional dungeon runtime uses the owning area.
 // Substitute the generator boundary only, not movement or combat. The
 // handcrafted interiors are consumer fixtures, not generator acceptance.
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GameSimulation } from '../../src/game/core/GameSimulation';
 import type { GameSnapshot, Point } from '../../src/game/core/types';
 import type { Obstacle } from '../../src/game/world/navigation';
 import { planOptionalDungeonEntry } from '../../src/game/world/optionalDungeonVisit';
 import { buildWilderness } from '../../src/game/world/wildernessRuntime';
 import { planActIDungeonEntrances } from '../../src/game/world/actIDungeonEntrances';
+
+// Both variants exercise the same canonical exterior and synthetic cave.
+// A test-controlled wall, not a second wilderness seed, selects the blocked
+// geometry. This avoids unrelated cold region generation in the charge test.
+const caveFixture = vi.hoisted(() => ({ blocked: false }));
+beforeEach(() => { caveFixture.blocked = false; });
 
 vi.mock('../../src/game/world/actIDungeonEntrances', async importOriginal => {
   const actual = await importOriginal<typeof import('../../src/game/world/actIDungeonEntrances')>();
@@ -16,9 +22,9 @@ vi.mock('../../src/game/world/actIDungeonEntrances', async importOriginal => {
     buildActIDungeonInterior(...args: Parameters<typeof actual.buildActIDungeonInterior>) {
       const [seed, id] = args;
       const base = actual.buildActIDungeonInterior(...args);
-      if (id !== 'cave' || (seed !== 42 && seed !== 43)) return base;
+      if (id !== 'cave' || seed !== 42) return base;
       const width = 6600, height = 4200;
-      const obstacles = seed === 43
+      const obstacles = caveFixture.blocked
         ? [{ id: 'fixture-charge-wall', x: 4660, y: 2880, width: 40, height: 120 }] : [];
       const tiles = Array.from({ length: width / 40 * height / 40 }, (_, i) => {
         const x = i % (width / 40) * 40, y = Math.floor(i / (width / 40)) * 40;
@@ -42,7 +48,8 @@ vi.mock('../../src/game/world/actIDungeonEntrances', async importOriginal => {
 function tick(game: GameSimulation, count: number): void {
   for (let i = 0; i < count; i++) game.advance(1000 / 60);
 }
-function enter(seed: number, finite: boolean) {
+function enter(seed: number, finite: boolean, blocked = false) {
+  caveFixture.blocked = blocked;
   const game = new GameSimulation(seed);
   game.command({ type: 'reset', classId: 'WARRIOR', seed });
   if (finite) expect(game.startFinitePopulation('fixture')).toBe(true);
@@ -63,8 +70,8 @@ function mirrorArchive(state: GameSnapshot): GameSnapshot {
 function bossOf(state: GameSnapshot) {
   return state.enemies.find(u => u.actor.id === 'corruptedBoar-4')!;
 }
-function stageBoss(seed: number, finite: boolean) {
-  const { game } = enter(seed, finite);
+function stageBoss(seed: number, finite: boolean, blocked = false) {
+  const { game } = enter(seed, finite, blocked);
   if (!finite) {
     const guards = game.snapshot();
     for (const unit of guards.enemies) {
@@ -112,7 +119,7 @@ describe('#208 optional dungeon runtime area geometry', () => {
     expect(after.player.health).toBeLessThan(before.player.health);
   });
   it.each([false, true])('rejects a charge through the wall atomically (finite=%s)', finite => {
-    const game = stageBoss(43, finite);
+    const game = stageBoss(42, finite, true);
     const before = game.snapshot();
     tick(game, 1);
     expect(bossOf(game.snapshot()).intent?.abilityId).not.toBe('deepBoarCharge');
