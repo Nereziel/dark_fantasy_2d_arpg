@@ -296,7 +296,9 @@ export function renderPixelAtlas(actor: PixelActor, view: DirectionalPixelView =
     for(let frame=0;frame<PIXEL_ANIMATION_FRAMES;frame++) {
       ctx.save();
       ctx.translate(frame*PIXEL_FRAME_WIDTH,row*PIXEL_FRAME_HEIGHT);
-      paintFrame(ctx,actor,look,animation,frame,view);
+      // A stationary pose must not translate the body or its ground contact.
+      // Preserve the four named cells, but use the planted idle drawing in all.
+      paintFrame(ctx,actor,look,animation,animation === 'idle' ? 0 : frame,view);
       ctx.restore();
     }
   });
