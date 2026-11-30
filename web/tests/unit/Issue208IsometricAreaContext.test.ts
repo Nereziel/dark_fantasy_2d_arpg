@@ -4,7 +4,9 @@
 // Phaser/GPU presentation only is replaced; navigation is not mocked.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IsometricScene } from '../../src/game/phaser/IsometricScene';
-import { projectIsometric } from '../../src/game/phaser/isometricProjection';
+import { isometricDepth, projectIsometric } from '../../src/game/phaser/isometricProjection';
+import { getTownManifest } from '../../src/game/world/townManifest';
+import { npcVisualPreset } from '../../src/game/phaser/npcVisuals';
 import type { IsometricPick } from '../../src/game/phaser/isometricPicking';
 import type { GameBridge } from '../../src/game/bridge/GameBridge';
 import type { GameSnapshot, Point } from '../../src/game/core/types';
@@ -34,8 +36,27 @@ vi.mock('phaser', () => {
     // emulating Phaser's screen-to-camera transformation.
     getWorldPoint = (x: number, y: number) => ({ x, y });
   }
+  class Sprite {
+    originX = 0; originY = 0; depth = 0; visible = true;
+    texture: { key: string };
+    constructor(public x: number, public y: number, key: string) { this.texture = { key }; }
+    setOrigin = vi.fn((x: number, y: number) => { this.originX = x; this.originY = y; return this; });
+    setPosition = vi.fn((x: number, y: number) => { this.x = x; this.y = y; return this; });
+    setDepth = vi.fn((depth: number) => { this.depth = depth; return this; });
+    setVisible = vi.fn((visible: boolean) => { this.visible = visible; return this; });
+    setTexture = vi.fn((key: string) => { this.texture = { key }; return this; });
+    destroy = vi.fn();
+  }
   class Scene {
-    add = { graphics };
+    private readonly textureKeys = new Set<string>();
+    textures = {
+      exists: (key: string) => this.textureKeys.has(key),
+      addCanvas: vi.fn((key: string, _canvas: HTMLCanvasElement) => {
+        this.textureKeys.add(key);
+        return { key, setFilter: vi.fn() };
+      })
+    };
+    add = { graphics, sprite: vi.fn((x: number, y: number, key: string) => new Sprite(x, y, key)) };
     cameras = { main: new Camera() };
     game = { canvas: { dataset: {}, style: {} } };
     input = { on: vi.fn(), off: vi.fn(), activePointer: { isDown: false } };
@@ -43,7 +64,7 @@ vi.mock('phaser', () => {
     time = { now: 0 };
   }
   class Vector2 { constructor(public x: number, public y: number) {} }
-  return { default: { Scene, Math: { Vector2 }, Scenes: { Events: {
+  return { default: { Scene, Math: { Vector2 }, Textures: { FilterMode: { NEAREST: 1 } }, Scenes: { Events: {
     DESTROY: 'destroy', SHUTDOWN: 'shutdown'
   } } } };
 });
@@ -88,10 +109,16 @@ const interior = [120, 10, 3080, 1670];
 const mine = [-200, 10, 3600, 1930];
 const nextSeed = [-2200, 10, 8800, 4530];
 
-function setup() {
+function setup(realNpc = false) {
   ground.rebuild.mockClear();
   ground.sync.mockClear();
-  vi.stubGlobal('document', { querySelector: () => null });
+  vi.stubGlobal('document', {
+    querySelector: () => null,
+    createElement: () => ({
+      width: 0, height: 0,
+      getContext: () => ({ fillStyle: '', imageSmoothingEnabled: false, fillRect: vi.fn() })
+    })
+  });
   let state = {
     worldSeed: 42, zone: 'wilderness', dungeonId: undefined,
     player: { x: 310, y: 705, alive: true }, paused: false, classId: 'paladin',
@@ -108,7 +135,7 @@ function setup() {
   // Art-only frame work is irrelevant to spatial lifecycle assertions.
   // Keep rebuild, target collection, cutaway, ground sync and pick real.
   Object.assign(scene, {
-    sprite: vi.fn(), renderNpc: vi.fn(() => ({})), renderProp: vi.fn(),
+    sprite: vi.fn(), ...(realNpc ? {} : { renderNpc: vi.fn(() => ({})) }), renderProp: vi.fn(),
     entity: vi.fn(), renderCombat: vi.fn(), updateWorldLabels: vi.fn()
   });
   scene.create();
@@ -123,7 +150,14 @@ function setup() {
       player: { ...state.player, x: zone === 'crypt' ? 310 : 900, y: 705 } };
     scene.update(1, 16);
   }
-  return { camera, pick, transition };
+  let time = 0;
+  function frame(hero: Point, scroll?: Point) {
+    state = { ...state, player: { ...state.player, ...hero } };
+    if (scroll) { camera.scrollX = scroll.x; camera.scrollY = scroll.y; }
+    (scene.time as { now: number }).now = time += 17;
+    scene.update(time, 17);
+  }
+  return { scene, camera, pick, transition, frame };
 }
 afterEach(() => vi.unstubAllGlobals());
 
@@ -187,5 +221,65 @@ describe('#208 owning-area isometric scene lifecycle', () => {
     expect(pick(clear).context.kind).toBe('GROUND');
     transition('wilderness');
     expect(pick(wall).context.kind).toBe('GROUND');
+  });
+});
+
+describe('#329 static NPC scene stability', () => {
+  it('keeps the same planted civilian sprites through 120 updates and fractional camera scroll', () => {
+    const { scene, frame } = setup(true);
+    const town = getTownManifest();
+    frame({ x: 390, y: 470 });
+    const creation = vi.mocked(scene.add.sprite);
+    const textures = vi.mocked(scene.textures.addCanvas);
+    expect(creation).toHaveBeenCalledTimes(town.length);
+    expect(textures).toHaveBeenCalledTimes(town.length);
+    const sprites = creation.mock.results.map(result => result.value);
+    for (let tick = 0; tick < 120; tick++) {
+      const travel = Math.min(tick, 60) * 0.75;
+      frame({ x: 390 + travel, y: 470 },
+        { x: 800.25 + travel, y: 200.125 + travel / 2 });
+    }
+    expect(creation).toHaveBeenCalledTimes(town.length);
+    expect(textures).toHaveBeenCalledTimes(town.length);
+    for (const npc of town) {
+      const key = 'ar-npc-' + npcVisualPreset(npc.id, npc.role);
+      const sprite = sprites.find(candidate => candidate.texture.key === key)!;
+      expect(sprite, npc.id).toBeDefined();
+      const p = projectIsometric(npc.position, 0, origin);
+      expect(sprite.x).toBe(p.x);
+      expect(sprite.y).toBe(p.y);
+      expect(sprite.depth).toBe(isometricDepth(npc.position) + 0.5);
+      expect(sprite.originX).toBe(0.5);
+      expect(sprite.originY).toBe(0.9);
+      expect(sprite.visible).toBe(true);
+      expect(vi.mocked(sprite.setPosition).mock.calls).toEqual(
+        Array.from({ length: 121 }, () => [p.x, p.y]));
+      expect(vi.mocked(sprite.setTexture)).not.toHaveBeenCalled();
+      expect(vi.mocked(sprite.destroy)).not.toHaveBeenCalled();
+    }
+  });
+
+  it('destroys old civilian sprites on zone exit and reuses their stationary art on return', () => {
+    const { scene, frame, transition } = setup(true);
+    frame({ x: 390, y: 470 });
+    const town = getTownManifest();
+    const creation = vi.mocked(scene.add.sprite);
+    const before = creation.mock.results.map(result => result.value);
+    expect(before).toHaveLength(town.length);
+    transition('crypt');
+    for (const sprite of before) expect(vi.mocked(sprite.destroy)).toHaveBeenCalledTimes(1);
+    expect(creation).toHaveBeenCalledTimes(town.length);
+    transition('wilderness');
+    expect(creation).toHaveBeenCalledTimes(town.length * 2);
+    expect(scene.textures.addCanvas).toHaveBeenCalledTimes(town.length);
+    for (const npc of town) {
+      const key = 'ar-npc-' + npcVisualPreset(npc.id, npc.role);
+      const sprite = creation.mock.results.slice(town.length)
+        .map(result => result.value).find(candidate => candidate.texture.key === key)!;
+      const p = projectIsometric(npc.position, 0, origin);
+      expect(sprite, npc.id).toBeDefined();
+      expect([sprite.x, sprite.y, sprite.originX, sprite.originY]).toEqual([p.x, p.y, 0.5, 0.9]);
+      expect(before).not.toContain(sprite);
+    }
   });
 });
