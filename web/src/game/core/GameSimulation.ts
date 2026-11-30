@@ -4084,7 +4084,7 @@ export class GameSimulation {
       population: this.finiteZone ? this.finiteWilderness!.manifest : undefined
     });
     if (!home) return;
-    const {origin, patrolSlot:index} = home;
+    const {origin} = home;
     const role = enemyArchetype(actor.type);
     const sanctuary = this.inSettlementSafety();
     const territory=this.finiteZone?this.finiteWilderness!.combatIndex.get(actor.id):undefined;
@@ -4152,10 +4152,8 @@ export class GameSimulation {
     }
 
     const travel = target ? this.areaNavigation.findPath(actor, target, ACTOR_RADIUS, this.world.obstacles) : [];
-    const patrol = {
-      x: origin.x + (index % 2 === 0 ? 36 : -36),
-      y: origin.y + (index === 1 ? 26 : -26)
-    };
+    // Until authored, clearance-validated guard posts exist, settle at the
+    // reserved home. In particular a summon's self-origin must not drift.
     const decision = planEnemyBehavior({
       actor, origin, target, allies,
       config: {
@@ -4178,9 +4176,8 @@ export class GameSimulation {
         originReachable: this.areaNavigation.findPath(actor, origin, ACTOR_RADIUS, this.world.obstacles).length > 0,
         repositionReachable: true,
         retreatReachable: true,
-        patrolReachable: this.areaNavigation.canOccupy(patrol, ACTOR_RADIUS, this.world.obstacles)
-      },
-      patrolTarget: patrol
+        patrolReachable: false
+      }
     });
 
     if (decision.action === 'heal') {
