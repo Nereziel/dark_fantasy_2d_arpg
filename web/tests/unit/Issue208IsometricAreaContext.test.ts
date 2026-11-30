@@ -391,15 +391,22 @@ describe('#208 WG1d2l area-owned overlay depth', () => {
     frame({ x: 390, y: 470 });
     const probe = overlayProbe(scene);
     const label = () => probe.worldLabels.get('npc/warden_vesna')!;
+    // A rebuild recenters the camera away from the camp and starts a
+    // normal 100 ms label refresh interval. Drive the scene clock while
+    // the camera returns to the camp instead of expecting a new label
+    // on the first 17 ms frame. No renderer throttle is bypassed.
+    const returnCameraToCamp = () => {
+      for (let i = 0; i < 7; i++) frame({ x: 390, y: 470 }, { x: 900, y: 200 });
+    };
     expect(label()).toBeDefined();
     expect(label().depth).toBeGreaterThan(6600 + 4200 + .75);
     expect(label().depth).toBe(probe.focusRing.depth + 10);
     transition('wilderness', undefined, 43);
-    frame({ x: 390, y: 470 }, { x: 900, y: 200 });
+    returnCameraToCamp();
     expect(label()).toBeDefined();
     expect(label().depth).toBe(9350);
     transition('wilderness', undefined, 42);
-    frame({ x: 390, y: 470 }, { x: 900, y: 200 });
+    returnCameraToCamp();
     expect(label()).toBeDefined();
     expect(label().depth).toBeGreaterThan(6600 + 4200 + .75);
     expect(label().depth).toBe(probe.focusRing.depth + 10);
