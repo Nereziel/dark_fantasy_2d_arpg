@@ -2,6 +2,10 @@ import { openCharacterCreation, enterWorld, continueGame, saveFromMenu, openGuid
 import { errors, expect, test, type Locator, type Page } from '@playwright/test';
 import { projectIsometric, unprojectIsometric } from '../../src/game/phaser/isometricProjection';
 import { campMovementTarget, mapMarkerPoint } from './iso-input';
+import {
+  GRAVEYARD_SURVEY_WAYPOINTS, GRAVEYARD_SAMPLE_MS, GRAVEYARD_OBSERVATION_MS,
+  GRAVEYARD_CAST_MS, surveyDistance, startGraveyardSurvey, recordGraveyardStep, graveyardDefense
+} from '../support/graveyardSurvey';
 
 /** Save the exact paused snapshot, then cold-launch without resuming combat.
  * Ordinary save controls only; don't compare live pre-pause counters against
@@ -262,76 +266,109 @@ async function walkToCorruptionSite(page: Page, timeoutMs: number): Promise<void
 async function walkToAbandonedGraveyard(page: Page, timeoutMs: number): Promise<void> {
   const game = page.locator('.game-screen');
   const canvas = page.locator('.phaser-container canvas');
-  const journal = page.locator('.quest-journal');
   const deadline = Date.now() + timeoutMs;
-  let index = 0;
-  let ticks = 0;
-  let stalled = 0;
+  let cursor = startGraveyardSurvey();
   const lastSteps: string[] = [];
-  const waypoints = [
-    // Survey the authored graveyard area from the northern approach and
-    // sweep south. Keep intermediate waypoints reachable with normal input;
-    // the actual feature marker may shift with the procedural layout.
-    { x: 1610, y: 390 }, { x: 1690, y: 280 }, { x: 1820, y: 280 },
-    { x: 1980, y: 360 }, { x: 2000, y: 520 }, { x: 1950, y: 670 },
-    { x: 1880, y: 690 }, { x: 2000, y: 780 }, { x: 1870, y: 830 },
-    { x: 1780, y: 960 }, { x: 1940, y: 980 }, { x: 2040, y: 670 },
-    { x: 1860, y: 570 }, { x: 1780, y: 450 }
-  ];
-  while (Date.now() < deadline) {
-    // A genuine graveyard discovery auto-completes Forgotten Graves and
-    // immediately activates Morrow; the 1/1 intermediate state is transient.
-    if ((await journal.innerText()).includes('Morrow, Gravebound')) return;
-    if (await page.getByTestId('death-overlay').count()) {
-      throw new Error('Natural Act I exploration: hero died before finding the graveyard');
-    }
+  const recentDefense: string[] = [];
 
-    const x = Number(await game.getAttribute('data-player-x'));
-    const y = Number(await game.getAttribute('data-player-y'));
-    expect(Number.isFinite(x) && Number.isFinite(y)).toBe(true);
-
-    const hp = (await page.locator('.vital-top').first().innerText())
-      .match(/(\d+)\s*\/\s*(\d+)/);
-    if (hp && Number(hp[1]) / Number(hp[2]) < 0.68) {
-      const healing = page.locator('[data-paladin-ability="healingLight"]');
-      if (await healing.isEnabled()) await healing.click();
-      else {
-        const potion = page.getByTestId('use-potion');
-        if (await potion.isEnabled()) await potion.click();
-      }
-    }
-
-    // Recover if a procedural obstacle blocks a specific eastward click.
-    // This uses real viewport movement; it does not inspect map obstacles.
-    const destination = waypoints[index]!;
-    const waypoint = stalled >= 2
-      ? { x: x - (stalled % 2 ? 95 : 175),
-        y: Math.max(130, Math.min(1260, y + (stalled % 2 ? -165 : 245))) }
-      : destination;
-    const click = await exposedIsometricClick(canvas, waypoint);
-    await page.mouse.click(click.x, click.y, { button: 'middle' });
-    await page.waitForTimeout(1200);
-
-    const nextX = Number(await game.getAttribute('data-player-x'));
-    const nextY = Number(await game.getAttribute('data-player-y'));
-    lastSteps.push(`${index}: ${Math.round(x)},${Math.round(y)} → ${Math.round(nextX)},${Math.round(nextY)}`);
-    if (lastSteps.length > 8) lastSteps.shift();
-    stalled = Math.hypot(nextX - x, nextY - y) < 6 ? stalled + 1 : 0;
-    ticks += 1;
-    if (Math.hypot(nextX - destination.x, nextY - destination.y) < 48
-      || ticks >= 9 || stalled >= 4) {
-      index = (index + 1) % waypoints.length;
-      ticks = 0;
-      stalled = 0;
-    }
-  }
-  throw new Error('Natural graveyard exploration timed out at ('
-    + await game.getAttribute('data-player-x') + ','
-    + await game.getAttribute('data-player-y') + '), waypoint: '
-    + index + ' (' + waypoints[index]!.x + ',' + waypoints[index]!.y
-    + '), seed: ' + await game.getAttribute('data-world-seed')
+  // Read only player-visible HUD data in one browser round trip. A slow
+  // runner must not leave the hero undefended between many separate queries.
+  const readFrame = async () => game.evaluate(root => {
+    const ready = (selector: string) => {
+      const button = root.querySelector<HTMLButtonElement>(selector);
+      return !!button && !button.disabled;
+    };
+    const numberAttr = (name: string) => {
+      const value = root.getAttribute(name);
+      return value !== null && value.trim() !== '' ? Number(value) : NaN;
+    };
+    const health = root.querySelector<HTMLElement>('.health-meter .vital-top strong')?.innerText ?? '';
+    const match = health.match(/(\d+)\s*\/\s*(\d+)/);
+    return {
+      point: { x: numberAttr('data-player-x'), y: numberAttr('data-player-y') },
+      seed: root.getAttribute('data-world-seed'),
+      health,
+      hp: match && Number(match[2]) > 0 ? Number(match[1]) / Number(match[2]) : NaN,
+      journal: root.querySelector<HTMLElement>('.quest-journal')?.innerText ?? '',
+      dead: !!document.querySelector('[data-testid="death-overlay"]'),
+      heal: ready('[data-paladin-ability="healingLight"]'),
+      shield: ready('[data-paladin-ability="divineShield"]'),
+      shieldActive: !!root.querySelector('.health-meter .resource-label'),
+      potion: ready('[data-testid="use-potion"]')
+    };
+  });
+  type Frame = Awaited<ReturnType<typeof readFrame>>;
+  const diagnostics = (frame: Frame) => ' at (' + frame.point.x + ',' + frame.point.y
+    + '), seed: ' + frame.seed + ', HP: ' + frame.health
+    + ', waypoint: ' + cursor.index
+    + ', defense: ' + recentDefense.join(' | ')
     + ', last steps: ' + lastSteps.join(' | ')
-    + ', journal: ' + await journal.innerText());
+    + ', journal: ' + frame.journal;
+  const discovered = (frame: Frame): boolean => {
+    // Death is a real test failure, even if a dialog masks the canvas or
+    // the quest changed in the same frame.
+    if (frame.dead) throw new Error('Natural Act I exploration: hero died before finding the graveyard'
+      + diagnostics(frame));
+    if (![frame.point.x, frame.point.y, frame.hp].every(Number.isFinite) || !frame.journal) {
+      throw new Error('Missing visible graveyard exploration diagnostics' + diagnostics(frame));
+    }
+    return frame.journal.includes('Morrow, Gravebound');
+  };
+  const defend = async (frame: Frame): Promise<boolean> => {
+    const action = graveyardDefense(frame);
+    if (!action.potion && !action.spell) return false;
+    recentDefense.push(frame.health + ': ' + (action.potion ? 'potion ' : '') + (action.spell ?? ''));
+    if (recentDefense.length > 12) recentDefense.shift();
+    if (action.potion) await page.keyboard.press('q');
+    if (!action.spell) return false;
+    await page.keyboard.press(action.spell === 'healingLight' ? '4' : '3');
+    // Let the ordinary defensive cast finish before issuing new movement.
+    await page.waitForTimeout(Math.min(GRAVEYARD_CAST_MS, Math.max(0, deadline - Date.now())));
+    return true;
+  };
+
+  while (Date.now() < deadline) {
+    const before = await readFrame();
+    // Only the genuine quest journal transition completes the exploration.
+    if (discovered(before)) return;
+    if (await defend(before)) continue;
+
+    const goal = GRAVEYARD_SURVEY_WAYPOINTS[cursor.index]!;
+    let click: Awaited<ReturnType<typeof exposedIsometricClick>>;
+    try {
+      click = await exposedIsometricClick(canvas, goal);
+      await page.mouse.click(click.x, click.y, { button: 'middle' });
+    } catch (error) {
+      // Preserve the actual failure, but report a death that occurred
+      // between the initial check and the attempted canvas interaction.
+      discovered(await readFrame());
+      throw error;
+    }
+
+    const observeUntil = Math.min(deadline, Date.now() + GRAVEYARD_OBSERVATION_MS);
+    let latest = before, still = 0, settled = false, interrupted = false;
+    while (Date.now() < observeUntil) {
+      await page.waitForTimeout(Math.min(GRAVEYARD_SAMPLE_MS, Math.max(0, observeUntil - Date.now())));
+      const frame = await readFrame();
+      if (discovered(frame)) return;
+      still = surveyDistance(latest.point, frame.point) < 2 ? still + 1 : 0;
+      latest = frame;
+      if (await defend(frame)) { interrupted = true; break; }
+      if (still >= 2) { settled = true; break; }
+      if (surveyDistance(frame.point, { x: click.worldX, y: click.worldY }) < 20) break;
+    }
+
+    const next = recordGraveyardStep(cursor, before.point, latest.point, settled, interrupted);
+    lastSteps.push(cursor.index + ': ' + Math.round(before.point.x) + ',' + Math.round(before.point.y)
+      + ' -> ' + Math.round(latest.point.x) + ',' + Math.round(latest.point.y)
+      + ' goal=' + goal.x + ',' + goal.y + ' remaining=' + Math.round(surveyDistance(latest.point, goal))
+      + ' settled=' + settled + ' stalls=' + next.stalled + ' interrupted=' + interrupted);
+    if (lastSteps.length > 8) lastSteps.shift();
+    cursor = next;
+  }
+  const last = await readFrame();
+  if (discovered(last)) return;
+  throw new Error('Natural graveyard exploration timed out' + diagnostics(last));
 }
 
 /** Continue from Morrow using ordinary world clicks, not a prepared save.
