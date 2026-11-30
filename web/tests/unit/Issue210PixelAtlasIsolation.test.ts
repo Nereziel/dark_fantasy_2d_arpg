@@ -82,3 +82,27 @@ describe('Issue #210 C2.2: frame-local sprite painting', () => {
     ]);
   });
 });
+
+describe('#329 stationary idle sprite geometry', () => {
+  it.each(actors)('keeps every idle cell of %s pixel-identical in all native views', actor => {
+    for (const view of views) {
+      const idle = capture(actor, view).slice(0, PIXEL_ANIMATION_FRAMES);
+      expect(idle[0], actor + '/' + view).toContainEqual(
+        { color: '#10131d', x: 11, y: 50, w: 27, h: 4 });
+      for (let frame = 1; frame < idle.length; frame++) {
+        expect(idle[frame], actor + '/' + view + '/idle-' + frame).toEqual(idle[0]);
+      }
+    }
+  });
+
+  it.each(actors)('retains real run animation and distinct death pose for %s', actor => {
+    for (const view of views) {
+      const cells = capture(actor, view);
+      const runStart = PIXEL_ANIMATIONS.indexOf('run') * PIXEL_ANIMATION_FRAMES;
+      const run = cells.slice(runStart, runStart + PIXEL_ANIMATION_FRAMES);
+      expect(new Set(run.map(cell => JSON.stringify(cell))).size, actor + '/' + view)
+        .toBeGreaterThan(1);
+      expect(cells.at(-1), actor + '/' + view + '/death').not.toEqual(cells[0]);
+    }
+  });
+});
