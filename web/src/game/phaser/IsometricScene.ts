@@ -66,6 +66,12 @@ type ImpactVisual = {
   position: Readonly<Point>; started: number; duration: number; rise: number;
 };
 const MAX_IMPACT_VISUALS = 64;
+// Preserve the established overlay order and legacy depths on small maps.
+// Actor-local impact flashes use painter depth + .75, below this band.
+const MIN_OVERLAY_DEPTH = 9000;
+const OVERLAY_OFFSET = {
+  skillCue: 50, healthBars: 100, floatingText: 200, focusRing: 340, worldLabel: 350
+} as const;
 
 export class IsometricScene extends Phaser.Scene {
   private readonly impacts: ImpactVisual[] = [];
@@ -98,6 +104,7 @@ export class IsometricScene extends Phaser.Scene {
   private readonly facingMemory = new Map<string, { point: Point; facing: IsometricFacing }>();
   private obstacles: readonly Obstacle[] = [];
   private navigation!: ReturnType<typeof createZoneNavigation>;
+  private overlayDepthBase = MIN_OVERLAY_DEPTH;
   private seed: number | undefined;
   private zone: ZoneId | undefined;
   private dungeonId: GameSnapshot['dungeonId'];
@@ -115,12 +122,12 @@ export class IsometricScene extends Phaser.Scene {
     this.ground = new IsometricGroundLayer(this);
     this.dungeonDecor = this.add.graphics().setDepth(-95);
     this.warnings = this.add.graphics().setDepth(-90);
-    this.missiles = this.add.graphics().setDepth(9000);
-    this.healthBars = this.add.graphics().setDepth(9100);
+    this.missiles = this.add.graphics();
+    this.healthBars = this.add.graphics();
+    this.focusRing = this.add.graphics();
     const state = this.bridge.presentationSnapshot();
     this.rebuild(state);
     const p = project(state.player);
-    this.focusRing = this.add.graphics().setDepth(9340);
     this.anchor = this.add.graphics().setPosition(p.x, p.y).setVisible(false);
     this.cameras.main.setZoom(this.cameraZoom()).centerOn(p.x, p.y)
       .startFollow(this.anchor, true, 0.12, 0.12);
@@ -200,6 +207,13 @@ export class IsometricScene extends Phaser.Scene {
     this.ground.rebuild(layout, ORIGIN);
     this.obstacles = obstacles;
     this.navigation = navigation;
+    // The highest legal local painter key is at the far area corner.
+    // Reserve a full unit above it (including local impact offsets).
+    const maxPainterDepth = isometricDepth({ x: layout.width, y: layout.height });
+    this.overlayDepthBase = Math.max(MIN_OVERLAY_DEPTH, Math.ceil(maxPainterDepth) + 1);
+    this.missiles.setDepth(this.overlayDepthBase);
+    this.healthBars.setDepth(this.overlayDepthBase + OVERLAY_OFFSET.healthBars);
+    this.focusRing.setDepth(this.overlayDepthBase + OVERLAY_OFFSET.focusRing);
     this.cameras.main.setBounds(bounds.x, bounds.y, bounds.width, bounds.height);
   }
 
@@ -577,7 +591,7 @@ export class IsometricScene extends Phaser.Scene {
       if(!label){
         label=this.add.text(p.x,p.y,text,{fontFamily:'Arial, sans-serif',fontSize,fontStyle:'bold',
           color,backgroundColor:'#0d1119e8',stroke:'#080b0f',strokeThickness:2,padding:{x:5,y:3}})
-          .setOrigin(.5,1).setDepth(9350);
+          .setOrigin(.5,1).setDepth(this.overlayDepthBase + OVERLAY_OFFSET.worldLabel);
         this.worldLabels.set(spec.id,label);
       }else{
         if(label.text!==text)label.setText(text);
@@ -798,7 +812,7 @@ export class IsometricScene extends Phaser.Scene {
     if(event.type==='cast'||event.type==='warriorImpact'){
       const style=skillCueStyle(state.classId,event.type==='cast'?event.skillId:event.id);
       const p=project(event,style.basic?18:10);
-      const g=this.add.graphics().setPosition(p.x,p.y).setDepth(9050);
+      const g=this.add.graphics().setPosition(p.x,p.y).setDepth(this.overlayDepthBase + OVERLAY_OFFSET.skillCue);
       // Cosmetic cues only: never draw an invented damaging footprint.
       const r=style.basic?12:22;
       g.fillStyle(style.color,.18).fillCircle(0,0,r+5);
@@ -835,7 +849,7 @@ export class IsometricScene extends Phaser.Scene {
           color: event.targetId === 'hero' ? '#ff8d8d'
             : cue.emphasis === 'critical' ? '#ffe2a0' : '#f6d29a',
           stroke: '#070b11', strokeThickness: 3
-        }).setOrigin(0.5).setDepth(9200);
+        }).setOrigin(0.5).setDepth(this.overlayDepthBase + OVERLAY_OFFSET.floatingText);
         rise = cue.rise;
       } else {
         const g = this.add.graphics().setPosition(cue.position.x, cue.position.y)
