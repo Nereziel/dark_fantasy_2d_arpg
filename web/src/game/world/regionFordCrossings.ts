@@ -56,6 +56,11 @@ export interface RegionFordSurface extends RegionPassSurface {
 export interface RegionFordOptions extends RegionPassOptions {
   readonly maxFords?: number;
 }
+export type FordRejectionReason = 'missing-channel'|'stage'|'width-or-flow'|'unsupported-bank'|'grade-or-water'|'depth'|'wet-approach'|'coverage';
+export interface FordRejection {
+  readonly bridgeId: string;
+  readonly reason: FordRejectionReason;
+}
 export interface RegionFordPlan {
   readonly surface: RegionFordSurface;
   readonly before: RegionSurfaceConnectivity;
@@ -63,6 +68,7 @@ export interface RegionFordPlan {
   readonly after: RegionSurfaceConnectivity;
   readonly evaluatedCorridorCount: number;
   readonly eligibleFordCount: number;
+  readonly rejections: readonly FordRejection[];
 }
 
 function projection(profile: RegionChannelProfile,point: Readonly<Point>): number {
@@ -150,22 +156,25 @@ export function buildRegionFordPlan(field: RegionMacroGeography,
       stageEnd:base.hydrology.surface[reach.to]!+CHANNEL_STAGE_RISE}));
   const cells: RegionFordCell[]=[...base.cells],fords: RegionFordCrossing[]=[],bridges: RegionBridgeCrossing[]=[];
   const nav=createZoneNavigation(base.bounds,base.barriers);
+  const rejections: FordRejection[]=[];
   let eligibleFordCount=0;
   for(const bridge of base.bridges){
     const relevant=channelProfiles.filter(profile=>touches(bridge.footprint,profile));
     const own=relevant.some(p=>p.riverFrom===bridge.riverFrom&&p.riverTo===bridge.riverTo);
     const footprint=bridge.footprint,s=base.cellSize,limit=Math.min(base.maxSlope,MAX_FORD_GRADE);
-    let valid=own&&relevant.every(p=>p.stageStart>=p.stageEnd&&p.width<=MAX_FORD_WIDTH&&
-      p.flow/base.hydrology.riverThreshold<=MAX_FORD_FLOW_RATIO&&supportedBanks(field,p,footprint));
+    let reason: FordRejectionReason|null=!own?'missing-channel':
+      relevant.some(p=>p.stageStart<p.stageEnd)?'stage':
+      relevant.some(p=>p.width>MAX_FORD_WIDTH||p.flow/base.hydrology.riverThreshold>MAX_FORD_FLOW_RATIO)?'width-or-flow':
+      relevant.some(p=>!supportedBanks(field,p,footprint))?'unsupported-bank':null;
     let maxDepth=0,maxGrade=0;
     const cellDepths: FordCellDepth[]=[];
     const opened=new Set(bridge.openedCellIds);
-    if(valid)for(let y=footprint.y;y<footprint.y+footprint.height;y+=s)
+    if(!reason)for(let y=footprint.y;y<footprint.y+footprint.height;y+=s)
       for(let x=footprint.x;x<footprint.x+footprint.width;x+=s){
         const cell=base.cells[Math.floor(y/s)*base.columns+Math.floor(x/s)]!;
         maxGrade=Math.max(maxGrade,cell.maxSlope);
         if(cell.passId||cell.lakeId!==-1||cell.steep||cell.maxSlope>limit||
-          (cell.river&&!opened.has(cell.id))){valid=false;continue;}
+          (cell.river&&!opened.has(cell.id))){reason??='grade-or-water';continue;}
         // Dry approaches must also remain above the projected stage of
         // every relevant reach. This deliberately rejects marginal banks.
         let depth=0,covered=false;
@@ -174,13 +183,14 @@ export function buildRegionFordPlan(field: RegionMacroGeography,
           depth=Math.max(depth,upperDepth(field,p,cell));
         }
         if(opened.has(cell.id)){
-          if(!covered||cell.bridgeId!==bridge.id||depth>MAX_FORD_DEPTH){valid=false;continue;}
+          if(!covered||cell.bridgeId!==bridge.id){reason??='coverage';continue;}
+          if(depth>MAX_FORD_DEPTH){reason??='depth';continue;}
           cellDepths.push(Object.freeze({cellId:cell.id,maxDepth:depth}));
           maxDepth=Math.max(maxDepth,depth);
-        }else if(depth>1e-9)valid=false;
+        }else if(depth>1e-9)reason??='wet-approach';
       }
-    valid=valid&&cellDepths.length===opened.size&&maxDepth>0;
-    if(!valid){bridges.push(bridge);continue;}
+    if(cellDepths.length!==opened.size||!(maxDepth>0))reason??='coverage';
+    if(reason){rejections.push(Object.freeze({bridgeId:bridge.id,reason}));bridges.push(bridge);continue;}
     eligibleFordCount++;
     if(fords.length>=maxFords){bridges.push(bridge);continue;}
     const ford=Object.freeze({...bridge,id:bridge.id.replace(/^bridge\//,'ford/'),kind:'ford' as const,
@@ -196,5 +206,5 @@ export function buildRegionFordPlan(field: RegionMacroGeography,
   const surface=Object.freeze({...base,cells:Object.freeze(cells),bridges:Object.freeze(bridges),
     fords:Object.freeze(fords),channelProfiles:Object.freeze(channelProfiles)});
   return Object.freeze({surface,before:plan.before,afterWaterCrossings:plan.afterBridges,after:plan.after,
-    evaluatedCorridorCount:base.bridges.length,eligibleFordCount});
+    evaluatedCorridorCount:base.bridges.length,eligibleFordCount,rejections:Object.freeze(rejections)});
 }
