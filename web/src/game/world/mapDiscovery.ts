@@ -699,6 +699,24 @@ export function createZoneMapDiscovery(dimensions: ZoneBounds, options: ZoneMapO
   }
   return Object.freeze({ bounds, columns, rows, cellCount, validateMapDiscovery, createMapDiscovery, revealAtPosition, revealTravelSegment, activateMapWaypoint, restoreMapDiscovery, projectMap });
 }
+/** Storage-only structural validation before an authoritative world exists.
+ * Reuse the bounded area geometry and canonical discovery rules. A successful
+ * decode does not establish seed/session/fingerprint compatibility or grant
+ * any discoveries; restore must still validate against its actual manifest.
+ */
+export function validateStoredMapDiscovery(value: unknown): value is MapDiscoveryState {
+  try {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    const state = value as Partial<MapDiscoveryState>;
+    const { width, height } = state;
+    if (typeof width !== 'number' || typeof height !== 'number') return false;
+    // The existing navigation geometry guard bounds both axes and grid size.
+    return createZoneMapDiscovery({ width, height }).validateMapDiscovery(value);
+  } catch {
+    return false;
+  }
+}
+
 const legacyMapDiscovery = createZoneMapDiscovery({width: WORLD_WIDTH,height: WORLD_HEIGHT},{camp:CAMP});
 export const { validateMapDiscovery, createMapDiscovery, revealAtPosition, revealTravelSegment, activateMapWaypoint, restoreMapDiscovery, projectMap } = legacyMapDiscovery;
 

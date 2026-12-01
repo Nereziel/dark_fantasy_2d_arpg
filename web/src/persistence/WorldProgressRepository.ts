@@ -1,6 +1,6 @@
 import type { WorldSessionProgress } from '../game/core/types';
 import { isCharacterId } from '../game/creation/characterCreation';
-import { validateMapDiscovery } from '../game/world/mapDiscovery';
+import { validateStoredMapDiscovery } from '../game/world/mapDiscovery';
 import { MINI_BOSS_IDS } from '../game/enemies/miniBossRules';
 import { validCheckpointIds } from '../game/core/deathRespawn';
 import { validEnvironmentUsedIds } from '../game/world/environmentInteractions';
@@ -29,7 +29,7 @@ export function readWorldRecord(raw: unknown, expectedCharacterId = 'hero'): Wor
     || !record.progress || record.progress.version !== 1
     || !Number.isSafeInteger(record.progress.seed)
     || record.progress.seed < 0 || record.progress.seed > 0xffffffff
-    || !validateMapDiscovery(record.progress.mapDiscovery)
+    || !validateStoredMapDiscovery(record.progress.mapDiscovery)
     || record.progress.mapDiscovery.worldSeed !== record.progress.seed
     || !record.progress.worldFacts
     || record.progress.worldFacts.worldSeed !== record.progress.seed
