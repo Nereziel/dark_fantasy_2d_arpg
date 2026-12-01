@@ -55,9 +55,9 @@ describe('#208 WG2c2 refined surface and actor clearance',()=>{
   it('recovers a shallow lake core missed at 40 without painting dry ground',()=>{
     const field=buildRegionMacroGeography(42,{width:240,height:240});
     const fixture={...field,elevation:[100,100,100,100, 100,0,100,100, 100,100,100,100, 100,100,100,100]};
-    // Set one spill saddle at height 30: the positive-depth basin extends
+    // Set one spill saddle at height 40: the positive-depth basin extends
     // less than 40 units toward the high corners but more than 20.
-    fixture.elevation[1]=30;
+    fixture.elevation[1]=40;
     const coarse=buildRegionSurfaceGeometry(fixture,{...dry,cellSize:40});
     const fine=buildRegionSurfaceGeometry(fixture,{...dry,cellSize:20});
     expect(coarse.unrepresentedLakeIds).toEqual([0]);
