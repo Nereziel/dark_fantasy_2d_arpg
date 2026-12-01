@@ -3,7 +3,7 @@
 import type { Point } from '../core/types';
 import type { Obstacle, ZoneBounds } from './navigation';
 import type { RegionMacroGeography } from './macroGeography';
-import { buildRegionHydrology, type HydrologyOptions, type RegionHydrology,
+import { buildRegionHydrology, buildRegionDrainageGrid, type RegionDrainageGrid, type HydrologyOptions, type RegionHydrology,
   type RegionRiverEdge } from './regionHydrology';
 
 /** Subdivide the 80-unit macro patches at the existing navigation resolution.
@@ -71,9 +71,25 @@ function lerp(a: number, b: number, t: number): number {
  */
 export function buildRegionSurfaceGeometry(field: RegionMacroGeography,
   options: RegionSurfaceOptions = {}): RegionSurfaceGeometry {
+  return buildSurfaceFromDrainage(field,buildRegionHydrology(field,options),options);
+}
+
+/** Candidate replay, not an installed world. The field is the exact refined
+ * height lattice; drainage is always derived here from that same field.
+ * No finer/coarser independent raster or external river graph is accepted.
+ */
+export function buildRegionRefinedSurfaceGeometry(field: RegionDrainageGrid,
+  options: RegionSurfaceOptions = {}): RegionSurfaceGeometry {
+  const size=field.cellSize;
+  if((size!==10&&size!==20&&size!==40)||(options.cellSize!==undefined&&options.cellSize!==size))
+    throw new RangeError('Refined surface must match its height lattice');
+  return buildSurfaceFromDrainage(field,buildRegionDrainageGrid(field,options),{...options,cellSize:size});
+}
+
+function buildSurfaceFromDrainage(field: RegionMacroGeography,hydrology: RegionHydrology,
+  options: RegionSurfaceOptions): RegionSurfaceGeometry {
   const maxSlope = options.maxSlope ?? DEFAULT_MAX_REGION_SLOPE;
   if (!Number.isFinite(maxSlope) || maxSlope <= 0) throw new RangeError('Invalid region slope limit');
-  const hydrology = buildRegionHydrology(field, options);
   const { bounds } = hydrology;
   const cellSize = options.cellSize ?? REGION_SURFACE_CELL_SIZE;
   if (cellSize !== 10 && cellSize !== 20 && cellSize !== 40)
