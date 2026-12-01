@@ -7,6 +7,7 @@ import { createRegionSpatialContext } from '../../src/game/world/areaSpatialCont
 import type { MapWorldInput } from '../../src/game/world/mapDiscovery';
 import { buildWilderness, type WildernessRuntimeWorld } from '../../src/game/world/wildernessRuntime';
 import type { TerrainTile } from '../../src/game/world/wildernessTerrain';
+import { getTownManifest } from '../../src/game/world/townManifest';
 import { createWorldRecord, readWorldRecord } from '../../src/persistence/WorldProgressRepository';
 
 const bounds = { width: 6600, height: 4200 };
@@ -33,7 +34,9 @@ beforeAll(() => {
     features: legacy.features.map(feature => feature.id === poi.id
       ? { ...feature, position: far } : feature) };
   region = createRegionSpatialContext(bounds, world.layout.camp, 2);
-  input = { seed: 42, worldInstanceId: 'world-42-hero', features: world.features };
+  const waypoint = getTownManifest().find(entry => entry.role === 'waypoint')!;
+  input = { seed: 42, worldInstanceId: 'world-42-hero', features: world.features,
+    waypoints: [{ id: 'town.waypoint', position: waypoint.position, presentationKey: waypoint.nameKey }] };
   index = region.chunks.createChunkIndex(world);
   const initial = region.map.createMapDiscovery(input, far, 80);
   if (!initial.ok) throw Error(initial.error);
@@ -42,7 +45,8 @@ beforeAll(() => {
   const mapDiscovery = {
     ...initial.value,
     revealedCells: projection.value.cells.map(cell => cell.id),
-    discoveredLandmarkIds: input.features.map(feature => feature.id).sort()
+    discoveredLandmarkIds: input.features.map(feature => feature.id).sort(),
+    discoveredWaypointIds: ['town.waypoint'], activatedWaypointIds: ['town.waypoint']
   };
   const ledger = region.chunks.createWorldFactLedger(index, 'hero');
   // Size the record using all actual fact targets from this fixture's manifest.
@@ -134,6 +138,8 @@ describe('#208 regional world-record storage', () => {
       { ...map, lastObservedPosition: { x: 6500, y: 4200 } },
       { ...map, revealedCells: ['fog/0/0'] },
       { ...map, worldFingerprint: 'forged' },
+      { ...map, activatedWaypointIds: ['town.unknown'] },
+      { ...map, discoveredLandmarkIds: ['__proto__'] },
       { ...map, cellSize: 40 }
     ];
     for (const mapDiscovery of malformed) {
