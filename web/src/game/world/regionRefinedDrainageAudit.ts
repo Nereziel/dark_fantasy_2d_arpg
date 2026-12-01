@@ -19,6 +19,8 @@ export interface RegionRefinedDrainageAudit {
   readonly changedDownstreamVertexCount: number;
   readonly changedFlowVertexCount: number;
   readonly changedWetDepthVertexCount: number;
+  readonly changedLakeAssignmentCount: number;
+  readonly lakeGeometryUnchanged: boolean;
   readonly newlyWetVertexCount: number;
   readonly newlyDryVertexCount: number;
   readonly newlyWetPassVertexCount: number;
@@ -30,6 +32,7 @@ export interface RegionRefinedDrainageAudit {
   readonly removedRiverEdgeCount: number;
   readonly addedRiverEdgesTouchingPass: number;
   readonly changedCommonRiverFlowCount: number;
+  readonly changedRiverStageVertexCount: number;
   readonly changedOutletFlowCount: number;
   readonly totalRunoff: number;
   readonly originalOutletRunoff: number;
@@ -89,15 +92,17 @@ export function auditRegionRefinedDrainage(field: RegionMacroGeography,
   const replay=changedElevationVertexCount===0?original:
     buildRegionDrainageGrid({...grid,elevation:graded},{riverThreshold:hydrology.riverThreshold});
   let changedDownstreamVertexCount=0,changedFlowVertexCount=0,changedWetDepthVertexCount=0;
-  let newlyWetVertexCount=0,newlyDryVertexCount=0,newlyWetPassVertexCount=0;
+  let newlyWetVertexCount=0,newlyDryVertexCount=0,newlyWetPassVertexCount=0,changedLakeAssignmentCount=0;
   for(let id=0;id<n;id++){
     if(original.downstream[id]!==replay.downstream[id])changedDownstreamVertexCount++;
     if(differs(original.flow[id]!,replay.flow[id]!))changedFlowVertexCount++;
+    if(original.lakeByVertex[id]!==replay.lakeByVertex[id])changedLakeAssignmentCount++;
     const a=original.surface[id]!-elevation[id]!,b=replay.surface[id]!-graded[id]!;
     if(differs(a,b))changedWetDepthVertexCount++;
     if(a<=EPS&&b>EPS){newlyWetVertexCount++;if(insidePass[id])newlyWetPassVertexCount++;}
     if(a>EPS&&b<=EPS)newlyDryVertexCount++;
   }
+  const lakeGeometryUnchanged=JSON.stringify(original.lakes)===JSON.stringify(replay.lakes);
   const oldRivers=new Map(original.rivers.map(e=>[edgeKey(e),e] as const));
   const newRivers=new Map(replay.rivers.map(e=>[edgeKey(e),e] as const));
   let addedRiverEdgeCount=0,removedRiverEdgeCount=0,addedRiverEdgesTouchingPass=0,changedCommonRiverFlowCount=0;
@@ -110,6 +115,11 @@ export function auditRegionRefinedDrainage(field: RegionMacroGeography,
     addedRiverEdgeCount++;
     if(insidePass[e.from]||insidePass[e.to])addedRiverEdgesTouchingPass++;
   }
+  const riverVertices=new Set<number>();
+  for(const edge of original.rivers){riverVertices.add(edge.from);riverVertices.add(edge.to);}
+  for(const edge of replay.rivers){riverVertices.add(edge.from);riverVertices.add(edge.to);}
+  let changedRiverStageVertexCount=0;
+  for(const id of riverVertices)if(differs(original.surface[id]!,replay.surface[id]!))changedRiverStageVertexCount++;
   let changedOutletFlowCount=0,originalOutletRunoff=0,replayOutletRunoff=0;
   for(const id of original.outlets){
     const a=original.flow[id]!,b=replay.flow[id]!;
@@ -118,14 +128,15 @@ export function auditRegionRefinedDrainage(field: RegionMacroGeography,
   }
   const totalRunoff=original.localRunoff.reduce((sum,v)=>sum+v,0);
   const sampledNetworkUnchanged=changedDownstreamVertexCount===0&&changedFlowVertexCount===0&&
-    changedWetDepthVertexCount===0&&newlyWetVertexCount===0&&newlyDryVertexCount===0&&
+    changedWetDepthVertexCount===0&&changedLakeAssignmentCount===0&&lakeGeometryUnchanged&&newlyWetVertexCount===0&&newlyDryVertexCount===0&&
     addedRiverEdgeCount===0&&removedRiverEdgeCount===0&&changedCommonRiverFlowCount===0&&
-    changedOutletFlowCount===0;
+    changedOutletFlowCount===0&&changedRiverStageVertexCount===0;
   return Object.freeze({cellSize:s,columns,rows,vertexCount:n,passCount:passes.length,
     changedElevationVertexCount,changedDownstreamVertexCount,changedFlowVertexCount,
-    changedWetDepthVertexCount,newlyWetVertexCount,newlyDryVertexCount,newlyWetPassVertexCount,
+    changedWetDepthVertexCount,changedLakeAssignmentCount,lakeGeometryUnchanged,
+    newlyWetVertexCount,newlyDryVertexCount,newlyWetPassVertexCount,
     originalLakeCount:original.lakes.length,replayLakeCount:replay.lakes.length,
     originalRiverCount:original.rivers.length,replayRiverCount:replay.rivers.length,
     addedRiverEdgeCount,removedRiverEdgeCount,addedRiverEdgesTouchingPass,changedCommonRiverFlowCount,
-    changedOutletFlowCount,totalRunoff,originalOutletRunoff,replayOutletRunoff,sampledNetworkUnchanged});
+    changedRiverStageVertexCount,changedOutletFlowCount,totalRunoff,originalOutletRunoff,replayOutletRunoff,sampledNetworkUnchanged});
 }
