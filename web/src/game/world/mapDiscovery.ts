@@ -135,6 +135,8 @@ export interface MapProjection {
   readonly roads?: readonly MapVisibleRoad[];
   readonly mode: 'world' | 'minimap';
   readonly zoom: number;
+  /** Owning area extent, independent of the current viewport. Presentation only. */
+  readonly areaBounds: Readonly<ZoneBounds>;
   readonly viewport: Readonly<MapViewport>;
   readonly cells: readonly MapFogCell[];
   readonly markers: readonly MapMarker[];
@@ -145,6 +147,20 @@ export interface MapProjection {
   readonly walls?: readonly MapViewport[];
   readonly navigationRoute?: readonly Readonly<Point>[];
   readonly navigationStage?: 'enter'|'exit'|'objective';
+}
+
+/** Pan from the displayed (already clamped) viewport, not a stale requested
+ * focus. The projection owns validated area dimensions; this camera-only
+ * calculation neither reveals cells nor changes the player's position. */
+export function panMapCenter(projection: Pick<MapProjection, 'areaBounds' | 'viewport'>,
+  dx: number, dy: number): Point | null {
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return null;
+  const { areaBounds, viewport } = projection;
+  const halfWidth = viewport.width / 2, halfHeight = viewport.height / 2;
+  return {
+    x: Math.max(halfWidth, Math.min(areaBounds.width - halfWidth, viewport.x + halfWidth + dx)),
+    y: Math.max(halfHeight, Math.min(areaBounds.height - halfHeight, viewport.y + halfHeight + dy))
+  };
 }
 
 export type MapDiscoveryError =
@@ -676,7 +692,7 @@ export function createZoneMapDiscovery(dimensions: ZoneBounds, options: ZoneMapO
     markers.sort((a, b) => a.id.localeCompare(b.id));
     hints.sort((a, b) => a.id.localeCompare(b.id));
     return succeeded(Object.freeze({
-      mode, zoom, viewport, cells: Object.freeze(cells),
+      mode, zoom, areaBounds: bounds, viewport, cells: Object.freeze(cells),
       markers: Object.freeze(markers), hints: Object.freeze(hints),
       ...(navigationTarget?{navigationTarget}:{})
     }));
