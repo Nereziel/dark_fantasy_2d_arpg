@@ -162,3 +162,76 @@ describe('#208 WG2c3c graded hydrology diagnostic',()=>{
     expect(JSON.stringify(field)).toBe(before);
   },30000);
 });
+
+describe('#208 WG2c3d full crossing candidate selection',()=>{
+  function varyingBanks(): RegionMacroGeography {
+    const field=valley();
+    const transverse=[10,10,20,20,20,20,20];
+    return {...field,elevation:field.elevation.map((_,i)=>{
+      const row=Math.floor(i/7),col=i%7;
+      return 120-row*2+Math.abs(col-3)*transverse[row]!+(row===0?80:0);
+    })};
+  }
+
+  it('finds a valid shallow alternative before selecting the canonical bridge',()=>{
+    const field=varyingBanks(),snapshot=JSON.stringify(field);
+    const normal=buildRegionFordPlan(field,opts);
+    const preferred=buildRegionFordPlan(field,{...opts,preferFords:true});
+    expect(normal.candidateCount).toBe(10);
+    expect(normal.eligibleCandidateFordCount).toBe(4);
+    expect(normal.candidateRejections).toHaveLength(6);
+    expect(preferred.candidateRejections).toEqual(normal.candidateRejections);
+    expect(normal.surface.bridges.map(b=>b.id)).toEqual(['bridge/10/17/100']);
+    expect(normal.rejections.map(r=>r.reason)).toEqual(['unsupported-bank']);
+    expect(normal.surface.fords).toEqual([]);
+    expect(preferred.surface.bridges).toEqual([]);
+    expect(preferred.surface.fords.map(f=>f.id)).toEqual(['ford/10/17/140']);
+    expect(preferred.rejections).toEqual([]);
+    expect(preferred.before.components).toHaveLength(2);
+    expect(preferred.after.components).toHaveLength(1);
+    expect(preferred.surface.hydrology).toEqual(normal.surface.hydrology);
+    expect(preferred.surface.rivers).toEqual(normal.surface.rivers);
+    const ford=preferred.surface.fords[0]!;
+    expect(ford.maxDepth).toBeLessThanOrEqual(MAX_FORD_DEPTH);
+    expect(ford.maxGrade).toBeLessThanOrEqual(MAX_FORD_GRADE);
+    const nav=createZoneNavigation(preferred.surface.bounds,preferred.surface.barriers);
+    expect(nav.movementSegmentClear(ford.start,ford.end,preferred.surface.barriers,ACTOR_RADIUS)).toBe(true);
+    const native=buildRegionPassPlan(field,{...opts,maxBridges:0});
+    const opened=new Set(ford.openedCellIds);
+    for(const cell of preferred.surface.cells){
+      const old=native.surface.cells[cell.id]!;
+      if(opened.has(cell.id)){
+        expect(old.river&&old.blocked&&!old.steep&&old.lakeId===-1).toBe(true);
+        expect(cell.fordId).toBe(ford.id);
+        expect(cell.blocked).toBe(false);
+      }else expect(cell).toEqual(old);
+    }
+    expect(Object.isFrozen(preferred.candidateRejections)).toBe(true);
+    expect(JSON.stringify(buildRegionFordPlan(field,{...opts,preferFords:true}))).toBe(JSON.stringify(preferred));
+    expect(JSON.stringify(field)).toBe(snapshot);
+  });
+
+  it('keeps canonical fallback when ford preference slots or the shared corridor budget are zero',()=>{
+    const field=varyingBanks();
+    const normal=buildRegionFordPlan(field,opts);
+    const noPreference=buildRegionFordPlan(field,{...opts,preferFords:true,maxFords:0});
+    expect(noPreference).toEqual(normal);
+    const none=buildRegionFordPlan(field,{...opts,preferFords:true,maxBridges:0});
+    expect(none.candidateCount).toBe(0);
+    expect(none.eligibleCandidateFordCount).toBe(0);
+    expect(none.evaluatedCorridorCount).toBe(0);
+    expect(none.surface.bridges).toEqual([]);
+    expect(none.surface.fords).toEqual([]);
+    expect(none.after.components).toHaveLength(2);
+  });
+
+  it('preserves fallback when every generated candidate fails the same depth and bank policy',()=>{
+    const field=buildRegionMacroGeography(2175735113),options={cellSize:20 as const};
+    const normal=buildRegionFordPlan(field,options);
+    const preferred=buildRegionFordPlan(field,{...options,preferFords:true});
+    expect(normal.candidateCount).toBeGreaterThan(normal.evaluatedCorridorCount);
+    expect(normal.eligibleCandidateFordCount).toBe(0);
+    expect(normal.candidateRejections).toHaveLength(normal.candidateCount);
+    expect(preferred).toEqual(normal);
+  },30000);
+});
