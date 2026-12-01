@@ -35,6 +35,14 @@ export interface RegionBridgeCrossing {
   /** Only river-only cells in the corridor may become traversable. */
   readonly openedCellIds: readonly number[];
 }
+/** Optional candidate preference only. The shared planner retains authority
+ * over geometry, budget, ownership, runtime clearance and connectivity.
+ * The total water-corridor budget remains maxBridges for compatibility. */
+export interface RegionBridgeSelectionPolicy {
+  readonly maxPreferred: number;
+  readonly preferredCandidateIds: (base: RegionSurfaceGeometry,
+    candidates: readonly RegionBridgeCrossing[]) => ReadonlySet<string>;
+}
 export interface RegionBridgeCell extends RegionSurfaceCell {
   readonly bridgeId?: string;
 }
@@ -80,10 +88,12 @@ function sameStraightChannel(a: RegionRiverReach,b: RegionRiverReach): boolean {
  * never connected by a fabricated or silently cleared route.
  */
 export function buildRegionBridgePlan(field: RegionMacroGeography,
-  options: RegionBridgeOptions = {}): RegionBridgePlan {
+  options: RegionBridgeOptions = {}, selection?: RegionBridgeSelectionPolicy): RegionBridgePlan {
   const maxBridges=options.maxBridges??8;
   if(!Number.isSafeInteger(maxBridges)||maxBridges<0||maxBridges>MAX_BRIDGES)
     throw new RangeError('Invalid region bridge budget');
+  if(selection&&(!Number.isSafeInteger(selection.maxPreferred)||selection.maxPreferred<0||
+    selection.maxPreferred>MAX_BRIDGES))throw new RangeError('Invalid preferred crossing budget');
   const base=buildRegionSurfaceGeometry(field,options);
   const before=analyzeRegionSurfaceConnectivity(base);
   const {bounds,cellSize,columns,rows}=base;
@@ -157,10 +167,10 @@ export function buildRegionBridgePlan(field: RegionMacroGeography,
   const cells: RegionBridgeCell[]=[...base.cells];
   const bridges: RegionBridgeCrossing[]=[];
   let barriers=base.barriers,after=before;
-  for(const candidate of candidates){
-    if(bridges.length>=maxBridges)break;
+  const preferred=selection?.preferredCandidateIds(base,Object.freeze([...candidates]));
+  const select=(candidate: RegionBridgeCrossing): boolean=>{
     if(after.componentBySample[candidate.startSampleId]===after.componentBySample[candidate.endSampleId]
-      ||bridges.some(bridge=>overlaps(bridge.footprint,candidate.footprint)))continue;
+      ||bridges.some(bridge=>overlaps(bridge.footprint,candidate.footprint)))return false;
     for(const id of candidate.openedCellIds)
       cells[id]=Object.freeze({...cells[id]!,blocked:false,bridgeId:candidate.id});
     barriers=buildRegionSurfaceBarriers(cells,columns,rows);
@@ -173,6 +183,18 @@ export function buildRegionBridgePlan(field: RegionMacroGeography,
       after.componentBySample[candidate.startSampleId]!==after.componentBySample[candidate.endSampleId])
       throw new Error('Bridge failed to connect sampled banks: '+candidate.id);
     bridges.push(candidate);
+    return true;
+  };
+  // Spend preference slots only on actually accepted corridors. Then return
+  // to the original deterministic ordering for remaining budget/components.
+  let selectedPreferred=0;
+  if(selection&&preferred)for(const candidate of candidates){
+    if(bridges.length>=maxBridges||selectedPreferred>=selection.maxPreferred)break;
+    if(preferred.has(candidate.id)&&select(candidate))selectedPreferred++;
+  }
+  for(const candidate of candidates){
+    if(bridges.length>=maxBridges)break;
+    select(candidate);
   }
   const surface=Object.freeze({...base,cells:Object.freeze(cells),barriers,bridges:Object.freeze(bridges)});
   return Object.freeze({surface,before,after,eligibleCandidateCount:candidates.length});
