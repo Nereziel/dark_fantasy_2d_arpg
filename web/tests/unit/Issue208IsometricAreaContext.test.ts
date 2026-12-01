@@ -161,7 +161,7 @@ function setup(realNpc = false, realOverlays = false) {
       eventListener = listener; return () => { eventListener = undefined; };
     },
     tick: vi.fn(), finitePopulationEnabled: false,
-    visibleGroundLoot: () => []
+    setPopulationCamera: vi.fn(), visibleGroundLoot: () => []
   } as unknown as GameBridge;
   const scene = new IsometricScene(bridge);
   // Art-only frame work is irrelevant to spatial lifecycle assertions.
@@ -430,5 +430,42 @@ describe('#208 WG1d2l area-owned overlay depth', () => {
     expect(local.every(impact => impact.object.depth === isometricDepth(farHero) + .75)).toBe(true);
     emit({ type: 'cryptTrapWindup', id: 'fixture-trap', ...farHero, radius: 48 });
     expect(probe.impacts.at(-1)!.object.depth).toBe(-89);
+  });
+});
+
+describe('#208 WG1d2n read-only renderer input geometry', () => {
+  it('publishes the owning area extent, not the projected camera or viewport size', () => {
+    const { scene, frame } = setup();
+    const dataset = scene.game.canvas.dataset;
+    expect(dataset.renderer).toBe('isometric-preview');
+    expect(dataset.areaBounds).toBe('6600,4200');
+    frame({ x: 3000, y: 1700 }, { x: 1900.5, y: 1700.25 });
+    expect(dataset.areaBounds).toBe('6600,4200');
+  });
+
+  it('replaces the input extent on interior identity, exterior seed and zone changes', () => {
+    const { scene, transition } = setup();
+    const dataset = scene.game.canvas.dataset;
+    transition('crypt');
+    expect(dataset.areaBounds).toBe('1800,1280');
+    transition('crypt', 'mine');
+    expect(dataset.areaBounds).toBe('2000,1600');
+    transition('wilderness', undefined, 43);
+    expect(dataset.areaBounds).toBe('5200,3600');
+    transition('wilderness', undefined, 42);
+    expect(dataset.areaBounds).toBe('6600,4200');
+  });
+
+  it('clears the current input extent when the scene shuts down', () => {
+    const { scene } = setup();
+    const dataset = scene.game.canvas.dataset;
+    expect(dataset.areaBounds).toBe('6600,4200');
+    const shutdown = vi.mocked(scene.events.once).mock.calls
+      .find(([event]) => event === 'shutdown');
+    expect(shutdown).toBeDefined();
+    shutdown![1]();
+    expect(dataset.areaBounds).toBeUndefined();
+    expect(dataset.renderer).toBeUndefined();
+    expect(dataset.cameraViewOrigin).toBeUndefined();
   });
 });
