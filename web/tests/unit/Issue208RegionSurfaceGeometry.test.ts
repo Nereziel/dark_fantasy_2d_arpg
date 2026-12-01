@@ -127,6 +127,20 @@ describe('#208 WG2c1 region surface geometry', () => {
     checkCoverage(geometry);
   });
 
+  it('does not connect diagonal depressions across an ambiguous bilinear saddle', () => {
+    const field = fixture([
+      [9,4,9,9], [9,1,7,9], [9,7,2,5], [9,9,9,9]
+    ]);
+    const geometry = buildRegionSurfaceGeometry(field, dry);
+    expect(geometry.hydrology.lakes.map(lake => lake.surface)).toEqual([4,5]);
+    const sharedPatch = geometry.cells.filter(cell => cell.x >= 80 && cell.x < 160
+      && cell.y >= 80 && cell.y < 160);
+    expect(sharedPatch).toHaveLength(4);
+    expect(sharedPatch.every(cell => cell.lakeId === -1)).toBe(true);
+    checkLakeCores(field, geometry);
+    checkCoverage(geometry);
+  });
+
   it('rasterizes real directed river reaches into a clipped conservative water mask', () => {
     const field = fixture([[9,7,5,3],[10,8,6,4],[11,9,7,5],[12,10,8,6]]);
     const geometry = buildRegionSurfaceGeometry(field, { riverThreshold: 2000 });
@@ -145,6 +159,8 @@ describe('#208 WG2c1 region surface geometry', () => {
       const center = { x: (reach.start.x + reach.end.x) / 2, y: (reach.start.y + reach.end.y) / 2 };
       expect(regionSurfaceCellAt(geometry, center)?.river).toBe(true);
     }
+    const ordered = [...geometry.rivers].sort((a,b) => a.flow - b.flow);
+    expect(ordered.every((reach,i) => i === 0 || reach.width >= ordered[i-1]!.width)).toBe(true);
     // Independent interval-distance oracle for the cardinal capsule/rectangle mask.
     for (const cell of geometry.cells) {
       const expected = geometry.rivers.some(reach => {
@@ -176,7 +192,8 @@ describe('#208 WG2c1 region surface geometry', () => {
       const field = buildRegionMacroGeography(seed);
       const before = JSON.stringify(field);
       const geometry = buildRegionSurfaceGeometry(field);
-      expect(geometry).toEqual(buildRegionSurfaceGeometry(field));
+      // Exact serialized replay avoids per-property matcher overhead on large grids.
+      expect(JSON.stringify(geometry)).toBe(JSON.stringify(buildRegionSurfaceGeometry(field)));
       expect(JSON.stringify(field)).toBe(before);
       expect(geometry.bounds).toEqual(field.bounds);
       expect(geometry.seed).toBe(seed);
