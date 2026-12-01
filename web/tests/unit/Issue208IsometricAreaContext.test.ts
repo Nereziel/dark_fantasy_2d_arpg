@@ -9,18 +9,31 @@ import { getTownManifest } from '../../src/game/world/townManifest';
 import { npcVisualPreset } from '../../src/game/phaser/npcVisuals';
 import type { IsometricPick } from '../../src/game/phaser/isometricPicking';
 import type { GameBridge } from '../../src/game/bridge/GameBridge';
-import type { GameSnapshot, Point } from '../../src/game/core/types';
+import type { GameEvent, GameSnapshot, Point } from '../../src/game/core/types';
 import type { GroundLayout } from '../../src/game/phaser/isometricTerrain';
+
+// Localized strings are incidental to the renderer depth contract; use a
+// readable identity translator instead of depending on browser i18n startup.
+vi.mock('svelte-i18n', async importOriginal => {
+  const actual = await importOriginal<typeof import('svelte-i18n')>();
+  const { readable } = await import('svelte/store');
+  return { ...actual, _: readable((key: string) => key), locale: readable('en') };
+});
 
 vi.mock('phaser', () => {
   function graphics() {
-    return {
-      visible: true, alpha: 1,
+    const g = {
+      visible: true, alpha: 1, depth: 0,
       setDepth: vi.fn().mockReturnThis(), setPosition: vi.fn().mockReturnThis(),
       setVisible: vi.fn().mockReturnThis(), setAlpha: vi.fn().mockReturnThis(),
       clear: vi.fn().mockReturnThis(), destroy: vi.fn(),
-      fillStyle: vi.fn().mockReturnThis(), fillPoints: vi.fn().mockReturnThis()
+      fillStyle: vi.fn().mockReturnThis(), fillPoints: vi.fn().mockReturnThis(),
+      lineStyle: vi.fn().mockReturnThis(), fillCircle: vi.fn().mockReturnThis(),
+      strokeCircle: vi.fn().mockReturnThis(), strokePoints: vi.fn().mockReturnThis(),
+      fillEllipse: vi.fn().mockReturnThis(), strokeEllipse: vi.fn().mockReturnThis()
     };
+    g.setDepth.mockImplementation((depth: number) => { g.depth = depth; return g; });
+    return g;
   }
   class Camera {
     width = 800; height = 600; zoom = 1; scrollX = 0; scrollY = 0;
@@ -31,6 +44,10 @@ vi.mock('phaser', () => {
       this.scrollY = y - this.height / 2;
       return this;
     });
+    get worldView() {
+      return { x: this.scrollX, y: this.scrollY, right: this.scrollX + this.width / this.zoom,
+        bottom: this.scrollY + this.height / this.zoom };
+    }
     startFollow = vi.fn().mockReturnThis();
     // The test supplies projected scene coordinates directly, rather than
     // emulating Phaser's screen-to-camera transformation.
@@ -47,6 +64,14 @@ vi.mock('phaser', () => {
     setTexture = vi.fn((key: string) => { this.texture = { key }; return this; });
     destroy = vi.fn();
   }
+  class Label extends Sprite {
+    width = 60; height = 18;
+    constructor(x: number, y: number, public text: string,
+      public style: { color?: string; fontSize?: string }) { super(x, y, 'text'); }
+    setText = vi.fn((text: string) => { this.text = text; return this; });
+    setColor = vi.fn((color: string) => { this.style.color = color; return this; });
+    setFontSize = vi.fn((fontSize: string) => { this.style.fontSize = fontSize; return this; });
+  }
   class Scene {
     private readonly textureKeys = new Set<string>();
     textures = {
@@ -56,7 +81,9 @@ vi.mock('phaser', () => {
         return { key, setFilter: vi.fn() };
       })
     };
-    add = { graphics, sprite: vi.fn((x: number, y: number, key: string) => new Sprite(x, y, key)) };
+    add = { graphics, sprite: vi.fn((x: number, y: number, key: string) => new Sprite(x, y, key)),
+      text: vi.fn((x: number, y: number, text: string, style: { color?: string; fontSize?: string }) =>
+        new Label(x, y, text, style)) };
     cameras = { main: new Camera() };
     game = { canvas: { dataset: {}, style: {} } };
     input = { on: vi.fn(), off: vi.fn(), activePointer: { isDown: false } };
@@ -109,7 +136,7 @@ const interior = [120, 10, 3080, 1670];
 const mine = [-200, 10, 3600, 1930];
 const nextSeed = [-2200, 10, 8800, 4530];
 
-function setup(realNpc = false) {
+function setup(realNpc = false, realOverlays = false) {
   ground.rebuild.mockClear();
   ground.sync.mockClear();
   vi.stubGlobal('document', {
@@ -119,15 +146,20 @@ function setup(realNpc = false) {
       getContext: () => ({ fillStyle: '', imageSmoothingEnabled: false, fillRect: vi.fn() })
     })
   });
+  if (realOverlays) vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
   let state = {
     worldSeed: 42, zone: 'wilderness', dungeonId: undefined,
-    player: { x: 310, y: 705, alive: true }, paused: false, classId: 'paladin',
+    player: { x: 310, y: 705, alive: true }, paused: false, classId: 'PALADIN',
+    quest: { status: 'available' },
     enemies: [], interactables: [], effects: { player: [] },
     evadeCooldown: 0, status: 'idle', moveDestination: null
   } as unknown as GameSnapshot;
+  let eventListener: ((event: GameEvent) => void) | undefined;
   const bridge = {
     presentationSnapshot: () => state,
-    onEvent: () => () => {},
+    onEvent: (listener: (event: GameEvent) => void) => {
+      eventListener = listener; return () => { eventListener = undefined; };
+    },
     tick: vi.fn(), finitePopulationEnabled: false,
     visibleGroundLoot: () => []
   } as unknown as GameBridge;
@@ -136,7 +168,8 @@ function setup(realNpc = false) {
   // Keep rebuild, target collection, cutaway, ground sync and pick real.
   Object.assign(scene, {
     sprite: vi.fn(), ...(realNpc ? {} : { renderNpc: vi.fn(() => ({})) }), renderProp: vi.fn(),
-    entity: vi.fn(), renderCombat: vi.fn(), updateWorldLabels: vi.fn()
+    entity: vi.fn(), renderCombat: vi.fn(),
+    ...(realOverlays ? {} : { updateWorldLabels: vi.fn() })
   });
   scene.create();
   const camera = scene.cameras.main;
@@ -157,7 +190,8 @@ function setup(realNpc = false) {
     (scene.time as { now: number }).now = time += 17;
     scene.update(time, 17);
   }
-  return { scene, camera, pick, transition, frame };
+  const emit = (event: GameEvent) => eventListener!(event);
+  return { scene, camera, pick, transition, frame, emit };
 }
 afterEach(() => vi.unstubAllGlobals());
 
@@ -281,5 +315,120 @@ describe('#329 static NPC scene stability', () => {
       expect([sprite.x, sprite.y, sprite.originX, sprite.originY]).toEqual([p.x, p.y, 0.5, 0.9]);
       expect(before).not.toContain(sprite);
     }
+  });
+});
+
+type DepthObject = { depth: number; text?: string };
+function overlayProbe(scene: IsometricScene) {
+  return scene as unknown as {
+    dungeonDecor: DepthObject; warnings: DepthObject; missiles: DepthObject;
+    healthBars: DepthObject; focusRing: DepthObject;
+    impacts: { object: DepthObject }[]; worldLabels: Map<string, DepthObject>;
+  };
+}
+function persistentDepths(scene: IsometricScene) {
+  const probe = overlayProbe(scene);
+  return [probe.missiles.depth, probe.healthBars.depth, probe.focusRing.depth];
+}
+function expectExpandedOverlays(scene: IsometricScene) {
+  const depths = persistentDepths(scene);
+  // All legal painter keys are <= width+height; actor-local flashes add .75.
+  // Leave their relative order untouched, but keep global overlays above them.
+  expect(depths[0]).toBeGreaterThan(6600 + 4200 + 0.75);
+  expect(depths.map(depth => depth - depths[0]!)).toEqual([0, 100, 340]);
+}
+const farHero = { x: 6590, y: 4190 };
+const hit: GameEvent = { type: 'damageResolved', sourceId: 'fixture-enemy', targetId: 'hero',
+  damageType: 'physical', damage: 47, absorbed: 0, critical: true, dodged: false, blocked: false };
+
+describe('#208 WG1d2l area-owned overlay depth', () => {
+  it('initializes persistent global overlays above the whole large exterior painter range', () => {
+    const { scene } = setup();
+    expectExpandedOverlays(scene);
+  });
+
+  it('recomputes persistent depths on dungeon entry, dungeon identity and exterior seed transitions', () => {
+    const { scene, transition } = setup();
+    transition('crypt');
+    expect(persistentDepths(scene)).toEqual([9000, 9100, 9340]);
+    transition('crypt', 'mine');
+    expect(persistentDepths(scene)).toEqual([9000, 9100, 9340]);
+    transition('wilderness', undefined, 43);
+    expect(persistentDepths(scene)).toEqual([9000, 9100, 9340]);
+    transition('wilderness', undefined, 42);
+    expectExpandedOverlays(scene);
+    transition('crypt');
+    expect(persistentDepths(scene)).toEqual([9000, 9100, 9340]);
+  });
+
+  it('puts a new cast cue above all area-local actor effects', () => {
+    const { scene, frame, emit } = setup(false, true);
+    frame(farHero);
+    emit({ type: 'cast', skillId: 'basicAttack', ...farHero });
+    const probe = overlayProbe(scene);
+    expect(probe.impacts).toHaveLength(1);
+    const depth = probe.impacts[0]!.object.depth;
+    expect(depth).toBeGreaterThan(6600 + 4200 + .75);
+    expect(depth).toBe(probe.missiles.depth + 50);
+    expect(depth).toBeLessThan(probe.healthBars.depth);
+  });
+
+  it('puts real floating damage text above the large area, above health bars and below focus', () => {
+    const { scene, frame, emit } = setup(false, true);
+    frame(farHero);
+    emit(hit);
+    const probe = overlayProbe(scene);
+    const text = probe.impacts.find(impact => impact.object.text === '-47')?.object;
+    expect(text).toBeDefined();
+    expect(text!.depth).toBeGreaterThan(6600 + 4200 + .75);
+    expect(text!.depth).toBe(probe.missiles.depth + 200);
+    expect(text!.depth).toBeGreaterThan(probe.healthBars.depth);
+    expect(text!.depth).toBeLessThan(probe.focusRing.depth);
+  });
+
+  it('creates world labels at the current area overlay depth after each exterior rebuild', () => {
+    const { scene, frame, transition } = setup(false, true);
+    frame({ x: 390, y: 470 });
+    const probe = overlayProbe(scene);
+    const label = () => probe.worldLabels.get('npc/warden_vesna')!;
+    // A rebuild recenters the camera away from the camp and starts a
+    // normal 100 ms label refresh interval. Drive the scene clock while
+    // the camera returns to the camp instead of expecting a new label
+    // on the first 17 ms frame. No renderer throttle is bypassed.
+    const returnCameraToCamp = () => {
+      for (let i = 0; i < 7; i++) frame({ x: 390, y: 470 }, { x: 900, y: 200 });
+    };
+    expect(label()).toBeDefined();
+    expect(label().depth).toBeGreaterThan(6600 + 4200 + .75);
+    expect(label().depth).toBe(probe.focusRing.depth + 10);
+    transition('wilderness', undefined, 43);
+    returnCameraToCamp();
+    expect(label()).toBeDefined();
+    expect(label().depth).toBe(9350);
+    transition('wilderness', undefined, 42);
+    returnCameraToCamp();
+    expect(label()).toBeDefined();
+    expect(label().depth).toBeGreaterThan(6600 + 4200 + .75);
+    expect(label().depth).toBe(probe.focusRing.depth + 10);
+  });
+
+  it('retains the original overlay depth values in a smaller interior (control)', () => {
+    const { scene, transition } = setup();
+    transition('crypt');
+    expect(persistentDepths(scene)).toEqual([9000, 9100, 9340]);
+  });
+
+  it('keeps ground warnings and actor-local impact cues in their original layers (control)', () => {
+    const { scene, frame, emit } = setup(false, true);
+    frame(farHero);
+    const probe = overlayProbe(scene);
+    expect(probe.dungeonDecor.depth).toBe(-95);
+    expect(probe.warnings.depth).toBe(-90);
+    emit(hit);
+    const local = probe.impacts.filter(impact => impact.object.text === undefined);
+    expect(local.length).toBeGreaterThan(0);
+    expect(local.every(impact => impact.object.depth === isometricDepth(farHero) + .75)).toBe(true);
+    emit({ type: 'cryptTrapWindup', id: 'fixture-trap', ...farHero, radius: 48 });
+    expect(probe.impacts.at(-1)!.object.depth).toBe(-89);
   });
 });
