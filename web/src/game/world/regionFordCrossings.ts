@@ -9,6 +9,7 @@ import { buildRegionPassPlan, type RegionPassOptions, type RegionPassSurface,
   type RegionPassCell } from './regionPassCrossings';
 import type { RegionRiverReach, RegionSurfaceCell, RegionSurfaceGeometry } from './regionSurfaceGeometry';
 import type { RegionSurfaceConnectivity } from './regionSurfaceConnectivity';
+import { buildBankLimitedChannelProfiles, type BankLimitedChannelProfile } from './regionChannelGeometry';
 
 /** Working stage above the dry-channel drainage surface. Not calibrated
  * hydraulic discharge, not lake stage, and not a promise of flood containment. */
@@ -52,11 +53,14 @@ export interface RegionFordSurface extends RegionPassSurface {
   readonly cells: readonly RegionFordCell[];
   readonly fords: readonly RegionFordCrossing[];
   readonly channelProfiles: readonly RegionChannelProfile[];
+  readonly channelStageModel: 'fixed'|'bank-limited';
 }
 export interface RegionFordOptions extends RegionPassOptions {
   readonly maxFords?: number;
   /** Opt in to selecting admissible shallow corridors before bridge fallback. */
   readonly preferFords?: boolean;
+  /** Experimental native-bank stage model; fixed stage remains the default. */
+  readonly channelStageModel?: 'fixed'|'bank-limited';
 }
 export type FordRejectionReason = 'missing-channel'|'stage'|'width-or-flow'|'unsupported-bank'|'grade-or-water'|'depth'|'wet-approach'|'coverage';
 export interface FordRejection {
@@ -165,7 +169,7 @@ function assessFordCandidate(field: RegionMacroGeography,base: FordAssessmentSur
   const own=relevant.some(p=>p.riverFrom===bridge.riverFrom&&p.riverTo===bridge.riverTo);
   const footprint=bridge.footprint,s=base.cellSize,limit=Math.min(base.maxSlope,MAX_FORD_GRADE);
   let reason: FordRejectionReason|null=!own?'missing-channel':
-    relevant.some(p=>p.stageStart<p.stageEnd)?'stage':
+    relevant.some(p=>p.stageStart<p.stageEnd||('supported' in p&&!(p as BankLimitedChannelProfile).supported))?'stage':
     relevant.some(p=>p.width>MAX_FORD_WIDTH||p.flow/base.hydrology.riverThreshold>MAX_FORD_FLOW_RATIO)?'width-or-flow':
     relevant.some(p=>!supportedBanks(field,p,footprint))?'unsupported-bank':null;
   let maxDepth=0,maxGrade=0;
@@ -210,13 +214,17 @@ export function buildRegionFordPlan(field: RegionMacroGeography,
     throw new RangeError('Invalid region ford budget');
   if(options.preferFords!==undefined&&typeof options.preferFords!=='boolean')
     throw new RangeError('Invalid ford preference');
+  const channelStageModel=options.channelStageModel??'fixed';
+  if(channelStageModel!=='fixed'&&channelStageModel!=='bank-limited')
+    throw new RangeError('Invalid channel stage model');
   let channelProfiles: readonly RegionChannelProfile[]=[];
   let candidateCount=0;
   const preferredIds=new Set<string>(),candidateRejections: FordRejection[]=[];
   const plan=buildRegionPassPlan(field,options,{
     maxPreferred:options.preferFords?maxFords:0,
     preferredCandidateIds:(base,candidates)=>{
-      channelProfiles=buildChannelProfiles(base);
+      channelProfiles=channelStageModel==='bank-limited'?
+        buildBankLimitedChannelProfiles(field,base,CHANNEL_STAGE_RISE):buildChannelProfiles(base);
       candidateCount=candidates.length;
       for(const bridge of candidates){
         const result=assessFordCandidate(field,base,bridge,channelProfiles);
@@ -251,7 +259,7 @@ export function buildRegionFordPlan(field: RegionMacroGeography,
     fords.push(ford);
   }
   const surface=Object.freeze({...base,cells:Object.freeze(cells),bridges:Object.freeze(bridges),
-    fords:Object.freeze(fords),channelProfiles});
+    fords:Object.freeze(fords),channelProfiles,channelStageModel});
   return Object.freeze({surface,before:plan.before,afterWaterCrossings:plan.afterBridges,after:plan.after,
     evaluatedCorridorCount:base.bridges.length,eligibleFordCount,rejections:Object.freeze(rejections),
     candidateCount,eligibleCandidateFordCount:preferredIds.size,candidateRejections:Object.freeze(candidateRejections)});
