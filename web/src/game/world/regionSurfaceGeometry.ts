@@ -14,6 +14,8 @@ export const REGION_SURFACE_CELL_SIZE = 40;
 export const DEFAULT_MAX_REGION_SLOPE = .45;
 export interface RegionSurfaceOptions extends HydrologyOptions {
   readonly maxSlope?: number;
+  /** Optional finer preview raster; must divide the macro patch exactly. */
+  readonly cellSize?: 10 | 20 | 40;
 }
 export interface RegionSurfaceCell {
   readonly id: number;
@@ -73,8 +75,11 @@ export function buildRegionSurfaceGeometry(field: RegionMacroGeography,
   if (!Number.isFinite(maxSlope) || maxSlope <= 0) throw new RangeError('Invalid region slope limit');
   const hydrology = buildRegionHydrology(field, options);
   const { bounds } = hydrology;
-  const cellSize = REGION_SURFACE_CELL_SIZE;
+  const cellSize = options.cellSize ?? REGION_SURFACE_CELL_SIZE;
+  if (cellSize !== 10 && cellSize !== 20 && cellSize !== 40)
+    throw new RangeError('Invalid region surface resolution');
   const columns = Math.ceil(bounds.width / cellSize), rows = Math.ceil(bounds.height / cellSize);
+  if (columns * rows > 300_000) throw new RangeError('Region surface cell budget exceeded');
   const macroSize = field.cellSize, stride = field.columns + 1;
   const riverCells = new Uint8Array(columns * rows);
   const vertex = (i: number): Readonly<Point> => Object.freeze({
