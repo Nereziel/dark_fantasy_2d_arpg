@@ -90,7 +90,16 @@ test('default isometric view boots, accepts a pointer and keeps the map controls
   const dialog = page.getByTestId('world-map-dialog');
   await expect(dialog).toBeVisible();
   await assertMapFog(dialog.locator('[data-map-mode="world"]'), 'world');
+  // At zoom 1 the world map spans the actual owning Cartesian area.
+  // Compare that independent projection to the renderer's input extent;
+  // neither the camera view nor hidden generator state supplies the size.
+  const svg = dialog.locator('[data-map-mode="world"] svg');
+  const extent = await svg.getAttribute('data-map-viewport');
+  expect(extent).toMatch(/^0,0,[1-9][0-9]*,[1-9][0-9]*$/);
+  const dimensions = extent!.split(',').slice(2).join(',');
+  await expect(canvas).toHaveAttribute('data-area-bounds', dimensions);
   await dialog.getByTestId('map-zoom-in').click();
+  await expect(canvas).toHaveAttribute('data-area-bounds', dimensions);
   await assertMapFog(dialog.locator('[data-map-mode="world"]'), 'world');
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('world-map-dialog')).toHaveCount(0);
