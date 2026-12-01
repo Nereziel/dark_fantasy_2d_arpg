@@ -11,6 +11,11 @@ export const DEFAULT_RIVER_THRESHOLD = 160000;
 export interface HydrologyOptions {
   readonly riverThreshold?: number;
 }
+/** Explicit sampled drainage lattice. Macro geography retains its own
+ * version and 80-unit contract; a refined diagnostic cannot masquerade as it. */
+export interface RegionDrainageGrid extends Omit<RegionMacroGeography,'cellSize'> {
+  readonly cellSize: 10 | 20 | 40 | 80;
+}
 export interface RegionLake {
   readonly id: number;
   /** Canonical row-major wet vertices in a connected filled depression. */
@@ -60,11 +65,22 @@ export function buildRegionHydrology(field: RegionMacroGeography, options: Hydro
   if (!field || field.version !== REGION_GENERATOR_VERSION || field.cellSize !== MACRO_CELL_SIZE) {
     throw new RangeError('Invalid macro geography');
   }
+  return buildRegionDrainageGrid(field as RegionDrainageGrid, options);
+}
+
+/** Same deterministic D4 priority flood at a bounded explicit resolution.
+ * No live surface classification or replacement of the macro authority. */
+export function buildRegionDrainageGrid(field: RegionDrainageGrid, options: HydrologyOptions = {}): RegionHydrology {
+  if (!field || field.version !== REGION_GENERATOR_VERSION ||
+    (field.cellSize !== 10 && field.cellSize !== 20 && field.cellSize !== 40 && field.cellSize !== 80)) {
+    throw new RangeError('Invalid drainage grid');
+  }
   const salt = deriveRegionStreamSeed(field.seed, 'hydrology');
   const bounds = createZoneNavigation(field.bounds).bounds;
-  const cellSize = MACRO_CELL_SIZE;
+  const cellSize = field.cellSize;
   const columns = Math.ceil(bounds.width / cellSize), rows = Math.ceil(bounds.height / cellSize);
   const stride = columns + 1, n = stride * (rows + 1);
+  if (n > 300_000) throw new RangeError('Region drainage vertex budget exceeded');
   const riverThreshold = options.riverThreshold ?? DEFAULT_RIVER_THRESHOLD;
   if (!Number.isFinite(riverThreshold) || riverThreshold <= 0 ||
     field.columns !== columns || field.rows !== rows ||
