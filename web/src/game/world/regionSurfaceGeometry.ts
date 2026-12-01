@@ -158,6 +158,17 @@ export function buildRegionSurfaceGeometry(field: RegionMacroGeography,
       blocked: lakeId !== -1 || river || steep }));
   }
 
+  const barriers = buildRegionSurfaceBarriers(cells, columns, rows);
+  return Object.freeze({ version: field.version, seed: field.seed, bounds, cellSize, columns, rows, maxSlope,
+    hydrology, rivers: Object.freeze(rivers), cells: Object.freeze(cells),
+    barriers,
+    unrepresentedLakeIds: Object.freeze(hydrology.lakes.filter(lake => !represented[lake.id]).map(lake => lake.id)) });
+}
+
+/** Exact canonical obstacle union of a shared surface mask. Used both by
+ * untouched preview terrain and explicitly recorded terrain crossings. */
+export function buildRegionSurfaceBarriers(cells: readonly RegionSurfaceCell[],
+  columns: number, rows: number): readonly Readonly<Obstacle>[] {
   // Exact union of the shared mask, using horizontal runs merged only when
   // the next row has the identical span. No hidden obstacle expansion.
   const barriers: Obstacle[] = [];
@@ -184,10 +195,7 @@ export function buildRegionSurfaceGeometry(field: RegionMacroGeography,
     }
     previous = current;
   }
-  return Object.freeze({ version: field.version, seed: field.seed, bounds, cellSize, columns, rows, maxSlope,
-    hydrology, rivers: Object.freeze(rivers), cells: Object.freeze(cells),
-    barriers: Object.freeze(barriers.map(rect => Object.freeze(rect))),
-    unrepresentedLakeIds: Object.freeze(hydrology.lakes.filter(lake => !represented[lake.id]).map(lake => lake.id)) });
+  return Object.freeze(barriers.map(rect => Object.freeze(rect)));
 }
 
 /** Read the same spatial cell used to construct barriers, with half-open
