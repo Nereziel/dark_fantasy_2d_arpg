@@ -1,6 +1,6 @@
 import { openCharacterCreation, enterWorld, continueGame, saveFromMenu, openGuideFromMenu, returnToMenu, openSystemMenu } from './character-menu';
 import { errors, expect, test, type Locator, type Page } from '@playwright/test';
-import { projectIsometric, unprojectIsometric } from '../../src/game/phaser/isometricProjection';
+import { sampleIsometricInput } from '../support/isometricInputGeometry';
 import { campMovementTarget, mapMarkerPoint } from './iso-input';
 import {
   GRAVEYARD_SURVEY_WAYPOINTS, GRAVEYARD_SAMPLE_MS, GRAVEYARD_OBSERVATION_MS,
@@ -25,41 +25,9 @@ async function savePausedAndReload(page: Page): Promise<void> {
 async function exposedIsometricClick(canvas: Locator, goal: { x: number; y: number }, timeout = 1500) {
   await expect(canvas).toHaveAttribute('data-renderer', 'isometric-preview', { timeout });
   await expect(canvas).toHaveAttribute('data-camera-origin', /^-?[0-9.]+,-?[0-9.]+$/, { timeout });
-  const originText = await canvas.getAttribute('data-projection-origin');
-  const [ox, oy] = (originText ?? '').split(',').map(Number);
-  if (!originText || !Number.isFinite(ox) || !Number.isFinite(oy)) throw new Error('Missing isometric projection origin');
-  const origin = { x: ox!, y: oy! };
-  const desired = projectIsometric(goal, 0, origin);
-  const click = await canvas.evaluate((node, { desired, origin }) => {
-    const element = node as HTMLCanvasElement;
-    const rect = element.getBoundingClientRect();
-    const [sx, sy] = (element.dataset.cameraViewOrigin ?? element.dataset.cameraOrigin ?? '').split(',').map(Number);
-    const zoom = Number(element.dataset.cameraZoom ?? 1);
-    if (!Number.isFinite(zoom) || zoom <= 0 || !Number.isFinite(sx) || !Number.isFinite(sy) || !element.width || !element.height
-      || rect.width <= 0 || rect.height <= 0) return null;
-    const desiredX = rect.left + (desired.x - sx!) * zoom * rect.width / element.width;
-    const desiredY = rect.top + (desired.y - sy!) * zoom * rect.height / element.height;
-    let best: { x: number; y: number; projectedX: number; projectedY: number; score: number } | null = null;
-    const consider = (x: number, y: number) => {
-      if (x < rect.left + 12 || x > rect.right - 12 || y < rect.top + 12 || y > rect.bottom - 12
-        || document.elementFromPoint(x, y) !== element) return;
-      const projectedX = sx! + (x - rect.left) * element.width / rect.width / zoom;
-      const projectedY = sy! + (y - rect.top) * element.height / rect.height / zoom;
-      // Exclude the empty corners outside the projected wilderness diamond.
-      const px = projectedX - origin.x, py = projectedY - origin.y;
-      const wx = py + px / 2, wy = py - px / 2;
-      if (wx < 0 || wx >= 2200 || wy < 0 || wy >= 1400) return;
-      const score = Math.hypot(x - desiredX, y - desiredY);
-      if (!best || score < best.score) best = { x, y, projectedX, projectedY, score };
-    };
-    consider(desiredX, desiredY);
-    for (let y = rect.top + 16; y <= rect.bottom - 12; y += 24)
-      for (let x = rect.left + 16; x <= rect.right - 12; x += 24) consider(x, y);
-    return best as { x: number; y: number; projectedX: number; projectedY: number; score: number } | null;
-  }, { desired, origin });
+  const { click } = await canvas.evaluate(sampleIsometricInput, goal);
   if (!click) throw new Error('No exposed isometric world canvas for ' + goal.x + ',' + goal.y);
-  const world = unprojectIsometric({ x: click.projectedX, y: click.projectedY }, 0, origin);
-  return { x: click.x, y: click.y, worldX: world.x, worldY: world.y };
+  return click;
 }
 
 /** Uses only ordinary user-visible controls on the production Vite build.
@@ -234,10 +202,13 @@ async function walkToCorruptionSite(page: Page, timeoutMs: number): Promise<void
     // If the path is pinned against an obstacle, make a real short sideways
     // world click, then retry the authored region search. No simulation
     // teleport, hidden map marker or obstacle lookup is involved.
-    const target = stalled >= 2
-      ? { x: Math.max(100, Math.min(2080, x + (waypointIndex % 2 ? -90 : 115))),
-        y: y < 570 ? Math.min(1200, y + 270) : Math.max(120, y - 230) }
-      : waypoints[waypointIndex]!;
+    let target: { x: number; y: number } = waypoints[waypointIndex]!;
+    if (stalled >= 2) {
+      const { bounds } = await canvas.evaluate(sampleIsometricInput, null);
+      // Retain the original exterior safety margins, relative to its extent.
+      target = { x: Math.max(100, Math.min(bounds.width - 120, x + (waypointIndex % 2 ? -90 : 115))),
+        y: y < 570 ? Math.min(bounds.height - 200, y + 270) : Math.max(120, y - 230) };
+    }
     const waypoint = target;
     const click = await exposedIsometricClick(canvas, waypoint);
     await page.mouse.click(click.x, click.y, { button: 'middle' });
@@ -540,9 +511,10 @@ async function walkToStoryEvidence(page: Page, timeoutMs: number): Promise<void>
         const radius = knownEvidence
           ? Math.min(200, 55 + 35 * Math.floor(turn / 4))
           : Math.min(360, 110 + 45 * Math.floor(turn / 4));
+        const { bounds } = await canvas.evaluate(sampleIsometricInput, null);
         waypoint = {
-          x: Math.max(120, Math.min(2080, destination.x + Math.cos(angle) * radius)),
-          y: Math.max(140, Math.min(1250, destination.y + Math.sin(angle) * radius))
+          x: Math.max(120, Math.min(bounds.width - 120, destination.x + Math.cos(angle) * radius)),
+          y: Math.max(140, Math.min(bounds.height - 150, destination.y + Math.sin(angle) * radius))
         };
       }
     }

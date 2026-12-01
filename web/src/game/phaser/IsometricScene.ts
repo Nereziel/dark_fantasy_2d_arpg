@@ -171,6 +171,7 @@ export class IsometricScene extends Phaser.Scene {
       if (this.game.canvas) {
         delete this.game.canvas.dataset.renderer;
         delete this.game.canvas.dataset.projectionOrigin;
+        delete this.game.canvas.dataset.areaBounds;
         delete this.game.canvas.dataset.renderZone;
         delete this.game.canvas.dataset.cameraOrigin;
         delete this.game.canvas.dataset.cameraZoom;
@@ -207,6 +208,9 @@ export class IsometricScene extends Phaser.Scene {
     this.ground.rebuild(layout, ORIGIN);
     this.obstacles = obstacles;
     this.navigation = navigation;
+    // Presentation-only diagnostic for input tooling. The navigation instance
+    // remains the authority; DOM attributes never feed back into gameplay.
+    this.game.canvas.dataset.areaBounds = navigation.bounds.width + ',' + navigation.bounds.height;
     // The highest legal local painter key is at the far area corner.
     // Reserve a full unit above it (including local impact offsets).
     const maxPainterDepth = isometricDepth({ x: layout.width, y: layout.height });
