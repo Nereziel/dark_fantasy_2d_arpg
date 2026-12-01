@@ -7,7 +7,7 @@ import { sampleMacroGeography, type RegionMacroGeography } from './macroGeograph
 import type { RegionBridgeCrossing } from './regionBridgeCrossings';
 import { buildRegionPassPlan, type RegionPassOptions, type RegionPassSurface,
   type RegionPassCell } from './regionPassCrossings';
-import type { RegionRiverReach, RegionSurfaceCell } from './regionSurfaceGeometry';
+import type { RegionRiverReach, RegionSurfaceCell, RegionSurfaceGeometry } from './regionSurfaceGeometry';
 import type { RegionSurfaceConnectivity } from './regionSurfaceConnectivity';
 
 /** Working stage above the dry-channel drainage surface. Not calibrated
@@ -55,6 +55,8 @@ export interface RegionFordSurface extends RegionPassSurface {
 }
 export interface RegionFordOptions extends RegionPassOptions {
   readonly maxFords?: number;
+  /** Opt in to selecting admissible shallow corridors before bridge fallback. */
+  readonly preferFords?: boolean;
 }
 export type FordRejectionReason = 'missing-channel'|'stage'|'width-or-flow'|'unsupported-bank'|'grade-or-water'|'depth'|'wet-approach'|'coverage';
 export interface FordRejection {
@@ -69,6 +71,10 @@ export interface RegionFordPlan {
   readonly evaluatedCorridorCount: number;
   readonly eligibleFordCount: number;
   readonly rejections: readonly FordRejection[];
+  /** All geometrically eligible water corridors, before selection. */
+  readonly candidateCount: number;
+  readonly eligibleCandidateFordCount: number;
+  readonly candidateRejections: readonly FordRejection[];
 }
 
 function projection(profile: RegionChannelProfile,point: Readonly<Point>): number {
@@ -137,74 +143,116 @@ function supportedBanks(field: RegionMacroGeography,profile: RegionChannelProfil
   return true;
 }
 
-/** Classify already validated, explicit river corridors. Fords substitute
- * for bridges only if all touched channel profiles pass the conservative
- * depth, bank, flow and grade policy. Keep the exact existing barrier union
- * and component results. No inference from width alone, no lake exemptions,
- * no extra openings. A rejected ford remains a bridge.
+function buildChannelProfiles(base: RegionSurfaceGeometry): readonly RegionChannelProfile[] {
+  return Object.freeze(base.rivers.filter(reach=>reach.kind==='channel')
+    .map((reach: RegionRiverReach)=>Object.freeze({riverFrom:reach.from,riverTo:reach.to,
+      start:reach.start,end:reach.end,width:reach.width,flow:reach.flow,
+      stageStart:base.hydrology.surface[reach.from]!+CHANNEL_STAGE_RISE,
+      stageEnd:base.hydrology.surface[reach.to]!+CHANNEL_STAGE_RISE})));
+}
+
+interface FordAssessmentSurface extends RegionSurfaceGeometry {
+  readonly cells: readonly RegionPassCell[];
+}
+type FordAssessment = {readonly ford: RegionFordCrossing; readonly reason?: never}
+  | {readonly ford?: never; readonly reason: FordRejectionReason};
+
+/** Same conservative policy before selection and after pass grading. Candidate
+ * geometry is supplied only by the shared water corridor builder. */
+function assessFordCandidate(field: RegionMacroGeography,base: FordAssessmentSurface,
+  bridge: RegionBridgeCrossing,channelProfiles: readonly RegionChannelProfile[]): FordAssessment {
+  const relevant=channelProfiles.filter(profile=>touches(bridge.footprint,profile));
+  const own=relevant.some(p=>p.riverFrom===bridge.riverFrom&&p.riverTo===bridge.riverTo);
+  const footprint=bridge.footprint,s=base.cellSize,limit=Math.min(base.maxSlope,MAX_FORD_GRADE);
+  let reason: FordRejectionReason|null=!own?'missing-channel':
+    relevant.some(p=>p.stageStart<p.stageEnd)?'stage':
+    relevant.some(p=>p.width>MAX_FORD_WIDTH||p.flow/base.hydrology.riverThreshold>MAX_FORD_FLOW_RATIO)?'width-or-flow':
+    relevant.some(p=>!supportedBanks(field,p,footprint))?'unsupported-bank':null;
+  let maxDepth=0,maxGrade=0;
+  const cellDepths: FordCellDepth[]=[];
+  const opened=new Set(bridge.openedCellIds);
+  if(!reason)for(let y=footprint.y;y<footprint.y+footprint.height;y+=s)
+    for(let x=footprint.x;x<footprint.x+footprint.width;x+=s){
+    const cell=base.cells[Math.floor(y/s)*base.columns+Math.floor(x/s)]!;
+    maxGrade=Math.max(maxGrade,cell.maxSlope);
+    if(cell.passId||cell.lakeId!==-1||cell.steep||cell.maxSlope>limit||
+      (cell.river&&!opened.has(cell.id))){reason??='grade-or-water';continue;}
+    // Dry approaches must also remain above the projected stage of
+    // every relevant reach. This deliberately rejects marginal banks.
+    let depth=0,covered=false;
+    for(const p of relevant){
+      if(touches(cell,p))covered=true;
+      depth=Math.max(depth,upperDepth(field,p,cell));
+    }
+    if(opened.has(cell.id)){
+      if(!covered||!cell.river){reason??='coverage';continue;}
+      if(depth>MAX_FORD_DEPTH){reason??='depth';continue;}
+      cellDepths.push(Object.freeze({cellId:cell.id,maxDepth:depth}));
+      maxDepth=Math.max(maxDepth,depth);
+    }else if(depth>1e-9)reason??='wet-approach';
+    }
+  if(cellDepths.length!==opened.size||!(maxDepth>0))reason??='coverage';
+  if(reason)return {reason};
+  return {ford:Object.freeze({...bridge,id:bridge.id.replace(/^bridge\//,'ford/'),kind:'ford' as const,
+    maxDepth,maxGrade,cellDepths:Object.freeze(cellDepths)})};
+}
+
+/** Assess every geometrically eligible candidate, not just selected bridges.
+ * With preferFords, spend the ford preference budget first, then use the
+ * original bridge ordering. The shared planner still validates every opening;
+ * maxBridges remains the total corridor cap. Recheck selected fords against
+ * the final graded surface and keep its exact obstacle union.
  */
 export function buildRegionFordPlan(field: RegionMacroGeography,
   options: RegionFordOptions = {}): RegionFordPlan {
   const maxFords=options.maxFords??8;
   if(!Number.isSafeInteger(maxFords)||maxFords<0||maxFords>MAX_FORDS)
     throw new RangeError('Invalid region ford budget');
-  const plan=buildRegionPassPlan(field,options),base=plan.surface;
-  const channelProfiles: RegionChannelProfile[]=base.rivers.filter(reach=>reach.kind==='channel')
-    .map((reach: RegionRiverReach)=>Object.freeze({riverFrom:reach.from,riverTo:reach.to,
-      start:reach.start,end:reach.end,width:reach.width,flow:reach.flow,
-      stageStart:base.hydrology.surface[reach.from]!+CHANNEL_STAGE_RISE,
-      stageEnd:base.hydrology.surface[reach.to]!+CHANNEL_STAGE_RISE}));
+  if(options.preferFords!==undefined&&typeof options.preferFords!=='boolean')
+    throw new RangeError('Invalid ford preference');
+  let channelProfiles: readonly RegionChannelProfile[]=[];
+  let candidateCount=0;
+  const preferredIds=new Set<string>(),candidateRejections: FordRejection[]=[];
+  const plan=buildRegionPassPlan(field,options,{
+    maxPreferred:options.preferFords?maxFords:0,
+    preferredCandidateIds:(base,candidates)=>{
+      channelProfiles=buildChannelProfiles(base);
+      candidateCount=candidates.length;
+      for(const bridge of candidates){
+        const result=assessFordCandidate(field,base,bridge,channelProfiles);
+        if(result.ford)preferredIds.add(bridge.id);
+        else candidateRejections.push(Object.freeze({bridgeId:bridge.id,reason:result.reason}));
+      }
+      return preferredIds;
+    }
+  }),base=plan.surface;
   const cells: RegionFordCell[]=[...base.cells],fords: RegionFordCrossing[]=[],bridges: RegionBridgeCrossing[]=[];
   const nav=createZoneNavigation(base.bounds,base.barriers);
   const rejections: FordRejection[]=[];
   let eligibleFordCount=0;
   for(const bridge of base.bridges){
-    const relevant=channelProfiles.filter(profile=>touches(bridge.footprint,profile));
-    const own=relevant.some(p=>p.riverFrom===bridge.riverFrom&&p.riverTo===bridge.riverTo);
-    const footprint=bridge.footprint,s=base.cellSize,limit=Math.min(base.maxSlope,MAX_FORD_GRADE);
-    let reason: FordRejectionReason|null=!own?'missing-channel':
-      relevant.some(p=>p.stageStart<p.stageEnd)?'stage':
-      relevant.some(p=>p.width>MAX_FORD_WIDTH||p.flow/base.hydrology.riverThreshold>MAX_FORD_FLOW_RATIO)?'width-or-flow':
-      relevant.some(p=>!supportedBanks(field,p,footprint))?'unsupported-bank':null;
-    let maxDepth=0,maxGrade=0;
-    const cellDepths: FordCellDepth[]=[];
-    const opened=new Set(bridge.openedCellIds);
-    if(!reason)for(let y=footprint.y;y<footprint.y+footprint.height;y+=s)
-      for(let x=footprint.x;x<footprint.x+footprint.width;x+=s){
-        const cell=base.cells[Math.floor(y/s)*base.columns+Math.floor(x/s)]!;
-        maxGrade=Math.max(maxGrade,cell.maxSlope);
-        if(cell.passId||cell.lakeId!==-1||cell.steep||cell.maxSlope>limit||
-          (cell.river&&!opened.has(cell.id))){reason??='grade-or-water';continue;}
-        // Dry approaches must also remain above the projected stage of
-        // every relevant reach. This deliberately rejects marginal banks.
-        let depth=0,covered=false;
-        for(const p of relevant){
-          if(touches(cell,p))covered=true;
-          depth=Math.max(depth,upperDepth(field,p,cell));
-        }
-        if(opened.has(cell.id)){
-          if(!covered||cell.bridgeId!==bridge.id){reason??='coverage';continue;}
-          if(depth>MAX_FORD_DEPTH){reason??='depth';continue;}
-          cellDepths.push(Object.freeze({cellId:cell.id,maxDepth:depth}));
-          maxDepth=Math.max(maxDepth,depth);
-        }else if(depth>1e-9)reason??='wet-approach';
-      }
-    if(cellDepths.length!==opened.size||!(maxDepth>0))reason??='coverage';
-    if(reason){rejections.push(Object.freeze({bridgeId:bridge.id,reason}));bridges.push(bridge);continue;}
+    const result=assessFordCandidate(field,base,bridge,channelProfiles);
+    if(Boolean(result.ford)!==preferredIds.has(bridge.id))
+      throw Error('Ford assessment changed after corridor selection: '+bridge.id);
+    if(!result.ford){
+      rejections.push(Object.freeze({bridgeId:bridge.id,reason:result.reason}));bridges.push(bridge);continue;
+    }
     eligibleFordCount++;
     if(fords.length>=maxFords){bridges.push(bridge);continue;}
-    const ford=Object.freeze({...bridge,id:bridge.id.replace(/^bridge\//,'ford/'),kind:'ford' as const,
-      maxDepth,maxGrade,cellDepths:Object.freeze(cellDepths)});
+    const ford=result.ford;
     for(const id of ford.openedCellIds){
-      const {bridgeId: _bridgeId,...cell}=cells[id]!;
+      const {bridgeId,...cell}=cells[id]!;
+      if(bridgeId!==bridge.id||cell.blocked||cell.passId)
+        throw Error('Invalid ford opening owner: '+id);
       cells[id]=Object.freeze({...cell,fordId:ford.id});
     }
     if(!nav.movementSegmentClear(ford.start,ford.end,base.barriers,ACTOR_RADIUS))
-      throw Error('Ford lost verified actor clearance: '+ford.id);
+      throw new Error('Ford lost verified actor clearance: '+ford.id);
     fords.push(ford);
   }
   const surface=Object.freeze({...base,cells:Object.freeze(cells),bridges:Object.freeze(bridges),
-    fords:Object.freeze(fords),channelProfiles:Object.freeze(channelProfiles)});
+    fords:Object.freeze(fords),channelProfiles});
   return Object.freeze({surface,before:plan.before,afterWaterCrossings:plan.afterBridges,after:plan.after,
-    evaluatedCorridorCount:base.bridges.length,eligibleFordCount,rejections:Object.freeze(rejections)});
+    evaluatedCorridorCount:base.bridges.length,eligibleFordCount,rejections:Object.freeze(rejections),
+    candidateCount,eligibleCandidateFordCount:preferredIds.size,candidateRejections:Object.freeze(candidateRejections)});
 }
