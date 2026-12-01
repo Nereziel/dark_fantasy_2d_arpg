@@ -71,6 +71,13 @@ describe('#208 regional world-record storage', () => {
     const record = createWorldRecord(progress, hero);
     expect(record?.format).toBe(1);
     expect(record).toEqual(raw());
+    // Report the actual fixture budget to CI; retain the strict storage cap.
+    console.log('[regional-storage] ' + JSON.stringify({
+      cells: progress.mapDiscovery.revealedCells.length, chunks: index.chunks.length,
+      landmarks: progress.mapDiscovery.discoveredLandmarkIds.length,
+      facts: progress.worldFacts.entries.length, recordChars: JSON.stringify(record).length,
+      cap: 120000
+    }));
     expect(JSON.stringify(record).length).toBeLessThan(120000);
     const decoded = readWorldRecord(record, hero);
     expect(decoded).toEqual(progress);
