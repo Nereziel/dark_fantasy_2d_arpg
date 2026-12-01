@@ -5,7 +5,7 @@ import type { Point } from '../core/types';
 import { ACTOR_RADIUS, createZoneNavigation } from './navigation';
 import { sampleMacroGeography, type RegionMacroGeography } from './macroGeography';
 import { buildRegionBridgePlan, type RegionBridgeOptions, type RegionBridgeSurface,
-  type RegionBridgeCell } from './regionBridgeCrossings';
+  type RegionBridgeCell, type RegionBridgeSelectionPolicy } from './regionBridgeCrossings';
 import { buildRegionSurfaceBarriers } from './regionSurfaceGeometry';
 import { analyzeRegionSurfaceConnectivity, type RegionSurfaceConnectivity } from './regionSurfaceConnectivity';
 
@@ -90,11 +90,11 @@ export function sampleMountainPassElevation(pass: RegionMountainPass,
  * This is preview grading, not recomputed drainage or final road routing.
  */
 export function buildRegionPassPlan(field: RegionMacroGeography,
-  options: RegionPassOptions = {}): RegionPassPlan {
+  options: RegionPassOptions = {}, selection?: RegionBridgeSelectionPolicy): RegionPassPlan {
   const maxPasses=options.maxPasses??8;
   if(!Number.isSafeInteger(maxPasses)||maxPasses<0||maxPasses>MAX_PASSES)
     throw new RangeError('Invalid mountain pass budget');
-  const bridges=buildRegionBridgePlan(field,options);
+  const bridges=buildRegionBridgePlan(field,options,selection);
   const base=bridges.surface, before=bridges.after;
   const {bounds,cellSize:s,columns,rows}=base;
   const center=(id: number): Point=>{
