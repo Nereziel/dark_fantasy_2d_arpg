@@ -46,6 +46,7 @@
   import QuestJournal from './ui/QuestJournal.svelte';
   import MapQuestLog from './ui/MapQuestLog.svelte';
   import { journalEntries, trackedQuest } from './game/ui/questTracking';
+  import { panMapCenter } from './game/world/mapDiscovery';
   import NearbyLootPanel from './ui/NearbyLootPanel.svelte';
   import WorldMapCanvas from './ui/WorldMapCanvas.svelte';
   import WorldEventPanel from './ui/WorldEventPanel.svelte';
@@ -507,17 +508,9 @@
     mapZoom = Number(Math.max(1, Math.min(4, mapZoom * multiplier)).toFixed(2));
   }
   function panMap(dx: number, dy: number): void {
-    if (!mapOpen || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
-    const viewport = fullProjection?.viewport;
-    if (!viewport) return;
-    const center = mapCenter ?? {
-      x: viewport.x + viewport.width / 2,
-      y: viewport.y + viewport.height / 2
-    };
-    mapCenter = {
-      x: Math.max(viewport.width / 2, Math.min(2200 - viewport.width / 2, center.x + dx)),
-      y: Math.max(viewport.height / 2, Math.min(1400 - viewport.height / 2, center.y + dy))
-    };
+    if (!mapOpen || !fullProjection) return;
+    const center = panMapCenter(fullProjection, dx, dy);
+    if (center) mapCenter = center;
   }
   function centerMapOnPlayer(): void {
     if (!mapOpen) return;
