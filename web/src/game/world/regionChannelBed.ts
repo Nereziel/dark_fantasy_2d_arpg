@@ -2,7 +2,7 @@
 // The resulting height lattice is a candidate, NOT a new water/collision authority.
 // No live activation, automatic ford authorization, or calibrated erosion model.
 import { sampleMacroGeography, type RegionMacroGeography } from './macroGeography';
-import { buildRegionDrainageGrid, type RegionDrainageGrid } from './regionHydrology';
+import { buildRegionDrainageGrid, type RegionDrainageGrid, type RegionRiverEdge } from './regionHydrology';
 import { buildRegionPassPlan, sampleMountainPassElevation, type RegionPassOptions,
   type RegionPassSurface } from './regionPassCrossings';
 import type { RegionRiverReach, RegionSurfaceCell } from './regionSurfaceGeometry';
@@ -14,6 +14,9 @@ export interface RegionChannelBedOptions extends RegionPassOptions {
   readonly bedCellSize?: 10|20|40;
 }
 export interface RegionChannelBedAudit {
+  readonly proposedCutVertexCount: number;
+  readonly drainageLimitedVertexCount: number;
+  readonly protectedFineLakeVertexCount: number;
   readonly cutVertexCount: number;
   readonly changedCellCount: number;
   readonly maxCut: number;
@@ -21,6 +24,7 @@ export interface RegionChannelBedAudit {
   readonly excavatedVolume: number;
   readonly newlySteepCellCount: number;
   readonly changedDownstreamVertexCount: number;
+  readonly changedWetDepthVertexCount: number;
   readonly newlyWetVertexCount: number;
   readonly newlyWetOutsideRiverVertexCount: number;
   readonly newlyWetProtectedVertexCount: number;
@@ -54,7 +58,10 @@ function touches(c: RegionSurfaceCell,r: RegionRiverReach): boolean {
  * interpolation. Preserve world boundary vertices, potential lake patches,
  * inlet/outlet masks, steep cells and every existing crossing reservation.
  * Radial smoothstep tapers a bounded flow-scaled cut; overlapping reaches
- * take the maximum cut, not the sum. The lattice is continuous bilinear
+ * take the maximum cut, not the sum. Protect fine-lattice lakes and their
+ * incident cells. Limit each proposed cut in downstream-first order to the
+ * original drainage path's adjusted escape height, preventing new pits on
+ * originally dry vertices. The lattice is continuous bilinear
  * terrain, not independent trench meshes. Re-run drainage on both lattices
  * at identical resolution and moisture; report, rather than hide, changes.
  */
@@ -125,6 +132,22 @@ export function buildRegionChannelBedPlan(field: RegionMacroGeography,
     if(allowed)eligible[id]=1;
   }
 
+  const nativeGrid: RegionDrainageGrid=Object.freeze({version:field.version,seed:field.seed,bounds,
+    cellSize:s,columns,rows,elevation:Object.freeze(elevation),moisture:Object.freeze(moisture)});
+  const h0=buildRegionDrainageGrid(nativeGrid,{riverThreshold:hydrology.riverThreshold});
+  const wet=new Uint8Array(n),fineLakeGuard=new Uint8Array(n);
+  for(let id=0;id<n;id++){
+    if(h0.surface[id]!<=elevation[id]!)continue;
+    wet[id]=1;
+    const col=id%stride,row=Math.floor(id/stride);
+    // Preserve all vertices of every bilinear cell incident to an existing
+    // wet vertex, including its dry spill/shore neighbours.
+    for(let y=Math.max(0,row-1);y<=Math.min(rows,row+1);y++)
+      for(let x=Math.max(0,col-1);x<=Math.min(columns,col+1);x++){
+        const v=y*stride+x;eligible[v]=0;nearProtected[v]=1;fineLakeGuard[v]=1;
+      }
+  }
+  const protectedFineLakeVertexCount=fineLakeGuard.reduce((a,b)=>a+b,0);
   const cuts=new Float64Array(n);
   for(const r of surface.rivers){
     if(r.kind!=='channel')continue;
@@ -142,17 +165,38 @@ export function buildRegionChannelBedPlan(field: RegionMacroGeography,
       cuts[id]=Math.max(cuts[id]!,Math.min(elevation[id]!,depth*t*t*(3-2*t)));
     }
   }
-  const bed=[...elevation],cutVertexIds: number[]=[];
+  // The old priority-flood graph is acyclic and every vertex reaches an
+  // open outlet. Visit downstream before upstream, using cardinal reverse
+  // edges rather than allocating another graph. On dry vertices, the bed
+  // must be at least the adjusted dry downstream height (or the original
+  // wet downstream escape level). This retains a non-uphill escape path.
+  const bed=[...elevation],queue=[...h0.outlets];
+  let proposedCutVertexCount=0,drainageLimitedVertexCount=0;
+  for(let head=0;head<queue.length;head++){
+    const id=queue[head]!,to=h0.downstream[id]!;
+    if(cuts[id]!>EPS){
+      proposedCutVertexCount++;
+      const target=elevation[id]!-cuts[id]!;
+      const floor=to<0?elevation[id]!:wet[to]?h0.surface[to]!:bed[to]!;
+      const adjusted=Math.min(elevation[id]!,Math.max(target,floor));
+      if(adjusted-target>EPS)drainageLimitedVertexCount++;
+      if(elevation[id]!-adjusted>EPS)bed[id]=adjusted;
+    }
+    const col=id%stride,row=Math.floor(id/stride);
+    for(const from of [col>0?id-1:-1,col<columns?id+1:-1,row>0?id-stride:-1,row<rows?id+stride:-1])
+      if(from>=0&&h0.downstream[from]===id)queue.push(from);
+  }
+  if(queue.length!==n)throw Error('Incomplete downstream-first bed projection');
+  const cutVertexIds: number[]=[];
   let maxCut=0,excavatedVolume=0;
   for(let id=0;id<n;id++){
-    if(cuts[id]!<=EPS)continue;
-    bed[id]=elevation[id]!-cuts[id]!;cutVertexIds.push(id);
+    const cut=elevation[id]!-bed[id]!;
+    if(cut<=EPS)continue;
+    cutVertexIds.push(id);
     const col=id%stride,row=Math.floor(id/stride);
     const area=(vx(col+1)-vx(col-1))*(vy(row+1)-vy(row-1))/4;
-    excavatedVolume+=cuts[id]!*area;maxCut=Math.max(maxCut,cuts[id]!);
+    excavatedVolume+=cut*area;maxCut=Math.max(maxCut,cut);
   }
-  const nativeGrid: RegionDrainageGrid=Object.freeze({version:field.version,seed:field.seed,bounds,
-    cellSize:s,columns,rows,elevation:Object.freeze(elevation),moisture:Object.freeze(moisture)});
   const bedGrid: RegionDrainageGrid=Object.freeze({...nativeGrid,elevation:Object.freeze(bed)});
   let changedCellCount=0,newlySteepCellCount=0;
   const slope=(z: readonly number[],id: number,w: number,h: number): number=>
@@ -167,13 +211,13 @@ export function buildRegionChannelBedPlan(field: RegionMacroGeography,
     const w=vx(col+1)-vx(col),h=vy(row+1)-vy(row);
     if(slope(elevation,id,w,h)<=surface.maxSlope&&slope(bed,id,w,h)>surface.maxSlope)newlySteepCellCount++;
   }
-  const h0=buildRegionDrainageGrid(nativeGrid,{riverThreshold:hydrology.riverThreshold});
   const h1=cutVertexIds.length?buildRegionDrainageGrid(bedGrid,{riverThreshold:hydrology.riverThreshold}):h0;
-  let changedDownstreamVertexCount=0,newlyWetVertexCount=0,newlyWetOutsideRiverVertexCount=0;
+  let changedDownstreamVertexCount=0,changedWetDepthVertexCount=0,newlyWetVertexCount=0,newlyWetOutsideRiverVertexCount=0;
   let newlyWetProtectedVertexCount=0,newlyDryVertexCount=0;
   for(let id=0;id<n;id++){
     if(h0.downstream[id]!==h1.downstream[id])changedDownstreamVertexCount++;
     const a=h0.surface[id]!-elevation[id]!,b=h1.surface[id]!-bed[id]!;
+    if(Math.abs(a-b)>EPS)changedWetDepthVertexCount++;
     if(a<=EPS&&b>EPS){
       newlyWetVertexCount++;
       if(!nearRiver[id])newlyWetOutsideRiverVertexCount++;
@@ -181,12 +225,13 @@ export function buildRegionChannelBedPlan(field: RegionMacroGeography,
     }
     if(a>EPS&&b<=EPS)newlyDryVertexCount++;
   }
-  const key=(e: RegionRiverReach|typeof h0.rivers[number])=>e.from+'/'+e.to+'/'+e.kind;
+  const key=(e: RegionRiverEdge)=>e.from+'/'+e.to+'/'+e.kind;
   const oldEdges=new Set(h0.rivers.map(key)),newEdges=new Set(h1.rivers.map(key));
   const addedRiverEdgeCount=[...newEdges].filter(e=>!oldEdges.has(e)).length;
   const removedRiverEdgeCount=[...oldEdges].filter(e=>!newEdges.has(e)).length;
-  const audit=Object.freeze({cutVertexCount:cutVertexIds.length,changedCellCount,maxCut,excavatedVolume,
-    newlySteepCellCount,changedDownstreamVertexCount,newlyWetVertexCount,newlyWetOutsideRiverVertexCount,
+  const audit=Object.freeze({proposedCutVertexCount,drainageLimitedVertexCount,protectedFineLakeVertexCount,
+    cutVertexCount:cutVertexIds.length,changedCellCount,maxCut,excavatedVolume,
+    newlySteepCellCount,changedDownstreamVertexCount,changedWetDepthVertexCount,newlyWetVertexCount,newlyWetOutsideRiverVertexCount,
     newlyWetProtectedVertexCount,newlyDryVertexCount,addedRiverEdgeCount,removedRiverEdgeCount,
     originalLakeCount:h0.lakes.length,replayLakeCount:h1.lakes.length,
     totalRunoff:h0.localRunoff.reduce((a,b)=>a+b,0),
