@@ -30,6 +30,22 @@ test('discovered terrain and soil roads render without exposing hidden POI', asy
 
   await dialog.getByTestId('map-center').click();
   await expect(map.locator('svg')).toHaveAttribute('data-map-viewport', /^0,[0-9]+,1100,700$/);
+  // Focusing a hero near the west boundary clamps the displayed centre
+  // to the viewport half-width. The next arrow must start from that
+  // displayed centre, not the raw player coordinate left of it.
+  const svg = map.locator('svg');
+  const westEdge = await svg.getAttribute('data-map-viewport');
+  expect(westEdge).toMatch(/^0,[0-9]+,1100,700$/);
+  const playerBeforePan = await page.locator('.game-screen').evaluate(node => ({
+    x: node.getAttribute('data-player-x'), y: node.getAttribute('data-player-y')
+  }));
+  await page.keyboard.press('ArrowRight');
+  await expect(svg).toHaveAttribute('data-map-viewport', westEdge!.replace(/^0,/, '130,'));
+  await page.keyboard.press('ArrowLeft');
+  await expect(svg).toHaveAttribute('data-map-viewport', westEdge!);
+  expect(await page.locator('.game-screen').evaluate(node => ({
+    x: node.getAttribute('data-player-x'), y: node.getAttribute('data-player-y')
+  }))).toEqual(playerBeforePan);
   await dialog.getByTestId('map-reset').click();
   await expect(map).toHaveAttribute('data-map-zoom', '1.00');
   await expect(map.locator('svg')).toHaveAttribute('data-map-viewport', '0,0,2200,1400');
