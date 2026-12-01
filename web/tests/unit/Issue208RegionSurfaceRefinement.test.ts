@@ -28,7 +28,7 @@ function checkAgainstNavigation(geometry: RegionSurfaceGeometry, sampleSize: 10|
     return {x:x+Math.min(sampleSize,geometry.bounds.width-x)/2,
       y:y+Math.min(sampleSize,geometry.bounds.height-y)/2};
   });
-  const expected = centers.map(p=>nav.canOccupy(p,radius)?-2:-1);
+  const expected: number[] = centers.map(p=>nav.canOccupy(p,radius)?-2:-1);
   const sizes: number[] = [];
   for(let i=0;i<expected.length;i++){
     if(expected[i]!==-2)continue;
@@ -131,6 +131,37 @@ describe('#208 WG2c2 refined surface and actor clearance',()=>{
     checkAgainstNavigation(real,20,ACTOR_RADIUS);
     checkAgainstNavigation(real,40,ACTOR_RADIUS);
   });
+
+  it('allows exact tangency in a corridor matching the actor width',()=>{
+    const geometry=mask(120,100,(_x,y)=>y<30||y>=60);
+    const exact=analyzeRegionSurfaceConnectivity(geometry,{sampleSize:10,radius:15});
+    expect(exact.walkableSampleCount).toBe(10);
+    expect(exact.components).toHaveLength(1);
+    checkAgainstNavigation(geometry,10,15);
+  });
+
+  it('replays a bounded representative region refinement pilot with unchanged hydrology',()=>{
+    for(const seed of [0,42,Math.imul(1,0x9e3779b9)>>>0]){
+      const field=buildRegionMacroGeography(seed);
+      let previous: RegionSurfaceGeometry|undefined;
+      const metrics=[];
+      for(const cellSize of [40,20,10] as const){
+        const g=buildRegionSurfaceGeometry(field,{cellSize});
+        expect(g.cells.length).toBe(Math.ceil(field.bounds.width/cellSize)*Math.ceil(field.bounds.height/cellSize));
+        if(previous){
+          expect(g.hydrology).toEqual(previous.hydrology);
+          expect(g.unrepresentedLakeIds.every(id=>previous!.unrepresentedLakeIds.includes(id))).toBe(true);
+        }
+        const connectivity=analyzeRegionSurfaceConnectivity(g);
+        expect(connectivity.walkableSampleCount).toBeGreaterThan(0);
+        metrics.push({cellSize,lakes:g.hydrology.lakes.length,omitted:g.unrepresentedLakeIds.length,
+          components:connectivity.components.length,walkable:connectivity.walkableSampleCount,
+          largest:connectivity.largestComponentSampleCount,barriers:g.barriers.length});
+        previous=g;
+      }
+      console.log('[surface-refinement-pilot] '+JSON.stringify({seed,metrics}));
+    }
+  },30000);
 
   it('labels deterministically, respects world edges and reports a completely inaccessible region',()=>{
     const geometry=mask(95,65,()=>false);
