@@ -19,34 +19,13 @@ function checkDrainage(field: RegionMacroGeography, hydro: RegionHydrology): voi
   expect(hydro.surface).toHaveLength(n);
   expect(hydro.flow).toHaveLength(n);
   expect(hydro.lakeByVertex).toHaveLength(n);
-  const visited = new Uint8Array(n);
-  // Independently check every path terminates at the boundary, with no cycle.
-  for (let i = 0; i < n; i++) {
-    let v = i;
-    const path: number[] = [];
-    while (v !== -1 && visited[v] !== 2) {
-      expect(visited[v]).toBe(0);
-      visited[v] = 1; path.push(v); v = hydro.downstream[v]!;
-    }
-    for (const k of path) visited[k] = 2;
-    expect(hydro.surface[i]!).toBeGreaterThanOrEqual(field.elevation[i]!);
-    const to = hydro.downstream[i]!;
-    if (boundary(i)) expect(to).toBe(-1);
-    else {
-      expect(to).toBeGreaterThanOrEqual(0);
-      expect(to).toBeLessThan(n);
-      expect(Math.abs(i % stride - to % stride) + Math.abs(Math.floor(i / stride) - Math.floor(to / stride))).toBe(1);
-      expect(hydro.surface[to]!).toBeLessThanOrEqual(hydro.surface[i]!);
-      balance[to] = balance[to]! + hydro.flow[i]!;
-    }
-    if (hydro.lakeByVertex[i] === -1) expect(hydro.surface[i]).toBe(field.elevation[i]);
-    else expect(hydro.surface[i]!).toBeGreaterThan(field.elevation[i]!);
-    expect(hydro.localRunoff[i]!).toBeGreaterThan(0);
-  }
-  expect(hydro.outlets).toEqual(hydro.downstream.flatMap((to, i) => to === -1 ? [i] : []));
-  for (let i = 0; i < n; i++) expect(hydro.flow[i]).toBeCloseTo(balance[i]!, 6);
-  expect(hydro.outlets.reduce((sum, i) => sum + hydro.flow[i]!, 0))
-    .toBeCloseTo(hydro.localRunoff.reduce((sum, value) => sum + value, 0), 5);
+  // Keep the exhaustive per-vertex checks cheap enough for the normal unit
+  // gate; fail with the seed and vertex instead of allocating hundreds of
+  // thousands of matcher objects. Small fixture expectations remain explicit.
+  const require = (condition: boolean, label: string, vertex: number): void => {
+    if (!condition) throw new Error('seed ' + field.seed + ', vertex ' + vertex + ': ' + label);
+  };
+  const membership = new Int32Array(n).fill(-1);
   for (const lake of hydro.lakes) {
     expect(lake.vertices.length).toBeGreaterThan(0);
     expect(lake.vertices).toEqual([...lake.vertices].sort((a, b) => a - b));
@@ -55,11 +34,40 @@ function checkDrainage(field: RegionMacroGeography, hydro: RegionHydrology): voi
     expect(hydro.surface[lake.spillTo]!).toBeLessThanOrEqual(lake.surface);
     expect(lake.maxDepth).toBe(Math.max(...lake.vertices.map(i => lake.surface - field.elevation[i]!)));
     for (const i of lake.vertices) {
-      expect(hydro.lakeByVertex[i]).toBe(lake.id);
-      expect(hydro.surface[i]).toBe(lake.surface);
-      expect(boundary(i)).toBe(false);
+      require(membership[i] === -1 && hydro.lakeByVertex[i] === lake.id
+        && hydro.surface[i] === lake.surface && !boundary(i), 'lake membership/level', i);
+      membership[i] = lake.id;
     }
   }
+  const visited = new Uint8Array(n);
+  // Independently check every path terminates at the boundary, with no cycle.
+  for (let i = 0; i < n; i++) {
+    let v = i;
+    const path: number[] = [];
+    while (v !== -1 && visited[v] !== 2) {
+      require(v >= 0 && v < n && visited[v] === 0, 'invalid or cyclic route', v);
+      visited[v] = 1; path.push(v); v = hydro.downstream[v]!;
+    }
+    for (const k of path) visited[k] = 2;
+    require(hydro.surface[i]! >= field.elevation[i]!, 'surface below ground', i);
+    const to = hydro.downstream[i]!;
+    require(boundary(i) === (to === -1), 'boundary outlet', i);
+    if (to !== -1) {
+      require(to >= 0 && to < n, 'invalid downstream', i);
+      require(Math.abs(i % stride - to % stride) + Math.abs(Math.floor(i / stride) - Math.floor(to / stride)) === 1,
+        'nonadjacent downstream', i);
+      require(hydro.surface[to]! <= hydro.surface[i]!, 'uphill flow', i);
+      balance[to] = balance[to]! + hydro.flow[i]!;
+    }
+    require(membership[i] === hydro.lakeByVertex[i], 'unlisted or duplicate wet vertex', i);
+    require(membership[i] === -1 ? hydro.surface[i] === field.elevation[i]
+      : hydro.surface[i]! > field.elevation[i]!, 'wrong standing water depth', i);
+    require(hydro.localRunoff[i]! > 0, 'nonpositive rainfall', i);
+  }
+  expect(hydro.outlets).toEqual(hydro.downstream.flatMap((to, i) => to === -1 ? [i] : []));
+  for (let i = 0; i < n; i++) require(Math.abs(hydro.flow[i]! - balance[i]!) < .0000005, 'runoff balance', i);
+  expect(hydro.outlets.reduce((sum, i) => sum + hydro.flow[i]!, 0))
+    .toBeCloseTo(hydro.localRunoff.reduce((sum, value) => sum + value, 0), 5);
   const expectedRiverSources = hydro.downstream.flatMap((to, i) =>
     to !== -1 && hydro.flow[i]! >= hydro.riverThreshold
     && !(hydro.lakeByVertex[i] !== -1 && hydro.lakeByVertex[i] === hydro.lakeByVertex[to]) ? [i] : []);
@@ -126,6 +134,32 @@ describe('#208 WG2b regional hydrology', () => {
     checkDrainage(field, hydro);
     expect(hydro.lakes.map(lake => ({ surface: lake.surface, vertices: lake.vertices })))
       .toEqual([{ surface: 4, vertices: [16] }, { surface: 5, vertices: [18] }]);
+  });
+
+  it('matches an independent minimum-escape-elevation solver on small irregular terrains', () => {
+    // Slow relaxation oracle, deliberately independent of the production
+    // priority queue. Each vertex minimizes the maximum height along a
+    // cardinal path to an open edge. At most N-1 edges are ever necessary.
+    for (let sample = 0; sample < 12; sample++) {
+      const field = fixture(Array.from({ length: 7 }, (_, y) =>
+        Array.from({ length: 6 }, (_, x) => (Math.imul(x + 3, 73 + sample * 17)
+          ^ Math.imul(y + 5, 151 + sample * 31) ^ Math.imul(x * y + 7, 37)) % 23)));
+      const stride = field.columns + 1, n = field.elevation.length;
+      let escape = field.elevation.map((height, i) => i % stride === 0 || i % stride === field.columns
+        || Math.floor(i / stride) === 0 || Math.floor(i / stride) === field.rows ? height : Infinity);
+      for (let pass = 0; pass < n; pass++) {
+        const previous = escape;
+        escape = previous.map((height, i) => {
+          const x = i % stride, y = Math.floor(i / stride);
+          if (x === 0 || x === field.columns || y === 0 || y === field.rows) return height;
+          return Math.min(height, Math.max(field.elevation[i]!,
+            Math.min(previous[i - 1]!, previous[i + 1]!, previous[i - stride]!, previous[i + stride]!)));
+        });
+      }
+      const hydro = buildRegionHydrology(field, { riverThreshold: 1 });
+      expect(hydro.surface).toEqual(escape);
+      checkDrainage(field, hydro);
+    }
   });
 
   it('conserves area-weighted rainfall at partial edges and follows the exact owner geometry', () => {
