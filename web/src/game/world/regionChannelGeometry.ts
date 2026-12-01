@@ -121,8 +121,9 @@ export function sampleChannelCrossSection(field: RegionMacroGeography,
     for(const distance of distances.slice(1)){
       const z=sampleMacroGeography(field,sidePoint(center,vertical,sign*distance))!.elevation;
       const next=stage-z,span=distance-previous;
-      if(next<=0){
-        const wetLength=span*depth/(depth-next),shoreDistance=previous+wetLength;
+      // Endpoint stage may equal the bank to within arithmetic roundoff.
+      if(next<=EPS){
+        const wetLength=span*depth/(depth-Math.min(next,0)),shoreDistance=previous+wetLength;
         return {shore:Object.freeze(sidePoint(center,vertical,sign*shoreDistance)),
           distance:shoreDistance,area:area+depth*wetLength/2,maxDepth};
       }
