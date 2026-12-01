@@ -168,7 +168,9 @@ export function buildRegionPassPlan(field: RegionMacroGeography,
       elevation:Object.freeze(elevation),maxCutFill,openedCellIds:Object.freeze(openedCellIds)});
     return {pass,cells:changed};
   };
-  const candidates: CandidatePass[]=[];
+  // Keep only lightweight ranking keys. Rebuild the local height patch at
+  // selection time instead of retaining a full raster for every candidate.
+  const candidates: {startId: number;endId: number;maxCutFill: number;span: number}[]=[];
   if(maxPasses>0&&before.components.length>1)for(let id=0;id<before.componentBySample.length;id++){
     if(before.componentBySample[id]!<0)continue;
     const col=id%before.columns,row=Math.floor(id/before.columns);
@@ -179,23 +181,23 @@ export function buildRegionPassPlan(field: RegionMacroGeography,
         if(component<0)continue;
         if(component!==before.componentBySample[id]){
           const candidate=makeCandidate(id,to);
-          if(candidate)candidates.push(candidate);
+          if(candidate)candidates.push({startId:id,endId:to,maxCutFill:candidate.pass.maxCutFill,
+            span:Math.hypot(candidate.pass.end.x-candidate.pass.start.x,candidate.pass.end.y-candidate.pass.start.y)});
         }
         break; // nearest accessible bank in this direction only
       }
     }
   }
-  candidates.sort((a,b)=>a.pass.maxCutFill-b.pass.maxCutFill||
-    Math.hypot(a.pass.end.x-a.pass.start.x,a.pass.end.y-a.pass.start.y)-
-    Math.hypot(b.pass.end.x-b.pass.start.x,b.pass.end.y-b.pass.start.y)||
-    a.pass.startSampleId-b.pass.startSampleId||a.pass.endSampleId-b.pass.endSampleId);
+  candidates.sort((a,b)=>a.maxCutFill-b.maxCutFill||a.span-b.span||a.startId-b.startId||a.endId-b.endId);
   const cells: RegionPassCell[]=[...base.cells],passes: RegionMountainPass[]=[];
   let barriers=base.barriers,after=before;
-  for(const candidate of candidates){
+  for(const key of candidates){
     if(passes.length>=maxPasses)break;
+    if(after.componentBySample[key.startId]===after.componentBySample[key.endId])continue;
+    const candidate=makeCandidate(key.startId,key.endId);
+    if(!candidate)throw Error('Mountain pass candidate did not replay');
     const p=candidate.pass;
-    if(after.componentBySample[p.startSampleId]===after.componentBySample[p.endSampleId]||
-      passes.some(other=>overlaps(other.footprint,p.footprint)))continue;
+    if(passes.some(other=>overlaps(other.footprint,p.footprint)))continue;
     for(const cell of candidate.cells)cells[cell.id]=cell;
     barriers=buildRegionSurfaceBarriers(cells,columns,rows);
     const nav=createZoneNavigation(bounds,barriers);
