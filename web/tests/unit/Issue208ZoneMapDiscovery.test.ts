@@ -4,6 +4,7 @@ import { buildWilderness } from '../../src/game/world/wildernessRuntime';
 import { createZoneMapDiscovery, createMapDiscovery, validateMapDiscovery,
   type MapResult, type MapWorldInput } from '../../src/game/world/mapDiscovery';
 import { CAMP } from '../../src/game/world/generator';
+import { projectDungeonMap } from '../../src/game/world/questNavigation';
 
 const bounds={width:6600,height:4200};
 const camp={x:400,y:400};
@@ -76,5 +77,55 @@ describe('#208 region map discovery',()=>{
     const mutable={width:6600,height:4200};
     const scoped=createZoneMapDiscovery(mutable);mutable.width=100;
     expect(scoped.bounds).toEqual(bounds);
+  });
+});
+
+describe('#208 WG1d2m owning-area map camera geometry',()=>{
+  it('carries full immutable area bounds through cropped large-world projections without disclosing unseen landmarks',()=>{
+    const state=unwrap(map.createMapDiscovery(world,camp,80));
+    const before=JSON.stringify(state);
+    const projections=[
+      unwrap(map.projectMap(state,world,camp,[],{zoom:4,center:far})),
+      unwrap(map.projectMap(state,world,camp,[],{mode:'minimap'})),
+      unwrap(map.projectMap(state,world,camp,[],{viewport:{x:2400,y:1500,width:600,height:400},zoom:2}))
+    ];
+    expect(projections[0]!.viewport).toEqual({x:4950,y:3150,width:1650,height:1050});
+    expect(projections[2]!.viewport).toEqual({x:2550,y:1600,width:300,height:200});
+    for(const projection of projections){
+      // A cropped viewport cannot itself identify the owning area's limits.
+      expect(projection).toMatchObject({areaBounds:bounds});
+      expect(Object.isFrozen(Reflect.get(projection,'areaBounds'))).toBe(true);
+      expect(projection.markers.some(marker=>marker.id===poi.id||marker.id==='town.far')).toBe(false);
+    }
+    expect(JSON.stringify(state)).toBe(before);
+  });
+
+  it('carries local dungeon bounds through the real dungeon map adapter at both map scales',()=>{
+    const dimensions={width:400,height:300};
+    const dungeon=createZoneMapDiscovery(dimensions);
+    const player={x:380,y:280};
+    const input:MapWorldInput={seed:42,worldInstanceId:'small-interior-camera',features:[]};
+    const state=unwrap(dungeon.createMapDiscovery(input,player,0));
+    const full=projectDungeonMap(state,input,player,[],null,'world',{zoom:2,center:player},'cave',[],[],dungeon.projectMap);
+    const mini=projectDungeonMap(state,input,player,[],null,'minimap',{},'cave',[],[],dungeon.projectMap);
+    expect(full?.viewport).toEqual({x:200,y:150,width:200,height:150});
+    expect(mini?.viewport).toEqual({x:0,y:0,width:400,height:300});
+    for(const projection of [full,mini]){
+      expect(projection).toMatchObject({area:'cave',areaBounds:dimensions});
+      expect(projection?.markers.some(marker=>marker.kind==='town')).toBe(false);
+    }
+  });
+
+  it('retains the legacy world camera extent without changing the saved discovery contract',()=>{
+    const legacy=createZoneMapDiscovery({width:2200,height:1400},{camp:CAMP});
+    const input:MapWorldInput={seed:42,worldInstanceId:'legacy-camera',features:[]};
+    const state=unwrap(legacy.createMapDiscovery(input,CAMP,80));
+    const projection=unwrap(legacy.projectMap(state,input,CAMP,[],{zoom:2,center:CAMP}));
+    expect(projection.viewport.width).toBe(1100);
+    expect(projection.viewport.height).toBe(700);
+    expect(projection).toMatchObject({areaBounds:{width:2200,height:1400}});
+    expect(state).not.toHaveProperty('areaBounds');
+    expect(state).toEqual(createLegacyState());
+    function createLegacyState(){return unwrap(createMapDiscovery(input,CAMP,80));}
   });
 });
