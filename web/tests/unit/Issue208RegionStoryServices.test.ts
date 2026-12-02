@@ -27,7 +27,9 @@ describe('#208 WG5g region story and service candidates',()=>{
     expect(p.features.map(f=>f.id)).toEqual([...MANDATORY_FEATURE_IDS]);
     for(const f of p.features){
       expect(f.position).toEqual(c.sitePlan.sites.find(s=>s.id===f.id)!.point);
-      expect(f.eventKind).toBe(FEATURE_EVENT_KINDS[f.id]);expect(f.mandatory).toBe(true);
+      const id=MANDATORY_FEATURE_IDS.find(id=>id===f.id);
+      if(!id)throw Error('Non-mandatory feature in story plan: '+f.id);
+      expect(f.eventKind).toBe(FEATURE_EVENT_KINDS[id]);expect(f.mandatory).toBe(true);
     }
     expect(p.story.map(b=>b.contract)).toEqual(ACT_I_EVENT_CONTRACTS);
     const crypt=links.links.find(l=>l.entrance.id==='crypt')!;
