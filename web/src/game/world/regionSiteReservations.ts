@@ -6,6 +6,7 @@ import { REGION_BIOMES, type RegionBiomeField, type RegionLandBiome } from './re
 import { createRegionSiteFootprintTest, REGION_SITE_POLICY, type RegionSiteKind } from './regionSuitability';
 import { analyzeRegionSurfaceConnectivity } from './regionSurfaceConnectivity';
 import { auditRegionAnchorConnectivity, type RegionAnchorConnectivityAudit } from './regionAnchorConnectivity';
+import { createRegionDungeonRockContextTest, DUNGEON_ROCK_CONTEXT_POLICY, type DungeonRockContextKind, type DungeonRockContextEvidence } from './regionDungeonRockContext';
 
 import { createRegionSettlementPadPlanner, isAdaptedSettlementId, auditRegionSettlementPads,
   type SettlementPadPlan, type SettlementPadAudit } from './regionSettlementPads';
@@ -26,6 +27,8 @@ export interface RegionSiteRequest {
   readonly minGap: number;
   /** Optional ecological constraint on center only. Entire footprint still passes site policy. */
   readonly centerBiomes?: readonly RegionLandBiome[];
+  /** Optional hard context constraint, never permission to occupy rock. */
+  readonly rockContext?: DungeonRockContextKind;
 }
 export interface RegionReservedFootprint {
   readonly x: number;
@@ -43,6 +46,7 @@ export interface RegionReservedSite {
   readonly footprint: RegionReservedFootprint;
   readonly minGap: number;
   readonly settlementPads?: SettlementPadPlan;
+  readonly rockContext?: DungeonRockContextEvidence;
 }
 export interface RegionSiteEvidence {
   readonly id: string;
@@ -50,6 +54,7 @@ export interface RegionSiteEvidence {
   readonly componentIds: readonly number[];
   readonly envelopeCount?: number;
   readonly padRejectedCount?: number;
+  readonly rockContextRejectedCount?: number;
 }
 interface SitePlanBase {
   readonly evidence: readonly RegionSiteEvidence[];
@@ -80,6 +85,7 @@ export function validateRegionSiteRequests(requests: readonly RegionSiteRequest[
       a.halfWidth<REGION_SITE_POLICY[a.kind].radius||a.halfHeight<REGION_SITE_POLICY[a.kind].radius||
       a.halfWidth>MAX_SITE_HALF_EXTENT||a.halfHeight>MAX_SITE_HALF_EXTENT||
       !Number.isFinite(a.minGap)||a.minGap<0||a.minGap>320||
+      (a.rockContext!==undefined&&(a.kind!=='exploration'||!Object.hasOwn(DUNGEON_ROCK_CONTEXT_POLICY,a.rockContext)))||
       (a.centerBiomes!==undefined&&(!a.centerBiomes.length||a.centerBiomes.some(k=>!REGION_BIOMES.includes(k)||String(k)==='water-reservation'))))
       throw new RangeError('Invalid site request: '+a.id);
     ids.add(a.id);
@@ -100,7 +106,7 @@ export function regionSiteFootprintsSeparated(a: RegionReservedSite,b: RegionRes
   return Math.hypot(Math.max(0,dx),Math.max(0,dy))>=Math.max(a.minGap,b.minGap);
 }
 interface Choice {readonly site:RegionReservedSite;readonly component:number;readonly rank:number;}
-interface Row {readonly id:string;readonly choices:readonly Choice[];readonly envelopeCount?:number;readonly padRejectedCount?:number;}
+interface Row {readonly id:string;readonly choices:readonly Choice[];readonly envelopeCount?:number;readonly padRejectedCount?:number;readonly rockContextRejectedCount?:number;}
 /** Enumerate all sample40 centers in the authored disk. Validate the
  * entire footprint using WG3b's actual policy; select a common actor
  * component and nonoverlapping reservations with bounded backtracking.
@@ -127,6 +133,7 @@ export function planRegionSiteReservations(field: RegionBiomeField,requests: rea
     camp:createRegionSiteFootprintTest(field,'camp'),
     exploration:createRegionSiteFootprintTest(field,'exploration')
   };
+  const rockTest=requests.some(a=>a.rockContext!==undefined)?createRegionDungeonRockContextTest(field):undefined;
   const settlementSeed=deriveRegionStreamSeed(field.worldSeed,'settlements'),featureSeed=deriveRegionStreamSeed(field.worldSeed,'features');
   const rows: Row[]=[...requests].sort((a,b)=>a.id<b.id?-1:1).map(a=>{
     const point=Object.freeze({x:a.anchor.x*bounds.width,y:a.anchor.y*bounds.height}),r=a.maxDisplacement;
@@ -134,7 +141,7 @@ export function planRegionSiteReservations(field: RegionBiomeField,requests: rea
     const r0=Math.max(0,Math.floor((point.y-r)/step)),r1=Math.min(g.rows-1,Math.floor((point.y+r)/step));
     const choices: Choice[]=[];
     const adapted=!!padPlanner&&a.kind==='settlement';
-    let envelopeCount=0,padRejectedCount=0;
+    let envelopeCount=0,padRejectedCount=0,rockContextRejectedCount=0;
     for(let row=r0;row<=r1;row++)for(let col=c0;col<=c1;col++){
       const sampleId=row*g.columns+col,component=g.componentBySample[sampleId]!;
       if(component<0)continue;
@@ -143,6 +150,8 @@ export function planRegionSiteReservations(field: RegionBiomeField,requests: rea
       if(displacement>r||!(adapted?padPlanner!.envelope:tests[a.kind])(p,a.halfWidth,a.halfHeight))continue;
       const id=Math.floor(y/s.cellSize)*s.columns+Math.floor(x/s.cellSize);
       if(a.centerBiomes&&!a.centerBiomes.some(k=>k===REGION_BIOMES[field.labels[id]!]))continue;
+      const rockContext=a.rockContext?rockTest!(a.rockContext,p,a.halfWidth,a.halfHeight):null;
+      if(a.rockContext&&!rockContext){rockContextRejectedCount++;continue;}
       let settlementPads: SettlementPadPlan|null=null;
       if(adapted){
         envelopeCount++;
@@ -151,15 +160,16 @@ export function planRegionSiteReservations(field: RegionBiomeField,requests: rea
         if(!settlementPads){padRejectedCount++;continue;}
       }
       const site=Object.freeze({id:a.id,kind:a.kind,requestedPoint:point,point:p,displacement,sampleId,
-        footprint:Object.freeze({x:x-a.halfWidth,y:y-a.halfHeight,width:2*a.halfWidth,height:2*a.halfHeight}),minGap:a.minGap,...(settlementPads?{settlementPads}:{})});
+        footprint:Object.freeze({x:x-a.halfWidth,y:y-a.halfHeight,width:2*a.halfWidth,height:2*a.halfHeight}),minGap:a.minGap,...(settlementPads?{settlementPads}:{}),...(rockContext?{rockContext}:{})});
       choices.push({site,component,rank:hash(a.kind==='exploration'?featureSeed:settlementSeed,a.id,sampleId)});
     }
     choices.sort((a,b)=>a.site.displacement-b.site.displacement||a.rank-b.rank||a.site.sampleId-b.site.sampleId);
-    return {id:a.id,choices,...(adapted?{envelopeCount,padRejectedCount}:{})};
+    return {id:a.id,choices,...(adapted?{envelopeCount,padRejectedCount}:{}),...(a.rockContext?{rockContextRejectedCount}:{})};
   });
   const evidence=Object.freeze(rows.map(row=>Object.freeze({id:row.id,localCount:row.choices.length,
     componentIds:Object.freeze([...new Set(row.choices.map(c=>c.component))].sort((a,b)=>a-b)),
-    ...(row.envelopeCount!==undefined?{envelopeCount:row.envelopeCount,padRejectedCount:row.padRejectedCount}:{})})));
+    ...(row.envelopeCount!==undefined?{envelopeCount:row.envelopeCount,padRejectedCount:row.padRejectedCount}:{}),
+    ...(row.rockContextRejectedCount!==undefined?{rockContextRejectedCount:row.rockContextRejectedCount}:{})})));
   let searchSteps=0;
   const reject=(reason:RejectedRegionSitePlan['reason']): RejectedRegionSitePlan=>
     Object.freeze({status:'rejected',reason,evidence,searchSteps});
