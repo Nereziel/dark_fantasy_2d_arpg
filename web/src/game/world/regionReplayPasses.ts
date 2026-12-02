@@ -63,7 +63,7 @@ function sameNumbers(a: readonly number[],b: readonly number[]): boolean {
  * pond. Keep discrete drainage routes, all runoff, lake spill geometry,
  * river identities/flows, and stage at every river vertex unchanged.
  * Dry escape elevations may follow the new terrain. */
-function drainageUnchanged(base: ReplayBridgeSurface,replay: RegionSurfaceGeometry): boolean {
+export function regionReplayDrainageUnchanged(base: RegionSurfaceGeometry,replay: RegionSurfaceGeometry): boolean {
   const a=base.hydrology,b=replay.hydrology;
   if(!sameNumbers(a.downstream,b.downstream)||!sameNumbers(a.flow,b.flow)||
     !sameNumbers(a.localRunoff,b.localRunoff)||!sameNumbers(a.lakeByVertex,b.lakeByVertex)||
@@ -195,7 +195,7 @@ export function buildRegionReplayPassPlan(field: RegionMacroGeography,
     const grid=Object.freeze({...current.heightGrid,elevation:Object.freeze(elevation)});
     drainageReplayCount++;
     const replay=buildRegionRefinedSurfaceGeometry(grid,{maxSlope:base.maxSlope,riverThreshold:base.hydrology.riverThreshold});
-    if(!drainageUnchanged(current,replay)){drainageRejectedCount++;continue;}
+    if(!regionReplayDrainageUnchanged(current,replay)){drainageRejectedCount++;continue;}
     const cells: ReplayPassCell[]=[...current.cells];
     for(const cell of c.cells)cells[cell.id]=cell;
     // Independently check the shared refined classifier, including the

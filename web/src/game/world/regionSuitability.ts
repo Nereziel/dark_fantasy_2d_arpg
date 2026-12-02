@@ -34,20 +34,25 @@ export interface RegionSuitabilityField {
 
 /** Summed-area table of forbidden owning cells. All positive overlap is
  * checked, including clipped edge cells; exact touching is permitted. */
+export const REGION_SITE_VETO_FLAGS=Object.freeze({blocked:1,water:2,crossing:4,grade:8,waterDistance:16,biome:32});
+export type RegionSiteVeto=keyof typeof REGION_SITE_VETO_FLAGS;
+function cellVetoes(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>,i: number,maxGrade: number): number {
+  const c=field.surface.cells[i]!,biome=REGION_BIOMES[field.labels[i]!]!;
+  const wrongBiome=kind==='settlement'?
+    (biome!=='dry-scrub'&&biome!=='meadow'&&biome!=='woodland'):
+    kind==='camp'?(biome==='highland'||biome==='wetland'):false;
+  const v=REGION_SITE_VETO_FLAGS;
+  return (c.blocked?v.blocked:0)|(c.river||c.lakeId!==-1||c.wetLakeIds.length?v.water:0)|
+    (c.deckId||c.replayPassId?v.crossing:0)|(c.maxSlope>maxGrade?v.grade:0)|
+    (field.waterDistance[i]!<REGION_SITE_POLICY[kind].minWaterDistance?v.waterDistance:0)|(wrongBiome?v.biome:0);
+}
 function prefixMask(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>,maxGrade: number=REGION_SITE_POLICY[kind].maxGrade): Uint32Array {
-  const {columns,rows,cells}=field.surface,stride=columns+1;
-  const policy=REGION_SITE_POLICY[kind],prefix=new Uint32Array(stride*(rows+1));
+  const {columns,rows}=field.surface,stride=columns+1;
+  const prefix=new Uint32Array(stride*(rows+1));
   for(let row=0;row<rows;row++){
     let count=0;
     for(let col=0;col<columns;col++){
-      const i=row*columns+col,c=cells[i]!,biome=REGION_BIOMES[field.labels[i]!]!;
-      const wrongBiome=kind==='settlement'?
-        (biome!=='dry-scrub'&&biome!=='meadow'&&biome!=='woodland'):
-        kind==='camp'?(biome==='highland'||biome==='wetland'):false;
-      const forbidden=c.blocked||c.river||c.lakeId!==-1||c.wetLakeIds.length>0||
-        !!(c.deckId||c.replayPassId)||c.maxSlope>maxGrade||
-        field.waterDistance[i]!<policy.minWaterDistance||wrongBiome;
-      count+=Number(forbidden);
+      count+=Number(cellVetoes(field,kind,row*columns+col,maxGrade)!==0);
       prefix[(row+1)*stride+col+1]=prefix[row*stride+col+1]!+count;
     }
   }
@@ -69,6 +74,36 @@ export function createRegionSettlementEnvelopeTest(field: RegionBiomeField) {
  * rectangles use the unchanged settlement grade and all other vetoes. */
 export function createRegionSettlementPadTest(field: RegionBiomeField) {
   return createRectTest(field,'settlement',REGION_SITE_POLICY.settlement.maxGrade,ACTOR_RADIUS);
+}
+/** Proposal-only pad test for candidate earthworks. Never a construction
+ * certificate. Keeps every non-grade veto and the envelope .30 ceiling. */
+export function createRegionSettlementGradingProposalTest(field: RegionBiomeField) {
+  return createRectTest(field,'settlement',REGION_SITE_POLICY.exploration.maxGrade,ACTOR_RADIUS);
+}
+export interface SettlementEnvelopeVetoes {
+  readonly outside: boolean;
+  readonly counts: Readonly<Record<RegionSiteVeto,number>>;
+}
+/** Independent counts of every veto, not a first-failure partition.
+ * Same exact mask policy and positive-overlap rectangle convention.
+ * Diagnostic only; cost is proportional to the inspected rectangle. */
+export function inspectRegionSettlementEnvelope(field: RegionBiomeField,point: Readonly<Point>,
+  halfWidth: number,halfHeight: number): SettlementEnvelopeVetoes {
+  const {bounds,columns,cellSize}=field.surface,{x,y}=point;
+  const counts={blocked:0,water:0,crossing:0,grade:0,waterDistance:0,biome:0};
+  const outside=!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(halfWidth)||!Number.isFinite(halfHeight)||
+    halfWidth<REGION_SITE_POLICY.settlement.radius||halfHeight<REGION_SITE_POLICY.settlement.radius||
+    x-halfWidth<0||y-halfHeight<0||x+halfWidth>bounds.width||y+halfHeight>bounds.height;
+  if(!outside){
+    const c0=Math.floor((x-halfWidth)/cellSize),c1=Math.ceil((x+halfWidth)/cellSize);
+    const r0=Math.floor((y-halfHeight)/cellSize),r1=Math.ceil((y+halfHeight)/cellSize);
+    for(let row=r0;row<r1;row++)for(let col=c0;col<c1;col++){
+      const mask=cellVetoes(field,'settlement',row*columns+col,REGION_SITE_POLICY.exploration.maxGrade);
+      for(const key of Object.keys(REGION_SITE_VETO_FLAGS) as RegionSiteVeto[])
+        if(mask&REGION_SITE_VETO_FLAGS[key])counts[key]++;
+    }
+  }
+  return Object.freeze({outside,counts:Object.freeze(counts)});
 }
 function createRectTest(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>,maxGrade: number,minHalfExtent: number) {
   const {bounds,cellSize,columns}=field.surface,stride=columns+1;
