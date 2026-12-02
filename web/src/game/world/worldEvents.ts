@@ -131,6 +131,24 @@ function validWorld(seed:number,layout:unknown,features:unknown):layout is World
   }
   return MANDATORY_FEATURE_IDS.every(id=>ids.has(id));
 }
+/** Candidate projection of the existing event catalogue on externally
+ * audited positions. Not a world-event activation or placement API. */
+export function projectWorldEventCandidate(seed:number,id:WorldEventId,region:WorldEventRegion,
+  position:Readonly<Point>,spawns:readonly Readonly<Point>[]):WorldEventPlan{
+  if(!uint32(seed)||!EVENT_IDS.includes(id)||!Object.hasOwn(REGION_TABLE,region)||
+    !Number.isFinite(position.x)||!Number.isFinite(position.y)||spawns.length!==2||
+    spawns.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)||Math.hypot(p.x-position.x,p.y-position.y)>75)||
+    Math.hypot(spawns[0]!.x-spawns[1]!.x,spawns[0]!.y-spawns[1]!.y)<ACTOR_RADIUS*2)
+    throw new RangeError('Invalid event candidate projection');
+  return eventAt(seed,id,region,position,spawns);
+}
+function eventAt(seed:number,id:WorldEventId,region:WorldEventRegion,position:Readonly<Point>,
+  spawns:readonly Readonly<Point>[]):WorldEventPlan{
+  const table=REGION_TABLE[region],kind=table[worldEventHash(seed,id)%table.length]!;
+  return {id,kind,region,position:{...position},triggerRadius:WORLD_EVENT_TRIGGER_RADIUS,
+    enemySpawns:spawns.map((position,index)=>({id:'world-event.'+id+'.'+(index+1),
+      type:ENEMIES[kind][index%ENEMIES[kind].length]!,position:{...position}}))};
+}
 /** Stable per-seed event choices. Invalid layouts return no events, never a risky fallback. */
 export function planWorldEvents(seed:number,layout:Readonly<WorldLayout>,
   features:readonly WildernessFeature[]):WorldEventPlan[] {
@@ -140,19 +158,9 @@ export function planWorldEvents(seed:number,layout:Readonly<WorldLayout>,
     .sort((a,b)=>a.id.localeCompare(b.id));
   const result:WorldEventPlan[]=[];
   for(const anchor of anchors) {
-    const region=regionFor(anchor.position);
-    const table=REGION_TABLE[region];
-    const kind=table[worldEventHash(seed,anchor.id)%table.length]!;
-    const spawns:WorldEventSpawn[]=eventSpawnPositions(seed,layout,anchor,features)
-      .map((position,index)=>({
-        id:'world-event.'+anchor.id+'.'+(index+1),
-        type:ENEMIES[kind][index%ENEMIES[kind].length]!,
-        position
-      }));
+    const region=regionFor(anchor.position),spawns=eventSpawnPositions(seed,layout,anchor,features);
     if(spawns.length<2)continue;
-    result.push({id:anchor.id as WorldEventId,kind,region,
-      position:{...anchor.position},triggerRadius:WORLD_EVENT_TRIGGER_RADIUS,
-      enemySpawns:spawns});
+    result.push(eventAt(seed,anchor.id as WorldEventId,region,anchor.position,spawns));
   }
   return result;
 }

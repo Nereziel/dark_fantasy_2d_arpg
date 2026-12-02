@@ -46,6 +46,16 @@ export const REGION_FIELD_RESERVATION_SPECS=Object.freeze([
     biomes:Object.freeze(['dry-scrub','meadow','woodland','deep-forest'] as const),
     roadMin:140,roadMax:800,roadPreferred:320,settlementMin:180,settlementMax:1500,settlementPreferred:540})
 ] as const satisfies readonly ContextPoiSpec[]);
+/** Separate finite event slots. The 120 half extent contains the
+ * 92-unit trigger and its actor margin; no additional collision shape. */
+export const REGION_EVENT_RESERVATION_SPECS=Object.freeze([
+  Object.freeze({id:'wild.event.1',kind:'camp',halfWidth:120,halfHeight:120,minGap:80,
+    biomes:Object.freeze(['dry-scrub','meadow','woodland'] as const),
+    roadMin:200,roadMax:900,roadPreferred:320,settlementMin:400,settlementMax:1700,settlementPreferred:800}),
+  Object.freeze({id:'wild.event.2',kind:'camp',halfWidth:120,halfHeight:120,minGap:80,
+    biomes:Object.freeze(['dry-scrub','meadow','woodland','deep-forest'] as const),
+    roadMin:240,roadMax:1100,roadPreferred:520,settlementMin:400,settlementMax:1900,settlementPreferred:1000})
+] as const satisfies readonly ContextPoiSpec[]);
 export interface ContextPoiEvidence {
   readonly biome:RegionLandBiome;
   readonly roadDistance:number;
@@ -136,19 +146,37 @@ export function planRegionContextPois(field:RegionBiomeField,sitePlan:AcceptedRe
 export function planRegionFieldReservations(field:RegionBiomeField,sitePlan:AcceptedRegionSitePlan,
   roads:RegionTradeRoadPlan,context:Extract<ContextPoiPlan,{status:'planned'}>,options:ContextPoiOptions={}):ContextPoiPlan{
   const previous=context.sites;
-  if(previous.length>REGION_CONTEXT_POI_SPECS.length)throw new RangeError('Detached optional catalogue');
+  validatePriorReservations(field,sitePlan.sites,previous,context.evidence,REGION_CONTEXT_POI_SPECS);
+  return planCatalogue(field,sitePlan,roads,options,REGION_FIELD_RESERVATION_SPECS,previous);
+}
+
+/** Plan events after both field objects, protecting all accepted footprints.
+ * Omitted event slots are explicit and cannot substitute other POIs. */
+export function planRegionEventReservations(field:RegionBiomeField,sitePlan:AcceptedRegionSitePlan,
+  roads:RegionTradeRoadPlan,context:Extract<ContextPoiPlan,{status:'planned'}>,
+  fieldSites:readonly ContextPoiReservation[],fieldEvidence:readonly ContextPoiAttempt[],
+  options:ContextPoiOptions={}):ContextPoiPlan{
+  validatePriorReservations(field,sitePlan.sites,context.sites,context.evidence,REGION_CONTEXT_POI_SPECS);
+  if(fieldSites.length!==REGION_FIELD_RESERVATION_SPECS.length)throw new RangeError('Missing field reservation');
+  validatePriorReservations(field,[...sitePlan.sites,...context.sites],fieldSites,fieldEvidence,REGION_FIELD_RESERVATION_SPECS);
+  return planCatalogue(field,sitePlan,roads,options,REGION_EVENT_RESERVATION_SPECS,[...context.sites,...fieldSites]);
+}
+
+function validatePriorReservations(field:RegionBiomeField,required:readonly RegionReservedSite[],
+  previous:readonly ContextPoiReservation[],evidence:readonly ContextPoiAttempt[],catalogue:readonly ContextPoiSpec[]):void{
+  if(previous.length>catalogue.length||new Set(previous.map(a=>a.id)).size!==previous.length)
+    throw new RangeError('Detached prior catalogue');
   const tests={camp:createRegionSiteFootprintTest(field,'camp'),exploration:createRegionSiteFootprintTest(field,'exploration')};
   for(const a of previous){
-    const spec=REGION_CONTEXT_POI_SPECS.find(s=>s.id===a.id),p=a.point,f=a.footprint;
+    const spec=catalogue.find(s=>s.id===a.id),p=a.point,f=a.footprint;
     if(!spec||a.kind!==spec.kind||a.minGap!==spec.minGap||a.displacement!==0||
       a.requestedPoint.x!==p.x||a.requestedPoint.y!==p.y||f.x!==p.x-spec.halfWidth||f.y!==p.y-spec.halfHeight||
       f.width!==2*spec.halfWidth||f.height!==2*spec.halfHeight||
       !tests[spec.kind](p,spec.halfWidth,spec.halfHeight)||
-      [...sitePlan.sites,...previous.filter(b=>b!==a)].some(b=>!regionSiteFootprintsSeparated(a,b))||
-      !context.evidence.some(e=>e.id===a.id&&e.status==='placed'&&e.sampleId===a.sampleId))
-      throw new RangeError('Detached optional reservation: '+a.id);
+      [...required,...previous.filter(b=>b!==a)].some(b=>!regionSiteFootprintsSeparated(a,b))||
+      !evidence.some(e=>e.id===a.id&&e.status==='placed'&&e.sampleId===a.sampleId))
+      throw new RangeError('Detached prior reservation: '+a.id);
   }
-  return planCatalogue(field,sitePlan,roads,options,REGION_FIELD_RESERVATION_SPECS,previous);
 }
 
 function planCatalogue(field:RegionBiomeField,sitePlan:AcceptedRegionSitePlan,roads:RegionTradeRoadPlan,
