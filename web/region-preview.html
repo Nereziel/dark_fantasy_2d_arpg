@@ -39,14 +39,14 @@
     <label class="toggle"><input id="rivers" type="checkbox"> River centerlines</label>
     <label class="toggle"><input id="samples" type="checkbox"> Navigation samples</label>
   </fieldset>
-  <p id="status" role="status" aria-live="polite">Ready.</p>
+  <p id="status" role="status" aria-live="polite" data-state="idle" aria-busy="false">Ready.</p>
   <div class="layout">
     <main>
       <canvas id="map" width="1320" height="840" aria-label="Accepted candidate geometry. Click to inspect an owning cell."></canvas>
       <div id="legend"></div>
       <p class="muted">Click the map to inspect ground elevation, walking elevation and the exact owning cell. Green navigation dots: largest sampled component; purple: other accessible components. Amber river lines: unverified or non-channel stage.</p>
     </main>
-    <aside><h2>Candidate evidence</h2><pre id="details">No candidate generated.</pre><h2>Point inspection</h2><pre id="point">Select a point on the map.</pre></aside>
+    <aside><h2>Candidate evidence</h2><pre id="details">No candidate generated.</pre><h2>Timing and size evidence</h2><pre id="metrics">No accepted candidate.</pre><h2>Point inspection</h2><pre id="point">Select a point on the map.</pre></aside>
   </div>
   <script type="module" src="/src/dev/regionPreview.ts"></script>
 </body>
