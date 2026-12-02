@@ -52,6 +52,23 @@ describe('#208 WG4c drainage-gated settlement earthworks',()=>{
     expect(repeat).toEqual(p);
   });
 
+  it('protects disjoint pad cores from overlapping aprons and rejects shared core vertices',()=>{
+    const b=fixture(),a={...pad,id:'a',point:{x:320,y:260}},c={...pad,id:'b',point:{x:320,y:380}};
+    const p=gradeRegionSettlementPads(b,[a,c]);
+    if(p.status!=='accepted')throw Error('Expected protected multi-pad replay: '+p.reason);
+    expect(p.evidence.patches).toHaveLength(2);
+    expect(p.evidence.patches[0]!.support.y+p.evidence.patches[0]!.support.height)
+      .toBeGreaterThan(p.evidence.patches[1]!.support.y);
+    const strict=createRegionSettlementPadTest(p.field);
+    expect(strict(a.point,40,40)).toBe(true);expect(strict(c.point,40,40)).toBe(true);
+    expect(regionReplayDrainageUnchanged(b.surface,p.field.surface)).toBe(true);
+    expect(gradeRegionSettlementPads(b,[c,a])).toEqual(p);
+    const overlap=gradeRegionSettlementPads(b,[a,{...c,point:{x:320,y:340}}]);
+    expect(overlap.status).toBe('rejected');
+    if(overlap.status==='rejected')expect(overlap.reason).toBe('overlapping-cores');
+    expect(overlap.evidence.replayed).toBe(false);expect('field' in overlap).toBe(false);
+  });
+
   it('fails closed at boundaries, protected water and unsupported pad requests',()=>{
     const b=fixture(),s=b.surface;
     const edge=gradeRegionSettlementPads(b,[{...pad,point:{x:80,y:320}}]);
@@ -80,8 +97,9 @@ describe('#208 WG4c drainage-gated settlement earthworks',()=>{
     const terrain=buildRegionReplayPassPlan({...f,elevation:v,moisture:f.moisture.map(()=>.44)},opts).surface;
     const b=buildRegionBiomeField(terrain,42),before=JSON.stringify(terrain);
     const trial=gradeRegionSettlementPads(b,[pad]);
-    if(trial.status==='accepted')expect(regionReplayDrainageUnchanged(terrain,trial.field.surface)).toBe(true);
-    else expect('field' in trial).toBe(false);
+    expect(trial.status).toBe('rejected');
+    if(trial.status==='rejected')expect(trial.reason).toBe('drainage');
+    expect(trial.evidence.replayed).toBe(true);expect('field' in trial).toBe(false);
     expect(JSON.stringify(terrain)).toBe(before);
   });
 
