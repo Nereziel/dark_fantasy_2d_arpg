@@ -10,6 +10,8 @@ import { createZoneNavigation, type ZoneBounds } from './navigation';
 import { MAX_SITE_SEARCH_STEPS, planRegionSiteReservations, validateRegionSiteRequests,
   type RegionSiteRequest, type RegionSiteEvidence, type AcceptedRegionSitePlan, type RejectedRegionSitePlan } from './regionSiteReservations';
 
+import { planGradedRegionSiteReservations, type SettlementGradingSearchEvidence } from './regionSettlementGradingSearch';
+
 export interface ActIRegionSiteSpec extends RegionSiteRequest {
   readonly presentationKey: string;
   readonly dungeonId?: 'crypt'|'mine'|'cave';
@@ -45,7 +47,7 @@ export const ACT_I_REGION_SITE_SPECS=Object.freeze([
 export interface ActIRegionSiteOptions extends RegionCandidateOptions {
   readonly maxSiteSearchSteps?: number;
   /** Explicit alternative; old strict rectangle policy remains default. */
-  readonly settlementMode?: 'strict'|'native-pads';
+  readonly settlementMode?: 'strict'|'native-pads'|'graded-pads';
 }
 export interface ActIRegionSiteAttempt {
   readonly index: number;
@@ -53,6 +55,7 @@ export interface ActIRegionSiteAttempt {
   readonly failure: RejectedRegionSitePlan['reason']|null;
   readonly evidence: readonly RegionSiteEvidence[];
   readonly searchSteps: number;
+  readonly grading?: SettlementGradingSearchEvidence;
 }
 interface CandidateBase {
   readonly version: typeof REGION_GENERATOR_VERSION;
@@ -86,19 +89,23 @@ export function buildActIRegionSiteCandidate(worldSeed: number,options:ActIRegio
     maxSiteSearchSteps=MAX_SITE_SEARCH_STEPS,settlementMode='strict',...geometryOptions}=options;
   if(!Number.isSafeInteger(maxAttempts)||maxAttempts<1||maxAttempts>REGION_CANDIDATE_MAX_ATTEMPTS)
     throw new RangeError('Invalid Act I site attempt budget');
-  if(settlementMode!=='strict'&&settlementMode!=='native-pads')throw new RangeError('Invalid settlement mode');
+  if(settlementMode!=='strict'&&settlementMode!=='native-pads'&&settlementMode!=='graded-pads')throw new RangeError('Invalid settlement mode');
   validateRegionSiteRequests(ACT_I_REGION_SITE_SPECS,maxSiteSearchSteps);
   const bounds=createZoneNavigation(dimensions).bounds,attempts:ActIRegionSiteAttempt[]=[];
   const base={version:REGION_GENERATOR_VERSION,worldSeed,bounds};
   for(let index=0;index<maxAttempts;index++){
     const terrainSeed=regionCandidateTerrainSeed(worldSeed,index);
     const terrain=buildRegionReplayPassPlan(buildRegionMacroGeography(terrainSeed,bounds),geometryOptions);
-    const biomes=buildRegionBiomeField(terrain.surface,worldSeed);
-    const sitePlan=planRegionSiteReservations(biomes,ACT_I_REGION_SITE_SPECS,maxSiteSearchSteps,settlementMode);
+    const nativeBiomes=buildRegionBiomeField(terrain.surface,worldSeed);
+    const graded=settlementMode==='graded-pads'?
+      planGradedRegionSiteReservations(nativeBiomes,ACT_I_REGION_SITE_SPECS,maxSiteSearchSteps):undefined;
+    const biomes=graded?.field??nativeBiomes;
+    const sitePlan=graded?.plan??planRegionSiteReservations(biomes,ACT_I_REGION_SITE_SPECS,maxSiteSearchSteps,
+      settlementMode==='strict'?'strict':'native-pads');
     attempts.push(Object.freeze({index,terrainSeed,evidence:sitePlan.evidence,searchSteps:sitePlan.searchSteps,
-      failure:sitePlan.status==='rejected'?sitePlan.reason:null}));
+      failure:sitePlan.status==='rejected'?sitePlan.reason:null,...(graded?{grading:graded.grading}:{})}));
     if(sitePlan.status==='placed')
-      return Object.freeze({...base,status:'accepted',terrainSeed,selectedAttempt:index,terrain,biomes,sitePlan,
+      return Object.freeze({...base,status:'accepted',terrainSeed,selectedAttempt:index,terrain:biomes.surface===terrain.surface?terrain:Object.freeze({...terrain,surface:biomes.surface}),biomes,sitePlan,
         attempts:Object.freeze(attempts)});
   }
   return Object.freeze({...base,status:'rejected',reason:'site-attempt-budget-exhausted',attempts:Object.freeze(attempts)});
