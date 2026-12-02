@@ -1,6 +1,6 @@
 // MIT — local development-only diagnostic; not imported by the game entry point.
 import { REGION_PREVIEW_COLORS, type RegionPreviewLayer, type PreviewRaster } from '../game/world/regionPreviewGeometry';
-import type { PreviewRequest, PreviewResponse, PreviewMetadata } from './regionPreview.worker';
+import type { PreviewRequest, PreviewResponse, PreviewMetadata, PreviewRasterMetrics } from './regionPreview.worker';
 import type { Point } from '../game/core/types';
 
 if(!import.meta.env.DEV)throw Error('Region preview is development-only');
@@ -13,16 +13,19 @@ const form=get<HTMLFormElement>('generate'),seed=get<HTMLInputElement>('seed'),
   tolerance=get<HTMLInputElement>('tolerance'),resolution=get<HTMLSelectElement>('resolution'),
   layer=get<HTMLSelectElement>('layer'),anchors=get<HTMLInputElement>('anchors'),
   rivers=get<HTMLInputElement>('rivers'),samples=get<HTMLInputElement>('samples');
-const status=get<HTMLElement>('status'),details=get<HTMLElement>('details'),
+const status=get<HTMLElement>('status'),details=get<HTMLElement>('details'),metrics=get<HTMLElement>('metrics'),
   point=get<HTMLElement>('point'),legend=get<HTMLElement>('legend'),map=get<HTMLCanvasElement>('map');
 const ctx=map.getContext('2d')!,buffer=document.createElement('canvas'),pixels=buffer.getContext('2d')!;
 let worker: Worker|undefined,metadata: PreviewMetadata|undefined,raster: PreviewRaster|undefined;
 let inspection=0,selectedPoint: Point|undefined,installedLayer: RegionPreviewLayer='crossings';
+let generation=0,generationStarted=0,firstPaintMs:number|undefined;
 const layerValue=()=>layer.value as RegionPreviewLayer;
 const send=(request: PreviewRequest)=>worker?.postMessage(request);
 function clearMap(): void {
   metadata=undefined;raster=undefined;selectedPoint=undefined;inspection++;
-  layer.disabled=true;ctx.clearRect(0,0,map.width,map.height);
+  layer.disabled=true;map.removeAttribute('data-layer');map.removeAttribute('data-generation');
+  ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,map.width,map.height);
+  metrics.textContent='No accepted candidate.';
   legend.replaceChildren();point.textContent='Select a point on the map.';
 }
 function drawLegend(): void {
@@ -89,35 +92,45 @@ function draw(): void {
   if(selectedPoint){ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.beginPath();
     ctx.arc(selectedPoint.x*sx,selectedPoint.y*sy,6,0,Math.PI*2);ctx.stroke();}
 }
-function installRaster(r: PreviewRaster,l: RegionPreviewLayer): void {
+function installRaster(r: PreviewRaster,l: RegionPreviewLayer,m: PreviewRasterMetrics): void {
   installedLayer=l;raster=r;buffer.width=r.columns;buffer.height=r.rows;
   pixels.putImageData(new ImageData(r.rgba,r.columns,r.rows),0,0);drawLegend();draw();
+  firstPaintMs??=performance.now()-generationStarted;
+  map.dataset.layer=l;map.dataset.generation=String(generation);
+  const perf=metadata!.metrics;
+  metrics.textContent=['Worker generation: '+perf.generationMs.toFixed(1)+' ms',
+    'First canvas draw: '+firstPaintMs.toFixed(1)+' ms',
+    'Raster generation: '+m.rasterMs.toFixed(1)+' ms',
+    'Raster bytes: '+m.rasterBytes,'Height vertices: '+perf.vertexCount,
+    'Surface cells: '+perf.cellCount,'Barrier rectangles: '+perf.barrierCount].join('\n');
+  status.dataset.state='accepted';status.setAttribute('aria-busy','false');
 }
 function attemptText(attempts: PreviewMetadata['attempts']): string {
   return attempts.map(a=>'Attempt '+(a.index+1)+': '+a.seed+' / '+(a.failure??'accepted')+
     (a.placementFailure?' ('+a.placementFailure+')':'')+' / '+a.components+' components / '+a.isolated+' isolated samples').join('\n');
 }
 function generate(): void {
-  worker?.terminate();clearMap();
+  worker?.terminate();clearMap();generation++;firstPaintMs=undefined;generationStarted=performance.now();
+  status.dataset.state='generating';status.setAttribute('aria-busy','true');
   status.textContent='Generating candidate…';details.textContent='Computing refined terrain, drainage, crossings and anchor placement.';
   const current=new Worker(new URL('./regionPreview.worker.ts',import.meta.url),{type:'module'});
   worker=current;
-  current.onerror=event=>{if(worker!==current)return;clearMap();status.textContent='Preview worker failed.';
+  current.onerror=event=>{if(worker!==current)return;clearMap();status.dataset.state='error';status.setAttribute('aria-busy','false');status.textContent='Preview worker failed.';
     details.textContent=event.message;current.terminate();worker=undefined;};
   current.onmessage=(event: MessageEvent<PreviewResponse>)=>{
     if(worker!==current)return;
     const msg=event.data;
-    if(msg.kind==='error'){clearMap();status.textContent='Generation or preview failed.';details.textContent=msg.message;
+    if(msg.kind==='error'){clearMap();status.dataset.state='error';status.setAttribute('aria-busy','false');status.textContent='Generation or preview failed.';details.textContent=msg.message;
       current.terminate();worker=undefined;}
-    else if(msg.kind==='rejected'){clearMap();status.textContent='Rejected: '+msg.reason;details.textContent=attemptText(msg.attempts);}
+    else if(msg.kind==='rejected'){clearMap();status.dataset.state='rejected';status.setAttribute('aria-busy','false');status.textContent='Rejected: '+msg.reason;details.textContent=attemptText(msg.attempts);metrics.textContent='Worker generation: '+msg.generationMs.toFixed(1)+' ms (rejected)';}
     else if(msg.kind==='accepted'){
       metadata=msg.metadata;layer.disabled=false;const m=metadata,s=m.summary;
       status.textContent='Accepted candidate · attempt '+(m.selectedAttempt+1)+' · '+m.connectivity.count+' sampled components';
       details.textContent='World seed: '+m.worldSeed+'\nTerrain seed: '+m.terrainSeed+'\n\n'+attemptText(m.attempts)+
         '\n\n'+Object.entries(s).map(([k,v])=>k+': '+v).join('\n')+
         '\n\n'+m.anchors.map(a=>a.id+': '+a.resolved.x+', '+a.resolved.y+' (shift '+a.displacement.toFixed(1)+')').join('\n');
-      if(msg.layer===layerValue())installRaster(msg.raster,msg.layer);else send({kind:'layer',layer:layerValue()});
-    }else if(msg.kind==='raster'&&msg.layer===layerValue())installRaster(msg.raster,msg.layer);
+      if(msg.layer===layerValue())installRaster(msg.raster,msg.layer,msg.rasterMetrics);else send({kind:'layer',layer:layerValue()});
+    }else if(msg.kind==='raster'&&msg.layer===layerValue())installRaster(msg.raster,msg.layer,msg.rasterMetrics);
     else if(msg.kind==='point'&&msg.id===inspection){
       const p=msg.info;
       point.textContent=p?Object.entries(p).map(([k,v])=>k+': '+(typeof v==='number'&&!Number.isInteger(v)?v.toFixed(3):JSON.stringify(v))).join('\n'):'Outside owning surface.';
