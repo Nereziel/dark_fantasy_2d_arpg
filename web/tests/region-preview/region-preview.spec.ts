@@ -5,7 +5,7 @@ const acceptedSeed=198677718;
 const preview='region-preview.html';
 const waitAccepted=async(page:Page)=>{
   await expect(page.locator('#status')).toHaveAttribute('data-state','accepted');
-  await expect(page.locator('#map')).toHaveAttribute('data-layer',/^(terrain|water|crossings|collision)$/);
+  await expect(page.locator('#map')).toHaveAttribute('data-layer',/^(terrain|water|crossings|collision|biomes|biome-blend)$/);
 };
 const generation=async(page:Page)=>page.locator('#map').getAttribute('data-generation');
 const canvasStats=async(page:Page)=>page.locator('#map').evaluate((node:HTMLCanvasElement)=>{
@@ -73,6 +73,8 @@ test('rejects exhausted exact anchors, clears the canvas and restarts without st
   await expect(page.locator('#status')).toHaveAttribute('data-state','rejected');
   await expect(page.locator('#details')).toContainText('Attempt 3:');
   await expect(page.locator('#layer')).toBeDisabled();
+  await expect(page.locator('#sites')).toBeDisabled();
+  await expect(page.locator('#map')).not.toHaveAttribute('data-sites',/./);
   await expect(page.locator('#map')).not.toHaveAttribute('data-layer',/./);
   expect((await canvasStats(page)).opaque).toBe(0);
   await expect(page.locator('#point')).toHaveText('Select a point on the map.');
@@ -126,4 +128,47 @@ test('measures all three height lattices for the same accepted world seed',async
     await info.attach('lattice-'+resolution+'-map',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
   }
   expect(errors).toEqual([]);
+});
+
+test('shows ecological labels, blended colors and footprint sample candidates without regenerating',async({page},info)=>{
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  let workers=0;page.on('worker',()=>workers++);
+  await page.goto(preview);await waitAccepted(page);
+  const first=await generation(page);
+  await page.locator('#anchors').uncheck();
+  await expect(page.locator('#details')).toContainText('Biome coverage:');
+  await expect(page.locator('#details')).toContainText('Site sample counts (largest navigation component / all):');
+  await expect(page.locator('#metrics')).toContainText(/Biome derivation: \d+\.\d ms/);
+  await expect(page.locator('#metrics')).toContainText(/Site suitability: \d+\.\d ms/);
+  await selectLayer(page,'biomes');
+  await expect(page.locator('#legend')).toContainText('deep-forest');
+  await expect(page.locator('#legend')).toContainText('water-reservation');
+  const categorical=await canvasStats(page);
+  expect(categorical.opaque).toBe(categorical.width*categorical.height);
+  expect(categorical.colors.length).toBeGreaterThanOrEqual(7);
+  await info.attach('biome-categorical',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+  await selectLayer(page,'biome-blend');
+  await expect(page.locator('#legend')).toContainText('Weighted land colors');
+  const mixed=await canvasStats(page);
+  expect(mixed.opaque).toBe(mixed.width*mixed.height);
+  expect(mixed.colors.length).toBeGreaterThan(categorical.colors.length);
+  await info.attach('biome-blend',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+  for(const kind of ['settlement','camp','exploration','road']){
+    await page.locator('#sites').selectOption(kind);
+    await expect(page.locator('#map')).toHaveAttribute('data-sites',kind);
+    await expect(page.locator('#legend')).toContainText(kind+' sample centers');
+  }
+  await page.locator('#sites').selectOption('settlement');
+  await page.locator('#map').click({position:{x:120,y:100}});
+  await expect(page.locator('#point')).toContainText('biome:');
+  await expect(page.locator('#point')).toContainText('biomeWeights:');
+  await expect(page.locator('#point')).toContainText('siteSample:');
+  await info.attach('settlement-samples',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+  await page.setViewportSize({width:390,height:844});
+  const extent=await page.evaluate(()=>({viewport:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}));
+  expect(extent.scroll).toBeLessThanOrEqual(extent.viewport+1);
+  await info.attach('biome-narrow',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+  await expect(page.locator('#map')).toHaveAttribute('data-generation',first!);
+  expect(workers).toBe(1);expect(errors).toEqual([]);
+  await info.attach('biome-metrics',{body:await page.locator('#metrics').innerText(),contentType:'text/plain'});
 });
