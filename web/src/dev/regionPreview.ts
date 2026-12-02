@@ -17,7 +17,7 @@ const status=get<HTMLElement>('status'),details=get<HTMLElement>('details'),
   point=get<HTMLElement>('point'),legend=get<HTMLElement>('legend'),map=get<HTMLCanvasElement>('map');
 const ctx=map.getContext('2d')!,buffer=document.createElement('canvas'),pixels=buffer.getContext('2d')!;
 let worker: Worker|undefined,metadata: PreviewMetadata|undefined,raster: PreviewRaster|undefined;
-let inspection=0,selectedPoint: Point|undefined;
+let inspection=0,selectedPoint: Point|undefined,installedLayer: RegionPreviewLayer='crossings';
 const layerValue=()=>layer.value as RegionPreviewLayer;
 const send=(request: PreviewRequest)=>worker?.postMessage(request);
 function clearMap(): void {
@@ -26,7 +26,7 @@ function clearMap(): void {
   legend.replaceChildren();point.textContent='Select a point on the map.';
 }
 function drawLegend(): void {
-  const colors=REGION_PREVIEW_COLORS,l=layerValue();
+  const colors=REGION_PREVIEW_COLORS,l=installedLayer;
   const entries: [string,readonly number[]][]=
     l==='collision'?[['Blocked cell',colors.blocked],['Unblocked cell',colors.clear]]:
       l==='terrain'?[]:[['River reservation',colors.river],['Lake core',colors.lake],
@@ -70,7 +70,7 @@ function draw(): void {
         y+Math.min(g.sampleSize,r.height-y)/2-2/sy,4/sx,4/sy);
     }
   }
-  if(layerValue()==='crossings'){
+  if(installedLayer==='crossings'){
     ctx.lineWidth=1.5/sx;
     ctx.strokeStyle='#ffdc9a';for(const f of m.decks)ctx.strokeRect(f.x,f.y,f.width,f.height);
     ctx.strokeStyle='#c2f6b8';for(const f of m.passes)ctx.strokeRect(f.x,f.y,f.width,f.height);
@@ -89,8 +89,8 @@ function draw(): void {
   if(selectedPoint){ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.beginPath();
     ctx.arc(selectedPoint.x*sx,selectedPoint.y*sy,6,0,Math.PI*2);ctx.stroke();}
 }
-function installRaster(r: PreviewRaster): void {
-  raster=r;buffer.width=r.columns;buffer.height=r.rows;
+function installRaster(r: PreviewRaster,l: RegionPreviewLayer): void {
+  installedLayer=l;raster=r;buffer.width=r.columns;buffer.height=r.rows;
   pixels.putImageData(new ImageData(r.rgba,r.columns,r.rows),0,0);drawLegend();draw();
 }
 function attemptText(attempts: PreviewMetadata['attempts']): string {
@@ -116,8 +116,8 @@ function generate(): void {
       details.textContent='World seed: '+m.worldSeed+'\nTerrain seed: '+m.terrainSeed+'\n\n'+attemptText(m.attempts)+
         '\n\n'+Object.entries(s).map(([k,v])=>k+': '+v).join('\n')+
         '\n\n'+m.anchors.map(a=>a.id+': '+a.resolved.x+', '+a.resolved.y+' (shift '+a.displacement.toFixed(1)+')').join('\n');
-      if(msg.layer===layerValue())installRaster(msg.raster);else send({kind:'layer',layer:layerValue()});
-    }else if(msg.kind==='raster'&&msg.layer===layerValue())installRaster(msg.raster);
+      if(msg.layer===layerValue())installRaster(msg.raster,msg.layer);else send({kind:'layer',layer:layerValue()});
+    }else if(msg.kind==='raster'&&msg.layer===layerValue())installRaster(msg.raster,msg.layer);
     else if(msg.kind==='point'&&msg.id===inspection){
       const p=msg.info;
       point.textContent=p?Object.entries(p).map(([k,v])=>k+': '+(typeof v==='number'&&!Number.isInteger(v)?v.toFixed(3):JSON.stringify(v))).join('\n'):'Outside owning surface.';
