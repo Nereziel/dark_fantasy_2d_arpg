@@ -97,6 +97,19 @@ const CRYPT: FeatureSpec = {
   id: 'act1.crypt_entrance', kind: 'cryptEntrance', anchor: CRYPT_GATE,
   radius: 30, presentationKey: 'world.cryptEntrance', visualKey: 'crypt_gate'
 };
+const OPTIONAL_ENCOUNTER_FEATURE_SPEC=Object.freeze({category:'encounter' as const,kind:'encounterZone' as const,
+  count:2,radius:48,presentationKey:'world.optionalEncounter',eventKind:'optional_encounter_discovered',
+  visualKey:'wilderness_encounter'});
+const OPTIONAL_POI_FEATURE_SPEC=Object.freeze({category:'poi' as const,kind:'poi' as const,
+  count:3,radius:26,presentationKey:'world.optionalPoi',eventKind:'poi_discovered',visualKey:'wilderness_poi'});
+/** Canonical optional boss discovery markers; geometry is audited by the caller. */
+export function optionalBossFeatureAt(id:'wild.encounter.1'|'wild.encounter.2'|'wild.poi.1',position:Readonly<Point>):WildernessFeature{
+  if((id!=='wild.encounter.1'&&id!=='wild.encounter.2'&&id!=='wild.poi.1')||!point(position))
+    throw new RangeError('Invalid optional boss feature projection');
+  const spec=id==='wild.poi.1'?OPTIONAL_POI_FEATURE_SPEC:OPTIONAL_ENCOUNTER_FEATURE_SPEC;
+  return {id,kind:spec.kind,position:{...position},radius:spec.radius,mandatory:false,
+    presentationKey:spec.presentationKey,eventKind:spec.eventKind,visualKey:spec.visualKey};
+}
 const WORLD_EVENT_FEATURE_SPEC=Object.freeze({category:'event' as const,kind:'event' as const,
   count:2,radius:28,presentationKey:'world.optionalEvent',eventKind:'world_event_discovered',
   visualKey:'wilderness_event'});
@@ -323,12 +336,8 @@ export function planWildernessFeatures(seed: number, layout: Readonly<WorldLayou
   const rng = seededRandom(seed);
   const optionals: WildernessFeature[] = [];
   const variants = [
-    { category: 'encounter' as const, kind: 'encounterZone' as const,
-      count: 2, radius: 48, presentationKey: 'world.optionalEncounter', eventKind: 'optional_encounter_discovered',
-      visualKey: 'wilderness_encounter' },
-    { category: 'poi' as const, kind: 'poi' as const,
-      count: 3, radius: 26, presentationKey: 'world.optionalPoi', eventKind: 'poi_discovered',
-      visualKey: 'wilderness_poi' },
+    OPTIONAL_ENCOUNTER_FEATURE_SPEC,
+    OPTIONAL_POI_FEATURE_SPEC,
     { category: 'treasure' as const, kind: 'treasure' as const,
       count: 2, radius: 22, presentationKey: 'world.optionalTreasure', eventKind: 'treasure_discovered',
       visualKey: 'wilderness_treasure' },
