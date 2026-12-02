@@ -10,6 +10,7 @@ import { ACTOR_RADIUS, createZoneNavigation } from './navigation';
 import { createRegionSettlementPadTest } from './regionSuitability';
 
 export const SETTLEMENT_GRADE_APRON=80;
+export const SETTLEMENT_NEIGHBOR_PAD_FADE=40;
 export const SETTLEMENT_MAX_CUT_FILL=24;
 export const SETTLEMENT_TARGET_GRADE=.10;
 export const MAX_SETTLEMENT_GRADE_PADS=4;
@@ -26,7 +27,7 @@ export interface SettlementGradePatch {
   readonly inputGrade: number;
 }
 export type SettlementGradeFailure='boundary'|'protected-ground'|'cut-fill'|'pad-grade'|'new-barrier'|
-  'no-change'|'drainage'|'water-mask'|'channel-stage'|'crossing'|'pad-policy';
+  'overlapping-cores'|'no-change'|'drainage'|'water-mask'|'channel-stage'|'crossing'|'pad-policy';
 export interface SettlementGradeEvidence {
   readonly patches: readonly SettlementGradePatch[];
   readonly replayed: boolean;
@@ -46,8 +47,9 @@ function touches(a: SettlementGradePatch['support'],b: SettlementGradePatch['sup
 /** Compress the native height differences of a small raster-aligned core
  * toward its mean, retaining a gentle nonzero grade rather than carving
  * a pond-like flat plane. An 80-unit linear apron returns exactly to the
- * native seam. Up to four overlapping proposals may be attempted atomically;
- * all final pad grades are checked again. Changes are capped relative to
+ * native seam. Up to four disjoint core proposals may be attempted atomically;
+ * apron overlaps fade toward every other core and cannot alter it.
+ * Touching cores are rejected; all final pad grades are checked again. Changes are capped relative to
  * the original lattice, not each intermediate proposal.
  * Whole-region priority flood, water mask, steep mask and bank-limited
  * profiles must agree exactly with the previously accepted authority.
@@ -92,10 +94,18 @@ export function gradeRegionSettlementPads(field: RegionBiomeField,requests: read
   };
   // Canonical order so callers cannot change the earthworks by reordering pads.
   const sorted=[...requests].sort((a,b)=>a.id<b.id?-1:1);
-  for(const p of sorted){
-    const x0=Math.floor((p.point.x-p.halfWidth)/size)*size,x1=Math.ceil((p.point.x+p.halfWidth)/size)*size;
-    const y0=Math.floor((p.point.y-p.halfHeight)/size)*size,y1=Math.ceil((p.point.y+p.halfHeight)/size)*size;
-    if(x0<0||y0<0||x1>s.bounds.width||y1>s.bounds.height)return reject('boundary');
+  const cores=sorted.map(p=>({p,x0:Math.floor((p.point.x-p.halfWidth)/size)*size,
+    x1:Math.ceil((p.point.x+p.halfWidth)/size)*size,
+    y0:Math.floor((p.point.y-p.halfHeight)/size)*size,
+    y1:Math.ceil((p.point.y+p.halfHeight)/size)*size}));
+  if(cores.some(q=>q.x0<0||q.y0<0||q.x1>s.bounds.width||q.y1>s.bounds.height))
+    return reject('boundary');
+  const needsGrading=cores.some(q=>maxGrade(q.x0,q.y0,q.x1,q.y1)>.12);
+  if(!needsGrading)return reject('no-change');
+  if(cores.some((q,i)=>cores.slice(i+1).some(t=>q.x0<=t.x1&&q.x1>=t.x0&&q.y0<=t.y1&&q.y1>=t.y0)))
+    return reject('overlapping-cores');
+  for(const entry of cores){
+    const {p,x0,x1,y0,y1}=entry;
     const originalGrade=maxGrade(x0,y0,x1,y1);
     if(originalGrade<=.12)continue;
     const a=SETTLEMENT_GRADE_APRON,ax0=x0-a,ax1=x1+a,ay0=y0-a,ay1=y1+a;
@@ -117,7 +127,14 @@ export function gradeRegionSettlementPads(field: RegionBiomeField,requests: read
     for(let y=ay0+size;y<ay1;y+=size)for(let x=ax0+size;x<ax1;x+=size){
       const i=y/size*stride+x/size,z=elevation[i]!;
       if(s.hydrology.lakeByVertex[i]!==-1)return reject('protected-ground');
-      const weight=Math.min(1,(x-ax0)/a,(ax1-x)/a,(y-ay0)/a,(ay1-y)/a);
+      let weight=Math.min(1,(x-ax0)/a,(ax1-x)/a,(y-ay0)/a,(ay1-y)/a);
+      const inCore=x>=x0&&x<=x1&&y>=y0&&y<=y1;
+      if(!inCore)for(const other of cores){
+        if(other===entry)continue;
+        const distance=Math.max(0,other.x0-x,x-other.x1,other.y0-y,y-other.y1);
+        weight*=Math.min(1,distance/SETTLEMENT_NEIGHBOR_PAD_FADE);
+      }
+      if(weight===0)continue;
       const next=z+(mean-z)*(1-scale)*weight;
       const delta=Math.abs(next-native[i]!);
       if(!Number.isFinite(next)||next<0||next>480||delta>SETTLEMENT_MAX_CUT_FILL)return reject('cut-fill');
