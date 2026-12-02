@@ -3,6 +3,9 @@
 // starter and hunt actors. No renderer, quest credit, reward or game install.
 import type {Point} from '../core/types';
 import type {EnemyUnit} from '../enemies/enemies';
+import type {QuestLedger} from '../quests/questDialogue';
+import {FIRST_QUEST_ID} from '../quests/firstQuest';
+import {questKillCredits} from './questPopulation';
 import type {ActIRegionSiteCandidate} from './actIRegionSites';
 import type {RegionTradeRoadPlan} from './regionTradeRoads';
 import type {ContextPoiPlan} from './regionContextPois';
@@ -28,6 +31,14 @@ export type RegionPopulationSessionResult=
   | {readonly status:'rejected';readonly reason:Rejection}
   | {readonly status:'ready';readonly session:RegionPopulationSession};
 export type RegionPopulationStep='moved'|'unchanged'|'inactive'|'dead'|'unknown-member'|'invalid-input'|'outside-territory'|'blocked';
+export type RegionPopulationDamageResult=
+  | {readonly status:'ignored';readonly reason:'unknown-member'|'invalid-damage'|'inactive'|'dead'|'invalid-state'}
+  | {readonly status:'damaged';readonly actorId:string;readonly applied:number}
+  | {readonly status:'defeated';readonly actorId:string;readonly applied:number;readonly occurrenceId:string};
+export interface RegionPopulationQuestCredits {
+  readonly starter:string[];
+  readonly hunt:string[];
+}
 export interface RegionPopulationActivationDelta extends PopulationDelta {
   /** Current resident actor chunks, not a second streaming/load authority. */
   readonly activeChunkIds:readonly ChunkId[];
@@ -151,6 +162,36 @@ export class RegionPopulationSession {
     const p=this.policies.get(id);
     return p?this.tryStep(id,p.origin,maxDistance):'unknown-member';
   }
+  /** Trusted simulation boundary: accept already-resolved damage, not a
+   * player request or a damage formula. Only the first live-to-dead
+   * transition emits a defeat occurrence. This does not deliver rewards. */
+  applyResolvedDamage(id:string,damage:number):RegionPopulationDamageResult{
+    const u=this.units.get(id);
+    if(!u)return {status:'ignored',reason:'unknown-member'};
+    if(!Number.isFinite(damage)||damage<=0)return {status:'ignored',reason:'invalid-damage'};
+    if(!u.actor.alive)return {status:'ignored',reason:'dead'};
+    if(!this.activeIds.has(id))return {status:'ignored',reason:'inactive'};
+    if(!Number.isFinite(u.actor.health)||!Number.isFinite(u.actor.maxHealth)||
+      u.actor.health<=0||u.actor.health>u.actor.maxHealth||!contains(u.actor,this.policies.get(id)!))
+      return {status:'ignored',reason:'invalid-state'};
+    const applied=Math.min(damage,u.actor.health);
+    u.actor.health-=applied;
+    if(u.actor.health>0)return Object.freeze({status:'damaged',actorId:id,applied});
+    u.actor.health=0;u.actor.alive=false;u.intent=null;u.effects=[];
+    return Object.freeze({status:'defeated',actorId:id,applied,occurrenceId:'population-'+this.sessionId+'-'+id});
+  }
+  /** Same finite starter and hunt reconciliation as the live authority:
+   * any authoritative finite death may count for the active first quest;
+   * only the canonical three hunt boars may count for the active hunt.
+   * Re-read the authoritative quest ledger before committing each credit. */
+  questCredits(ledger:QuestLedger):RegionPopulationQuestCredits{
+    const actors=this.population.allUnits().map(u=>u.actor),
+      first=ledger.quests.find(q=>q.questId===FIRST_QUEST_ID),
+      processed=new Set(first?.processedEventIds??[]),
+      starter=first?.status==='active'?actors.filter(a=>!a.alive&&a.health===0)
+        .map(a=>'first-'+this.sessionId+'-'+a.id).filter(id=>!processed.has(id)):[];
+    return {starter,hunt:questKillCredits(this.plan.hunt,actors,ledger,this.sessionId)};
+  }
   snapshot():RegionPopulationSnapshot{
     return {seed:this.plan.seed,terrainSeed:this.plan.terrainSeed,sessionId:this.sessionId,
       rosterKey:this.rosterKey,enemies:this.population.snapshot()};
@@ -165,7 +206,11 @@ export class RegionPopulationSession {
     const restored=validatedPopulationUnits(value.enemies,this.population.allUnits(),this.obstacles,undefined,this.nav);
     if(!restored||restored.some(u=>{
       const p=this.policies.get(u.actor.id);
-      return !p||!contains(u.actor,p);
+      const current=this.units.get(u.actor.id);
+      // A stale same-instance snapshot cannot reanimate a defeated unit
+      // or restore a windup centered outside the certified territory.
+      return !p||!current||!contains(u.actor,p)||(!current.actor.alive&&u.actor.alive)||
+        (u.intent!==null&&(!u.actor.alive||!contains(u.intent,p)));
     }))return false;
     if(!this.population.restore(restored,this.obstacles))return false;
     this.activeIds.clear();return true;
