@@ -15,6 +15,8 @@ export const MAX_REGION_SITE_REQUESTS=32;
 export const MAX_SITE_TOLERANCE=1280;
 export const MAX_SITE_HALF_EXTENT=320;
 export const MAX_SITE_SEARCH_STEPS=50000;
+/** Working separation window from a graveyard footprint to the nearest actual settlement. */
+export const GRAVEYARD_SETTLEMENT_CONTEXT_POLICY=Object.freeze({minGap:120,maxGap:640});
 export type RegionReservationKind=Exclude<RegionSiteKind,'road'>;
 export interface RegionSiteRequest {
   readonly id: string;
@@ -29,12 +31,17 @@ export interface RegionSiteRequest {
   readonly centerBiomes?: readonly RegionLandBiome[];
   /** Optional hard context constraint, never permission to occupy rock. */
   readonly rockContext?: DungeonRockContextKind;
+  /** Optional joint-assignment relation, not evidence of historical settlement. */
+  readonly settlementContext?: 'graveyard';
 }
 export interface RegionReservedFootprint {
   readonly x: number;
   readonly y: number;
   readonly width: number;
   readonly height: number;
+}
+export interface GraveyardSettlementContextEvidence {
+  readonly kind:'graveyard';readonly settlementId:string;readonly gap:number;
 }
 export interface RegionReservedSite {
   readonly id: string;
@@ -47,6 +54,7 @@ export interface RegionReservedSite {
   readonly minGap: number;
   readonly settlementPads?: SettlementPadPlan;
   readonly rockContext?: DungeonRockContextEvidence;
+  readonly settlementContext?: GraveyardSettlementContextEvidence;
 }
 export interface RegionSiteEvidence {
   readonly id: string;
@@ -55,6 +63,8 @@ export interface RegionSiteEvidence {
   readonly envelopeCount?: number;
   readonly padRejectedCount?: number;
   readonly rockContextRejectedCount?: number;
+  /** Count of joint search choices rejected by the context after ordinary spacing. */
+  readonly settlementContextRejectedCount?: number;
 }
 interface SitePlanBase {
   readonly evidence: readonly RegionSiteEvidence[];
@@ -85,6 +95,8 @@ export function validateRegionSiteRequests(requests: readonly RegionSiteRequest[
       a.halfWidth<REGION_SITE_POLICY[a.kind].radius||a.halfHeight<REGION_SITE_POLICY[a.kind].radius||
       a.halfWidth>MAX_SITE_HALF_EXTENT||a.halfHeight>MAX_SITE_HALF_EXTENT||
       !Number.isFinite(a.minGap)||a.minGap<0||a.minGap>320||
+      (a.settlementContext!==undefined&&(a.kind!=='exploration'||a.settlementContext!=='graveyard'||
+        !requests.some(t=>t.kind==='settlement')))||
       (a.rockContext!==undefined&&(a.kind!=='exploration'||!Object.hasOwn(DUNGEON_ROCK_CONTEXT_POLICY,a.rockContext)))||
       (a.centerBiomes!==undefined&&(!a.centerBiomes.length||a.centerBiomes.some(k=>!REGION_BIOMES.includes(k)||String(k)==='water-reservation'))))
       throw new RangeError('Invalid site request: '+a.id);
@@ -104,6 +116,20 @@ export function regionSiteFootprintsSeparated(a: RegionReservedSite,b: RegionRes
   const dy=Math.max(x.y-y.y-y.height,y.y-x.y-x.height);
   if(dx<0&&dy<0)return false;
   return Math.hypot(Math.max(0,dx),Math.max(0,dy))>=Math.max(a.minGap,b.minGap);
+}
+/** The actual nearest selected town, including a too-near town, is
+ * authoritative. A farther town cannot excuse a too-close graveyard. */
+function graveyardContext(site:RegionReservedSite,selected:readonly RegionReservedSite[]):GraveyardSettlementContextEvidence|null{
+  const x=site.footprint;
+  let gap=Infinity,settlementId='';
+  for(const a of selected){
+    if(a.kind!=='settlement')continue;
+    const y=a.footprint,d=Math.hypot(Math.max(0,x.x-y.x-y.width,y.x-x.x-x.width),
+      Math.max(0,x.y-y.y-y.height,y.y-x.y-x.height));
+    if(d<gap||(d===gap&&a.id<settlementId)){gap=d;settlementId=a.id;}
+  }
+  if(gap<GRAVEYARD_SETTLEMENT_CONTEXT_POLICY.minGap||gap>GRAVEYARD_SETTLEMENT_CONTEXT_POLICY.maxGap)return null;
+  return Object.freeze({kind:'graveyard',settlementId,gap});
 }
 interface Choice {readonly site:RegionReservedSite;readonly component:number;readonly rank:number;}
 interface Row {readonly id:string;readonly choices:readonly Choice[];readonly envelopeCount?:number;readonly padRejectedCount?:number;readonly rockContextRejectedCount?:number;}
@@ -170,9 +196,13 @@ export function planRegionSiteReservations(field: RegionBiomeField,requests: rea
     componentIds:Object.freeze([...new Set(row.choices.map(c=>c.component))].sort((a,b)=>a-b)),
     ...(row.envelopeCount!==undefined?{envelopeCount:row.envelopeCount,padRejectedCount:row.padRejectedCount}:{}),
     ...(row.rockContextRejectedCount!==undefined?{rockContextRejectedCount:row.rockContextRejectedCount}:{})})));
+  const contextualIds=new Set(requests.filter(a=>a.settlementContext==='graveyard').map(a=>a.id)),
+    contextRejections=new Map<string,number>();
+  const finalEvidence=():readonly RegionSiteEvidence[]=>contextualIds.size?
+    Object.freeze(evidence.map(e=>contextualIds.has(e.id)?Object.freeze({...e,settlementContextRejectedCount:contextRejections.get(e.id)??0}):e)):evidence;
   let searchSteps=0;
   const reject=(reason:RejectedRegionSitePlan['reason']): RejectedRegionSitePlan=>
-    Object.freeze({status:'rejected',reason,evidence,searchSteps});
+    Object.freeze({status:'rejected',reason,evidence:finalEvidence(),searchSteps});
   if(!rows.length)return reject('missing-sites');
   if(rows.some(row=>!row.choices.length))return reject('no-local-candidate');
   const common=evidence[0]!.componentIds.filter(c=>evidence.every(e=>e.componentIds.includes(c)));
@@ -182,8 +212,15 @@ export function planRegionSiteReservations(field: RegionBiomeField,requests: rea
   const ordered=common.map(component=>({component,cost:rows.reduce((n,row)=>n+row.choices.find(c=>c.component===component)!.site.displacement,0)}))
     .sort((a,b)=>a.cost-b.cost||a.component-b.component);
   for(const {component} of ordered){
-    const local=rows.map(row=>({id:row.id,choices:row.choices.filter(c=>c.component===component)}))
+    const orderedLocal=rows.map(row=>({id:row.id,choices:row.choices.filter(c=>c.component===component)}))
       .sort((a,b)=>a.choices.length-b.choices.length||(a.id<b.id?-1:1));
+    // Keep the relative order of every unconstrained row. Only defer
+    // contextual rows until all actual town footprints are assigned.
+    const local=orderedLocal.filter(row=>!contextualIds.has(row.id));
+    if(contextualIds.size){
+      const lastTown=local.reduce((last,row,i)=>row.choices[0]!.site.kind==='settlement'?i:last,-1);
+      local.splice(lastTown+1,0,...orderedLocal.filter(row=>contextualIds.has(row.id)));
+    }
     const selected: RegionReservedSite[]=[];
     const search=(index: number): boolean=>{
       if(index===local.length)return true;
@@ -191,7 +228,13 @@ export function planRegionSiteReservations(field: RegionBiomeField,requests: rea
         if(searchSteps>=maxSearchSteps)return false;
         searchSteps++;
         if(selected.some(other=>!regionSiteFootprintsSeparated(choice.site,other)))continue;
-        selected.push(choice.site);
+        let site=choice.site;
+        if(contextualIds.has(site.id)){
+          const relation=graveyardContext(site,selected);
+          if(!relation){contextRejections.set(site.id,(contextRejections.get(site.id)??0)+1);continue;}
+          site=Object.freeze({...site,settlementContext:relation});
+        }
+        selected.push(site);
         if(search(index+1))return true;
         selected.pop();
       }
@@ -204,7 +247,7 @@ export function planRegionSiteReservations(field: RegionBiomeField,requests: rea
       const settlementPadAudit=padPlanner?auditRegionSettlementPads(field,sites):undefined;
       if(settlementPadAudit&&(!settlementPadAudit.allAccessClear||!settlementPadAudit.conservativeAnchorAudit.allRequiredReachable))
         return reject('settlement-layout-disconnected');
-      return Object.freeze({status:'placed',componentId:component,sites,audit,evidence,searchSteps,
+      return Object.freeze({status:'placed',componentId:component,sites,audit,evidence:finalEvidence(),searchSteps,
         ...(settlementPadAudit?{settlementPadAudit}:{})});
     }
     if(searchSteps>=maxSearchSteps)return reject('search-budget-exhausted');
