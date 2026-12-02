@@ -20,7 +20,18 @@ export interface PreviewAttempt {
   readonly components: number;
   readonly isolated: number;
 }
+export interface PreviewMetrics {
+  readonly generationMs: number;
+  readonly vertexCount: number;
+  readonly cellCount: number;
+  readonly barrierCount: number;
+}
+export interface PreviewRasterMetrics {
+  readonly rasterMs: number;
+  readonly rasterBytes: number;
+}
 export interface PreviewMetadata {
+  readonly metrics: PreviewMetrics;
   readonly worldSeed: number;
   readonly terrainSeed: number;
   readonly selectedAttempt: number;
@@ -34,9 +45,9 @@ export interface PreviewMetadata {
     readonly labels:readonly number[];readonly largestComponent:number;readonly count:number};
 }
 export type PreviewResponse =
-  | {kind:'accepted';metadata:PreviewMetadata;raster:PreviewRaster;layer:RegionPreviewLayer}
-  | {kind:'rejected';reason:string;attempts:readonly PreviewAttempt[]}
-  | {kind:'raster';raster:PreviewRaster;layer:RegionPreviewLayer}
+  | {kind:'accepted';metadata:PreviewMetadata;raster:PreviewRaster;layer:RegionPreviewLayer;rasterMetrics:PreviewRasterMetrics}
+  | {kind:'rejected';reason:string;attempts:readonly PreviewAttempt[];generationMs:number}
+  | {kind:'raster';raster:PreviewRaster;layer:RegionPreviewLayer;rasterMetrics:PreviewRasterMetrics}
   | {kind:'point';id:number;info:PreviewPointInfo|null}
   | {kind:'error';message:string};
 
@@ -50,6 +61,11 @@ function attempts(outcome: RegionCandidateOutcome): readonly PreviewAttempt[] {
     placementFailure:a.placement?.status==='rejected'?a.placement.reason:null,
     components:a.componentCount,isolated:a.isolatedSampleCount}));
 }
+function rasterize(surface: Extract<RegionCandidateOutcome,{status:'accepted'}>['plan']['surface'],
+  layer: RegionPreviewLayer): {raster:PreviewRaster;rasterMetrics:PreviewRasterMetrics} {
+  const start=performance.now(),raster=buildRegionPreviewRaster(surface,layer);
+  return {raster,rasterMetrics:{rasterMs:performance.now()-start,rasterBytes:raster.rgba.byteLength}};
+}
 scope.onmessage=event=>{
   const message=event.data;
   try{
@@ -62,11 +78,13 @@ scope.onmessage=event=>{
         {id:'East fixture',point:{x:5500,y:2500},maxDisplacement:message.tolerance},
         {id:'Crypt fixture',point:{x:4300,y:3400},maxDisplacement:message.tolerance}
       ];
+      const generationStart=performance.now();
       const outcome=buildRegionCandidateWithAnchorPlacement(message.seed,anchors,{
         cellSize:message.resolution===40?40:20,bedCellSize:message.resolution
       });
+      const generationMs=performance.now()-generationStart;
       if(outcome.status==='rejected'){
-        scope.postMessage({kind:'rejected',reason:outcome.reason,attempts:attempts(outcome)});
+        scope.postMessage({kind:'rejected',reason:outcome.reason,attempts:attempts(outcome),generationMs});
         return;
       }
       accepted=outcome;
@@ -75,15 +93,16 @@ scope.onmessage=event=>{
       const largest=[...c.components].sort((a,b)=>b.sampleCount-a.sampleCount||a.id-b.id)[0]?.id??-1;
       const metadata: PreviewMetadata={worldSeed:outcome.worldSeed,terrainSeed:outcome.terrainSeed,
         selectedAttempt:outcome.selectedAttempt,attempts:attempts(outcome),summary:summarizePreviewSurface(s),
+        metrics:{generationMs,vertexCount:s.heightGrid.elevation.length,cellCount:s.cells.length,barrierCount:s.barriers.length},
         anchors:regionPreviewAnchors(outcome),decks:s.decks.map(d=>d.footprint),passes:s.replayPasses.map(p=>p.footprint),
         rivers:s.rivers.map(r=>({start:r.start,end:r.end,supported:r.kind==='channel'&&supported.has(r.from)})),
         connectivity:{columns:c.columns,rows:c.rows,sampleSize:c.sampleSize,labels:c.componentBySample,
           largestComponent:largest,count:c.components.length}};
-      const raster=buildRegionPreviewRaster(s,message.layer);
-      scope.postMessage({kind:'accepted',metadata,raster,layer:message.layer},[raster.rgba.buffer]);
+      const {raster,rasterMetrics}=rasterize(s,message.layer);
+      scope.postMessage({kind:'accepted',metadata,raster,layer:message.layer,rasterMetrics},[raster.rgba.buffer]);
     }else if(message.kind==='layer'&&accepted){
-      const raster=buildRegionPreviewRaster(accepted.plan.surface,message.layer);
-      scope.postMessage({kind:'raster',raster,layer:message.layer},[raster.rgba.buffer]);
+      const {raster,rasterMetrics}=rasterize(accepted.plan.surface,message.layer);
+      scope.postMessage({kind:'raster',raster,layer:message.layer,rasterMetrics},[raster.rgba.buffer]);
     }else if(message.kind==='inspect'){
       scope.postMessage({kind:'point',id:message.id,
         info:accepted?inspectRegionPreviewPoint(accepted.plan.surface,message.point):null});
