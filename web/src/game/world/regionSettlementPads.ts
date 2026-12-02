@@ -4,7 +4,7 @@
 import type { Point } from '../core/types';
 import { ACTOR_RADIUS, createZoneNavigation, type Obstacle } from './navigation';
 import { settlementStructureSize, type StructureKind } from './settlementStructures';
-import { createRegionSettlementEnvelopeTest, createRegionSettlementPadTest, createRegionSettlementGradingProposalTest } from './regionSuitability';
+import { createRegionSettlementEnvelopeTest, createRegionMixedDrySettlementEnvelopeTest, createRegionSettlementPadTest, createRegionSettlementGradingProposalTest } from './regionSuitability';
 import type { RegionBiomeField } from './regionBiomes';
 import type { RegionReservedSite } from './regionSiteReservations';
 import { buildRegionSurfaceBarriers } from './regionSurfaceGeometry';
@@ -63,16 +63,17 @@ export function isAdaptedSettlementId(id: string): id is AdaptedSettlementId {
  * buildings are chosen. Use native ground only; no fabricated flat planes.
  * Enumerate 10-unit centers, choose the best in each quadrant, then try
  * all distinct-quadrant assignments (at most 4P3). */
-export function createRegionSettlementPadPlanner(field: RegionBiomeField) {
-  return makePlanner(field,false);
+export function createRegionSettlementPadPlanner(field: RegionBiomeField,ecology: 'strict'|'mixed-dry'='strict') {
+  if(ecology!=='strict'&&ecology!=='mixed-dry')throw new RangeError('Invalid settlement envelope ecology');
+  return makePlanner(field,false,ecology==='mixed-dry');
 }
 /** Geometry proposal only: these pads may require actual grading.
  * Never use this result as a placed settlement or obstacle permission. */
 export function createRegionSettlementEarthworkProposalPlanner(field: RegionBiomeField) {
   return makePlanner(field,true);
 }
-function makePlanner(field: RegionBiomeField,proposal: boolean) {
-  const envelope=createRegionSettlementEnvelopeTest(field),
+function makePlanner(field: RegionBiomeField,proposal: boolean,mixedDry=false) {
+  const envelope=mixedDry?createRegionMixedDrySettlementEnvelopeTest(field):createRegionSettlementEnvelopeTest(field),
     pad=proposal?createRegionSettlementGradingProposalTest(field):createRegionSettlementPadTest(field);
   function plan(id: AdaptedSettlementId,center: Readonly<Point>,halfWidth: number,halfHeight: number): SettlementPadPlan|null {
     if(!isAdaptedSettlementId(id)||!Number.isFinite(halfWidth)||!Number.isFinite(halfHeight)||

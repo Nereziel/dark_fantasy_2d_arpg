@@ -36,23 +36,26 @@ export interface RegionSuitabilityField {
  * checked, including clipped edge cells; exact touching is permitted. */
 export const REGION_SITE_VETO_FLAGS=Object.freeze({blocked:1,water:2,crossing:4,grade:8,waterDistance:16,biome:32});
 export type RegionSiteVeto=keyof typeof REGION_SITE_VETO_FLAGS;
-function cellVetoes(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>,i: number,maxGrade: number): number {
+function cellVetoes(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>,i: number,maxGrade: number,mixedDry=false): number {
   const c=field.surface.cells[i]!,biome=REGION_BIOMES[field.labels[i]!]!;
   const wrongBiome=kind==='settlement'?
-    (biome!=='dry-scrub'&&biome!=='meadow'&&biome!=='woodland'):
+    (!isFavorableSettlementBiome(biome)&&!(mixedDry&&(biome==='deep-forest'||biome==='highland'))):
     kind==='camp'?(biome==='highland'||biome==='wetland'):false;
   const v=REGION_SITE_VETO_FLAGS;
   return (c.blocked?v.blocked:0)|(c.river||c.lakeId!==-1||c.wetLakeIds.length?v.water:0)|
     (c.deckId||c.replayPassId?v.crossing:0)|(c.maxSlope>maxGrade?v.grade:0)|
     (field.waterDistance[i]!<REGION_SITE_POLICY[kind].minWaterDistance?v.waterDistance:0)|(wrongBiome?v.biome:0);
 }
-function prefixMask(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>,maxGrade: number=REGION_SITE_POLICY[kind].maxGrade): Uint32Array {
+function isFavorableSettlementBiome(biome: string): boolean {
+  return biome==='dry-scrub'||biome==='meadow'||biome==='woodland';
+}
+function prefixMask(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>,maxGrade: number=REGION_SITE_POLICY[kind].maxGrade,mixedDry=false): Uint32Array {
   const {columns,rows}=field.surface,stride=columns+1;
   const prefix=new Uint32Array(stride*(rows+1));
   for(let row=0;row<rows;row++){
     let count=0;
     for(let col=0;col<columns;col++){
-      count+=Number(cellVetoes(field,kind,row*columns+col,maxGrade)!==0);
+      count+=Number(cellVetoes(field,kind,row*columns+col,maxGrade,mixedDry)!==0);
       prefix[(row+1)*stride+col+1]=prefix[row*stride+col+1]!+count;
     }
   }
@@ -69,6 +72,13 @@ export function createRegionSiteFootprintTest(field: RegionBiomeField,kind: Excl
  * up to the exploration-grade limit. This does not certify flat pads. */
 export function createRegionSettlementEnvelopeTest(field: RegionBiomeField) {
   return createRectTest(field,'settlement',REGION_SITE_POLICY.exploration.maxGrade,REGION_SITE_POLICY.settlement.radius);
+}
+/** Working mixed-dry envelope policy: retain all physical vetoes and exclude
+ * wetland; allow deep forest/highland only outside strict construction pads.
+ * At least half the actual footprint area must retain the original ecology. */
+export const MIXED_DRY_MIN_FAVORABLE_FRACTION=.5;
+export function createRegionMixedDrySettlementEnvelopeTest(field: RegionBiomeField) {
+  return createRectTest(field,'settlement',REGION_SITE_POLICY.exploration.maxGrade,REGION_SITE_POLICY.settlement.radius,true);
 }
 /** Strict native building terrace or service court. Actual smaller
  * rectangles use the unchanged settlement grade and all other vetoes. */
@@ -105,9 +115,9 @@ export function inspectRegionSettlementEnvelope(field: RegionBiomeField,point: R
   }
   return Object.freeze({outside,counts:Object.freeze(counts)});
 }
-function createRectTest(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>,maxGrade: number,minHalfExtent: number) {
+function createRectTest(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>,maxGrade: number,minHalfExtent: number,mixedDry=false) {
   const {bounds,cellSize,columns}=field.surface,stride=columns+1;
-  const prefix=prefixMask(field,kind,maxGrade);
+  const prefix=prefixMask(field,kind,maxGrade,mixedDry);
   return (point: Readonly<Point>,halfWidth: number,halfHeight: number): boolean=>{
     const {x,y}=point;
     if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(halfWidth)||!Number.isFinite(halfHeight)||
@@ -115,7 +125,17 @@ function createRectTest(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'ro
       x-halfWidth<0||y-halfHeight<0||x+halfWidth>bounds.width||y+halfHeight>bounds.height)return false;
     const c0=Math.floor((x-halfWidth)/cellSize),c1=Math.ceil((x+halfWidth)/cellSize);
     const r0=Math.floor((y-halfHeight)/cellSize),r1=Math.ceil((y+halfHeight)/cellSize);
-    return prefix[r1*stride+c1]!-prefix[r0*stride+c1]!-prefix[r1*stride+c0]!+prefix[r0*stride+c0]! === 0;
+    if(prefix[r1*stride+c1]!-prefix[r0*stride+c1]!-prefix[r1*stride+c0]!+prefix[r0*stride+c0]! !== 0)return false;
+    if(!mixedDry)return true;
+    // Exact overlap area, including fractional and clipped edge cells.
+    let favorableArea=0;
+    for(let row=r0;row<r1;row++)for(let col=c0;col<c1;col++){
+      const i=row*columns+col,c=field.surface.cells[i]!;
+      if(!isFavorableSettlementBiome(REGION_BIOMES[field.labels[i]!]!))continue;
+      favorableArea+=Math.max(0,Math.min(x+halfWidth,c.x+c.width)-Math.max(x-halfWidth,c.x))*
+        Math.max(0,Math.min(y+halfHeight,c.y+c.height)-Math.max(y-halfHeight,c.y));
+    }
+    return favorableArea>=4*halfWidth*halfHeight*MIXED_DRY_MIN_FAVORABLE_FRACTION;
   };
 }
 
