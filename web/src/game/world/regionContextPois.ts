@@ -36,6 +36,16 @@ export const REGION_CONTEXT_POI_SPECS=Object.freeze([
     biomes:Object.freeze(['dry-scrub','meadow','woodland','deep-forest'] as const),
     roadMin:160,roadMax:600,roadPreferred:280,settlementMin:320,settlementMax:1200,settlementPreferred:720})
 ] as const satisfies readonly ContextPoiSpec[]);
+/** Separate required legacy object identities; never aliases for the
+ * optional contextual shrine or ruin. Working distances in world units. */
+export const REGION_FIELD_RESERVATION_SPECS=Object.freeze([
+  Object.freeze({id:'act1.field.soul-shrine',kind:'exploration',halfWidth:80,halfHeight:80,minGap:80,
+    biomes:Object.freeze(['dry-scrub','meadow','woodland','deep-forest'] as const),
+    roadMin:140,roadMax:640,roadPreferred:220,settlementMin:120,settlementMax:1200,settlementPreferred:640}),
+  Object.freeze({id:'act1.field.field-chest',kind:'exploration',halfWidth:72,halfHeight:72,minGap:80,
+    biomes:Object.freeze(['dry-scrub','meadow','woodland','deep-forest'] as const),
+    roadMin:140,roadMax:800,roadPreferred:320,settlementMin:180,settlementMax:1500,settlementPreferred:540})
+] as const satisfies readonly ContextPoiSpec[]);
 export interface ContextPoiEvidence {
   readonly biome:RegionLandBiome;
   readonly roadDistance:number;
@@ -118,6 +128,31 @@ function roadGeometry(roads:PlannedRegionTradeRoads,points:readonly Readonly<Poi
  */
 export function planRegionContextPois(field:RegionBiomeField,sitePlan:AcceptedRegionSitePlan,
   roads:RegionTradeRoadPlan,options:ContextPoiOptions={}):ContextPoiPlan{
+  return planCatalogue(field,sitePlan,roads,options,REGION_CONTEXT_POI_SPECS,[]);
+}
+/** Explicit field catalogue after the existing optional proposals. Do not
+ * move or overwrite a previously reserved POI. Caller owns the same region.
+ * The object stage interprets an omitted field slot as atomic rejection. */
+export function planRegionFieldReservations(field:RegionBiomeField,sitePlan:AcceptedRegionSitePlan,
+  roads:RegionTradeRoadPlan,context:Extract<ContextPoiPlan,{status:'planned'}>,options:ContextPoiOptions={}):ContextPoiPlan{
+  const previous=context.sites;
+  if(previous.length>REGION_CONTEXT_POI_SPECS.length)throw new RangeError('Detached optional catalogue');
+  const tests={camp:createRegionSiteFootprintTest(field,'camp'),exploration:createRegionSiteFootprintTest(field,'exploration')};
+  for(const a of previous){
+    const spec=REGION_CONTEXT_POI_SPECS.find(s=>s.id===a.id),p=a.point,f=a.footprint;
+    if(!spec||a.kind!==spec.kind||a.minGap!==spec.minGap||a.displacement!==0||
+      a.requestedPoint.x!==p.x||a.requestedPoint.y!==p.y||f.x!==p.x-spec.halfWidth||f.y!==p.y-spec.halfHeight||
+      f.width!==2*spec.halfWidth||f.height!==2*spec.halfHeight||
+      !tests[spec.kind](p,spec.halfWidth,spec.halfHeight)||
+      [...sitePlan.sites,...previous.filter(b=>b!==a)].some(b=>!regionSiteFootprintsSeparated(a,b))||
+      !context.evidence.some(e=>e.id===a.id&&e.status==='placed'&&e.sampleId===a.sampleId))
+      throw new RangeError('Detached optional reservation: '+a.id);
+  }
+  return planCatalogue(field,sitePlan,roads,options,REGION_FIELD_RESERVATION_SPECS,previous);
+}
+
+function planCatalogue(field:RegionBiomeField,sitePlan:AcceptedRegionSitePlan,roads:RegionTradeRoadPlan,
+  options:ContextPoiOptions,catalogue:readonly ContextPoiSpec[],previous:readonly ContextPoiReservation[]):ContextPoiPlan{
   const budget=options.maxAuditAttemptsPerSite??DEFAULT_CONTEXT_POI_AUDIT_ATTEMPTS;
   if(!Number.isSafeInteger(budget)||budget<0||budget>MAX_CONTEXT_POI_AUDIT_ATTEMPTS)
     throw new RangeError('Invalid contextual POI audit budget');
@@ -130,7 +165,7 @@ export function planRegionContextPois(field:RegionBiomeField,sitePlan:AcceptedRe
     const x=id%columns*step,y=Math.floor(id/columns)*step;
     return Object.freeze({x:x+Math.min(step,bounds.width-x)/2,y:y+Math.min(step,bounds.height-y)/2});
   });
-  const required=[...sitePlan.sites].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0),ids=new Set<string>();
+  const required=[...sitePlan.sites,...previous].sort((a,b)=>a.id<b.id?-1:a.id>b.id?1:0),ids=new Set<string>();
   for(const a of required){
     const p=points[a.sampleId],f=a.footprint;
     if(!p||p.x!==a.point.x||p.y!==a.point.y||ids.has(a.id)||!a.id||
@@ -140,7 +175,7 @@ export function planRegionContextPois(field:RegionBiomeField,sitePlan:AcceptedRe
       throw new RangeError('Detached required site: '+a.id);
     ids.add(a.id);
   }
-  if(REGION_CONTEXT_POI_SPECS.some(a=>ids.has(a.id)))throw new RangeError('Contextual POI identity collision');
+  if(catalogue.some(a=>ids.has(a.id)))throw new RangeError('Contextual POI identity collision');
   const towns=required.filter(a=>a.kind==='settlement');
   if(towns.length<2||roads.settlements.length!==towns.length||
     towns.some(a=>!a.settlementPads||!roads.settlements.some(t=>t.id===a.id&&t.nodeId===a.sampleId)||
@@ -148,8 +183,11 @@ export function planRegionContextPois(field:RegionBiomeField,sitePlan:AcceptedRe
     throw new RangeError('Detached settlement road plan');
   const geometry=roadGeometry(roads,points,columns),seed=deriveRegionStreamSeed(field.worldSeed,'features'),
     tests={camp:createRegionSiteFootprintTest(field,'camp'),exploration:createRegionSiteFootprintTest(field,'exploration')};
+  // Recheck actual road clearance of supplied prior optional footprints.
+  for(const a of previous)if(geometry.all.some(e=>segmentGap(a.footprint,e)<CONTEXT_POI_ROAD_GAP))
+    throw new RangeError('Detached optional road clearance: '+a.id);
   const placed:ContextPoiReservation[]=[],evidence:ContextPoiAttempt[]=[];
-  for(const spec of REGION_CONTEXT_POI_SPECS){
+  for(const spec of catalogue){
     const choices:Choice[]=[];
     for(let id=0;id<count;id++){
       if(g.componentBySample[id]!==sitePlan.componentId)continue;
