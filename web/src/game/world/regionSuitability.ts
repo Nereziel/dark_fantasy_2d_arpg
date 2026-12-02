@@ -54,27 +54,37 @@ function prefixMask(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>
   return prefix;
 }
 
+/** Reuse the exact same policy for larger rectangular site reservations.
+ * A legal footprint is terrain evidence, not permission to build obstacles. */
+export function createRegionSiteFootprintTest(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>) {
+  const {bounds,cellSize,columns}=field.surface,stride=columns+1;
+  const prefix=prefixMask(field,kind);
+  return (point: Readonly<Point>,halfWidth: number,halfHeight: number): boolean=>{
+    const {x,y}=point;
+    if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(halfWidth)||!Number.isFinite(halfHeight)||
+      halfWidth<REGION_SITE_POLICY[kind].radius||halfHeight<REGION_SITE_POLICY[kind].radius||
+      x-halfWidth<0||y-halfHeight<0||x+halfWidth>bounds.width||y+halfHeight>bounds.height)return false;
+    const c0=Math.floor((x-halfWidth)/cellSize),c1=Math.ceil((x+halfWidth)/cellSize);
+    const r0=Math.floor((y-halfHeight)/cellSize),r1=Math.ceil((y+halfHeight)/cellSize);
+    return prefix[r1*stride+c1]!-prefix[r0*stride+c1]!-prefix[r1*stride+c0]!+prefix[r0*stride+c0]! === 0;
+  };
+}
+
 export function buildRegionSuitability(field: RegionBiomeField): RegionSuitabilityField {
-  const surface=field.surface,{bounds,cellSize,columns}=surface,stride=columns+1;
+  const surface=field.surface,{bounds}=surface;
   const graph=analyzeRegionSurfaceConnectivity(surface);
   const mainComponentId=[...graph.components].sort((a,b)=>b.sampleCount-a.sampleCount||a.id-b.id)[0]?.id??-1;
   const flags=new Array<number>(graph.componentBySample.length).fill(0);
   const xs=Array.from({length:graph.columns},(_,i)=>i*graph.sampleSize+Math.min(graph.sampleSize,bounds.width-i*graph.sampleSize)/2);
   const ys=Array.from({length:graph.rows},(_,i)=>i*graph.sampleSize+Math.min(graph.sampleSize,bounds.height-i*graph.sampleSize)/2);
-  const clear=(prefix: Uint32Array,x: number,y: number,r: number): boolean=>{
-    if(x-r<0||y-r<0||x+r>bounds.width||y+r>bounds.height)return false;
-    const c0=Math.floor((x-r)/cellSize),c1=Math.ceil((x+r)/cellSize);
-    const r0=Math.floor((y-r)/cellSize),r1=Math.ceil((y+r)/cellSize);
-    return prefix[r1*stride+c1]!-prefix[r0*stride+c1]!-prefix[r1*stride+c0]!+prefix[r0*stride+c0]! === 0;
-  };
   // Road candidates reuse actual actor-clearance nodes, including approved
   // crossings. No assertion about a particular edge, road grade or route.
   for(let i=0;i<flags.length;i++)if(graph.componentBySample[i]!>=0)flags[i]=REGION_SITE_FLAGS.road;
   for(const kind of ['settlement','camp','exploration'] as const){
-    const prefix=prefixMask(field,kind),r=REGION_SITE_POLICY[kind].radius;
+    const clear=createRegionSiteFootprintTest(field,kind),r=REGION_SITE_POLICY[kind].radius;
     for(let i=0;i<flags.length;i++){
       if(graph.componentBySample[i]!<0)continue;
-      if(clear(prefix,xs[i%graph.columns]!,ys[Math.floor(i/graph.columns)]!,r))
+      if(clear({x:xs[i%graph.columns]!,y:ys[Math.floor(i/graph.columns)]!},r,r))
         flags[i]=flags[i]!|REGION_SITE_FLAGS[kind];
     }
   }
