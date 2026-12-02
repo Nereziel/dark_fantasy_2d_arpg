@@ -95,3 +95,10 @@ export function planActIDungeonEntrances(world:WildernessRuntimeWorld):ActIDunge
 export function buildActIDungeonInterior(seed:number,id:ActIDungeonId):ProceduralDungeonResult{
   return generateProceduralDungeon(dungeonInteriorSeed(seed,id));
 }
+
+/** Explicit candidate-only interior profile. The existing live adapter above
+ * remains unchanged until entry/return, population, theme and quest audits
+ * have passed on installed geometry. Keep the existing semantic seed domains. */
+export function buildActIDungeonInteriorCandidate(seed:number,id:ActIDungeonId):ProceduralDungeonResult{
+  return generateProceduralDungeon(dungeonInteriorSeed(seed,id),{profile:id});
+}

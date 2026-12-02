@@ -8,7 +8,7 @@
  */
 import type { Point } from '../core/types';
 import {
-  ACTOR_RADIUS, canOccupy, findPath, WORLD_HEIGHT, WORLD_WIDTH,
+  ACTOR_RADIUS, canOccupy, findPath, createZoneNavigation, WORLD_HEIGHT, WORLD_WIDTH,
   type Obstacle
 } from './navigation';
 import { CRYPT_BOSS_POSITIONS, CRYPT_EXIT } from './generator';
@@ -19,6 +19,7 @@ export const MAX_ROOMS = 9;
 export const MAX_TILE_COUNT = (WORLD_WIDTH / DUNGEON_TILE_SIZE) * (WORLD_HEIGHT / DUNGEON_TILE_SIZE);
 
 export type DungeonSeed = number;
+export type DungeonModuleProfile = 'crypt' | 'mine' | 'cave';
 export type DungeonRoomType =
   | 'entrance' | 'corridor' | 'combat' | 'elite' | 'event'
   | 'treasure' | 'trap' | 'secret' | 'boss';
@@ -82,6 +83,8 @@ export interface ProceduralDungeonResult {
   readonly width: number;
   readonly height: number;
   readonly source: 'generated' | 'fallback';
+  /** Absent for the original crypt-compatible layout. */
+  readonly profile?: DungeonModuleProfile;
   readonly rooms: readonly DungeonRoom[];
   readonly doors: readonly DungeonDoor[];
   readonly tiles: readonly DungeonTile[];
@@ -94,6 +97,8 @@ export interface ProceduralDungeonResult {
   readonly validation: DungeonValidationReport;
 }
 export interface DungeonGenerationOptions {
+  /** Explicit candidate geometry; crypt/default keeps the legacy contract. */
+  readonly profile?: DungeonModuleProfile;
   /** Zero skips procedural attempts and tests the deterministic fallback. */
   readonly maxAttempts?: number;
   /** Must match the fixed navigation dimensions until the coordinator adapts navigation. */
@@ -146,14 +151,29 @@ const doorId = (seed: number, a: DungeonCell, b: DungeonCell): string => {
 const centerOf = (b: DungeonBounds): Point =>
   ({ x: b.x + b.width / 2, y: b.y + b.height / 2 });
 
-function roomBounds(slot: DungeonCell): DungeonBounds {
-  return slot.col === 3 && slot.row === 1
-    ? { x: 1280, y: 520, width: 480, height: 400 }
-    : { x: SLOT_X[slot.col]!, y: SLOT_Y[slot.row]!, width: 240, height: 240 };
+const validProfile = (value: unknown): value is DungeonModuleProfile =>
+  value === 'crypt' || value === 'mine' || value === 'cave';
+
+function roomBounds(slot: DungeonCell, profile: DungeonModuleProfile): DungeonBounds {
+  if (slot.col === 3 && slot.row === 1) return { x: 1280, y: 520, width: 480, height: 400 };
+  const x = SLOT_X[slot.col]!, y = SLOT_Y[slot.row]!;
+  // Preserve the entrance and boss arena coordinate contracts. All other
+  // rectangles are centered on the same slot and aligned to the tile grid.
+  if (profile === 'crypt' || (slot.col === 0 && slot.row === 1))
+    return { x, y, width: 240, height: 240 };
+  if (profile === 'mine') return { x: x - 40, y: y + 40, width: 320, height: 160 };
+  const narrow = (slot.col + slot.row) % 2 === 0;
+  const width = narrow ? 160 : 320;
+  // Leave an actual corridor gap above/below the fixed boss arena.
+  const height = slot.col === 3 ? 240 : narrow ? 320 : 160;
+  return { x: x + (240 - width) / 2, y: y + (240 - height) / 2, width, height };
+}
+function passageHalfWidth(profile: DungeonModuleProfile, horizontal: boolean): number {
+  return profile === 'mine' ? 40 : profile === 'cave' && !horizontal ? 40 : 80;
 }
 
 /** Verify and derive a corridor between two orthogonally adjacent room slots. */
-function connection(a: DungeonRoom, b: DungeonRoom):
+function connection(a: DungeonRoom, b: DungeonRoom, profile: DungeonModuleProfile):
   { passage: DungeonBounds; portalA: Point; portalB: Point } | null {
   const dx = b.slot.col - a.slot.col;
   const dy = b.slot.row - a.slot.row;
@@ -164,11 +184,11 @@ function connection(a: DungeonRoom, b: DungeonRoom):
     const start = left.bounds.x + left.bounds.width;
     const gap = right.bounds.x - start;
     if (gap <= 0 || centerOf(left.bounds).y !== centerOf(right.bounds).y) return null;
-    const y = centerOf(left.bounds).y;
+    const y = centerOf(left.bounds).y, half = passageHalfWidth(profile, true);
     const portalLeft = { x: start - 20, y };
     const portalRight = { x: right.bounds.x + 20, y };
     return {
-      passage: { x: start, y: y - 80, width: gap, height: 160 },
+      passage: { x: start, y: y - half, width: gap, height: 2 * half },
       portalA: dx > 0 ? portalLeft : portalRight,
       portalB: dx > 0 ? portalRight : portalLeft
     };
@@ -178,11 +198,11 @@ function connection(a: DungeonRoom, b: DungeonRoom):
   const start = top.bounds.y + top.bounds.height;
   const gap = bottom.bounds.y - start;
   if (gap <= 0) return null;
-  const x = a.slot.col === 3 ? 1440 : centerOf(top.bounds).x;
+  const x = a.slot.col === 3 ? 1440 : centerOf(top.bounds).x, half = passageHalfWidth(profile, false);
   const portalTop = { x, y: start - 20 };
   const portalBottom = { x, y: bottom.bounds.y + 20 };
   return {
-    passage: { x: x - 80, y: start, width: 160, height: gap },
+    passage: { x: x - half, y: start, width: 2 * half, height: gap },
     portalA: dy > 0 ? portalTop : portalBottom,
     portalB: dy > 0 ? portalBottom : portalTop
   };
@@ -251,12 +271,12 @@ function makeObstacles(seed: number, tiles: readonly DungeonTile[]): Obstacle[] 
 
 function makeDungeon(
   seed: number, slots: readonly Slot[], middle: readonly DungeonRoomType[],
-  secretSlot?: Slot
+  secretSlot: Slot | undefined, profile: DungeonModuleProfile
 ): Omit<ProceduralDungeonResult, 'validation' | 'source'> {
   const rooms: DungeonRoom[] = slots.map(([col, row], index) => {
     const slot = { col, row };
     const type: DungeonRoomType = index === 0 ? 'entrance' : index === 7 ? 'boss' : middle[index - 1]!;
-    const bounds = roomBounds(slot);
+    const bounds = roomBounds(slot, profile);
     const center = centerOf(bounds);
     return {
       id: roomId(seed, slot), type, slot, bounds, center, required: true, doorIds: [],
@@ -270,7 +290,7 @@ function makeDungeon(
   });
   const doors: DungeonDoor[] = [];
   const addDoor = (a: DungeonRoom, b: DungeonRoom): void => {
-    const geometry = connection(a, b);
+    const geometry = connection(a, b, profile);
     if (!geometry) throw new RangeError('Disconnected dungeon module slots');
     const id = doorId(seed, a.slot, b.slot);
     doors.push({
@@ -287,7 +307,7 @@ function makeDungeon(
   }
   if (secretSlot) {
     const slot = { col: secretSlot[0], row: secretSlot[1] };
-    const bounds = roomBounds(slot);
+    const bounds = roomBounds(slot, profile);
     const center = centerOf(bounds);
     const secret: DungeonRoom = {
       id: roomId(seed, slot), slot, bounds, center, type: 'secret',
@@ -308,6 +328,7 @@ function makeDungeon(
   });
   return {
     seed, width: WORLD_WIDTH, height: WORLD_HEIGHT, rooms, doors, tiles, obstacles,
+    ...(profile === 'crypt' ? {} : { profile }),
     playerSpawn: { ...CRYPT_EXIT }, exitPosition: { ...CRYPT_EXIT },
     encounterSpawns, bossSpawn: { ...CRYPT_BOSS_POSITIONS[0]! },
     bossGuardSpawns: CRYPT_BOSS_POSITIONS.slice(1).map(point => ({ ...point }))
@@ -337,6 +358,8 @@ export function validateProceduralDungeon(input: unknown): DungeonValidationRepo
   if (!uint32(input.seed)) return invalid('invalid uint32 dungeon seed');
   if (input.width !== WORLD_WIDTH || input.height !== WORLD_HEIGHT) return invalid('unsupported bounds');
   if (input.source !== 'generated' && input.source !== 'fallback') return invalid('invalid generation source');
+  const profile = input.profile === undefined ? 'crypt' : input.profile;
+  if (!validProfile(profile)) return invalid('invalid dungeon module profile');
   if (!Array.isArray(input.rooms) || input.rooms.length < REQUIRED.length || input.rooms.length > MAX_ROOMS
     || !Array.isArray(input.doors) || input.doors.length < REQUIRED.length - 1 || input.doors.length > MAX_ROOMS
     || !Array.isArray(input.tiles) || input.tiles.length !== MAX_TILE_COUNT
@@ -370,7 +393,7 @@ export function validateProceduralDungeon(input: unknown): DungeonValidationRepo
       || !TYPES.includes(room.type) || types.has(room.type)
       || typeof room.required !== 'boolean' || room.required !== (room.type !== 'secret')
       || !validBounds(room.bounds) || !finitePoint(room.center)
-      || !sameBounds(room.bounds, roomBounds(room.slot))
+      || !sameBounds(room.bounds, roomBounds(room.slot, profile))
       || !samePoint(room.center, centerOf(room.bounds))
       || !Array.isArray(room.doorIds) || room.doorIds.length > 4
       || room.doorIds.some(id => typeof id !== 'string')
@@ -413,7 +436,7 @@ export function validateProceduralDungeon(input: unknown): DungeonValidationRepo
     const a = roomMap.get(door.roomAId);
     const b = roomMap.get(door.roomBId);
     if (!a || !b) return invalid('missing door target');
-    const geometry = connection(a, b);
+    const geometry = connection(a, b, profile);
     const pair = doorId(seed, a.slot, b.slot);
     if (!geometry || door.id !== pair || seenPairs.has(pair)
       || door.kind !== (a.type === 'secret' || b.type === 'secret' ? 'hidden' : 'open')
@@ -528,6 +551,24 @@ export function validateProceduralDungeon(input: unknown): DungeonValidationRepo
     canOccupy({ x: safeStart.x + dx!, y: safeStart.y + dy! }, ACTOR_RADIUS, obstacles))) {
     return invalid('no safe first movement step');
   }
+  // New profiles must also satisfy the exact movement contract, including
+  // the optional secret and each direct doorway segment. The original
+  // crypt validator and its checkedPaths count remain unchanged.
+  if (profile !== 'crypt') {
+    const nav = createZoneNavigation({ width: WORLD_WIDTH, height: WORLD_HEIGHT }, obstacles);
+    for (const door of doors) {
+      if (!nav.movementSegmentClear(door.portalA, door.portalB, obstacles, ACTOR_RADIUS))
+        return invalid('blocked exact doorway segment');
+    }
+    const exactGoals = [...goals, ...rooms.filter(room => !room.required).map(room => room.center)];
+    for (const goal of exactGoals) {
+      if (!nav.canOccupy(goal, ACTOR_RADIUS)
+        || (!samePoint(safeStart, goal) && (!nav.findMovementPath(safeStart, goal, ACTOR_RADIUS).length
+          || !nav.findMovementPath(goal, safeStart, ACTOR_RADIUS).length)))
+        return invalid('unreachable exact movement objective or return');
+    }
+    return { valid: true, errors: [], checkedPaths: exactGoals.length };
+  }
   return { valid: true, errors: [], checkedPaths: goals.length };
 }
 
@@ -540,9 +581,11 @@ export function generateProceduralDungeon(
   seed: number, options: DungeonGenerationOptions = {}
 ): ProceduralDungeonResult {
   if (!uint32(seed)) throw new RangeError('DungeonSeed must be an exact uint32');
-  if (!isRecord(options) || Object.keys(options).some(key => key !== 'maxAttempts' && key !== 'bounds')) {
+  if (!isRecord(options) || Object.keys(options).some(key => key !== 'maxAttempts' && key !== 'bounds' && key !== 'profile')) {
     throw new RangeError('Invalid dungeon generation options');
   }
+  const profile = options.profile === undefined ? 'crypt' : options.profile;
+  if (!validProfile(profile)) throw new RangeError('Invalid dungeon module profile');
   const maxAttempts: unknown = options.maxAttempts ?? MAX_ATTEMPTS;
   if (typeof maxAttempts !== 'number' || !Number.isInteger(maxAttempts)
     || maxAttempts < 0 || maxAttempts > MAX_ATTEMPTS) {
@@ -576,7 +619,7 @@ export function generateProceduralDungeon(
     const secret = random() < 0.75 && candidates.length > 0
       ? candidates[Math.floor(random() * candidates.length)]
       : undefined;
-    const plan = makeDungeon(seed, slots, middle, secret);
+    const plan = makeDungeon(seed, slots, middle, secret, profile);
     const draft = { ...plan, source: 'generated' as const };
     const validation = validateProceduralDungeon(draft);
     if (validation.valid) return { ...draft, validation };
@@ -585,7 +628,7 @@ export function generateProceduralDungeon(
   // Known fixed, open eight-room path with all required features and boss guards.
   // This is subject to the SAME full validation; no invalid fallback can escape.
   const fallback = {
-    ...makeDungeon(seed, SLOT_PATHS[0]!, ['corridor', 'combat', 'elite', 'event', 'treasure', 'trap']),
+    ...makeDungeon(seed, SLOT_PATHS[0]!, ['corridor', 'combat', 'elite', 'event', 'treasure', 'trap'], undefined, profile),
     source: 'fallback' as const
   };
   const validation = validateProceduralDungeon(fallback);
