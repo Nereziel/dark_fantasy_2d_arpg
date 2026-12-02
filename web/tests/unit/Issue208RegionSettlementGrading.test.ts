@@ -8,7 +8,7 @@ import { createRegionSettlementEnvelopeTest, createRegionSettlementPadTest, insp
 import { gradeRegionSettlementPads, SETTLEMENT_GRADE_APRON, SETTLEMENT_MAX_CUT_FILL } from '../../src/game/world/regionSettlementGrading';
 import { planGradedRegionSiteReservations, MAX_SETTLEMENT_GRADE_REPLAYS, MAX_SETTLEMENT_GRADE_PROPOSALS } from '../../src/game/world/regionSettlementGradingSearch';
 import { planRegionSiteReservations, type RegionSiteRequest } from '../../src/game/world/regionSiteReservations';
-import { buildActIRegionSiteCandidate } from '../../src/game/world/actIRegionSites';
+import { buildActIRegionSiteCandidate, ACT_I_REGION_SITE_SPECS } from '../../src/game/world/actIRegionSites';
 
 const opts={cellSize:20 as const,bedCellSize:20 as const,riverThreshold:1e12,maxPasses:0,maxReplayPasses:0,maxReplayBridges:0};
 function fixture(slope=.16,width=640,height=640,moisture=.44){
@@ -87,7 +87,7 @@ describe('#208 WG4c drainage-gated settlement earthworks',()=>{
     expect(()=>gradeRegionSettlementPads(b,[])).toThrow(RangeError);
   });
 
-  it('rejects any changed drainage routes and never publishes failed grade proposals',()=>{
+  it('rejects newly steep apron cells before drainage replay and never publishes failed proposals',()=>{
     const field=fixture(.16);
     const p=gradeRegionSettlementPads(field,[{...pad,halfWidth:100,halfHeight:100}]);
     if(p.status==='accepted')expect(regionReplayDrainageUnchanged(field.surface,p.field.surface)).toBe(true);
@@ -98,10 +98,23 @@ describe('#208 WG4c drainage-gated settlement earthworks',()=>{
     const b=buildRegionBiomeField(terrain,42),before=JSON.stringify(terrain);
     const trial=gradeRegionSettlementPads(b,[pad]);
     expect(trial.status).toBe('rejected');
-    if(trial.status==='rejected')expect(trial.reason).toBe('drainage');
-    expect(trial.evidence.replayed).toBe(true);expect('field' in trial).toBe(false);
+    if(trial.status==='rejected')expect(trial.reason).toBe('new-barrier');
+    expect(trial.evidence.replayed).toBe(false);expect('field' in trial).toBe(false);
     expect(JSON.stringify(terrain)).toBe(before);
   });
+
+  it('pins real-world exact drainage rejection and preserves the original owning field',()=>{
+    const terrain=buildRegionReplayPassPlan(buildRegionMacroGeography(1609937396),{cellSize:20,bedCellSize:20}).surface;
+    const field=buildRegionBiomeField(terrain,596033154);
+    const p=planGradedRegionSiteReservations(field,ACT_I_REGION_SITE_SPECS,50000);
+    expect(p.plan.status).toBe('rejected');
+    expect(p.field).toBe(field);
+    expect(p.grading.attemptedSiteId).toBe('north-village');
+    const trial=p.grading.trials.find(t=>t.sampleId===3070);
+    expect(trial?.result).toBe('drainage');
+    expect(trial?.evidence.replayed).toBe(true);
+    expect(trial?.evidence.changedVertexCount).toBe(211);
+  },30000);
 
   it('reports all vetoes with the exact envelope predicate, including overlapping reasons',()=>{
     const dry=fixture(.16),s=dry.surface;
