@@ -1,15 +1,15 @@
-name: Region preview diagnostics
+name: Region biome diagnostics
 
 on:
   push:
-    branches: [feat/wg2c3n-preview-browser-validation]
+    branches: [feat/wg3a-biome-diagnostics]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: region-preview-${{ github.ref }}
+  group: region-biome-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -28,18 +28,6 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci --prefer-offline --no-audit --no-fund
       - run: npm run check
-      - run: npm run test -- tests/unit/Issue208RegionPreviewGeometry.test.ts
+      - run: npm run test -- tests/unit/Issue208RegionBiomes.test.ts tests/unit/RegionBiomeDiagnosticPilot.test.ts
       - run: npm run build
       - run: node tests/region-preview-production.mjs
-      - run: npx playwright install --only-shell chromium
-      - run: npx playwright test --config playwright.region-preview.config.ts
-      - name: Retain diagnostic evidence
-        if: ${{ always() && !cancelled() }}
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: region-preview-diagnostics-${{ github.run_attempt }}
-          path: |
-            web/test-results/region-preview
-            web/test-results/region-preview-results.json
-          if-no-files-found: warn
-          retention-days: 3
