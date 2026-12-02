@@ -1,6 +1,8 @@
 // MIT — local development-only diagnostic; not imported by the game entry point.
-import { REGION_PREVIEW_COLORS, type RegionPreviewLayer, type PreviewRaster } from '../game/world/regionPreviewGeometry';
+import { REGION_PREVIEW_COLORS, REGION_BIOME_PALETTE, isBiomePreviewLayer, type RegionPreviewLayer, type PreviewRaster } from '../game/world/regionPreviewGeometry';
 import type { PreviewRequest, PreviewResponse, PreviewMetadata, PreviewRasterMetrics } from './regionPreview.worker';
+import { REGION_BIOMES } from '../game/world/regionBiomes';
+import { REGION_SITE_FLAGS, type RegionSiteKind } from '../game/world/regionSuitability';
 import type { Point } from '../game/core/types';
 
 if(!import.meta.env.DEV)throw Error('Region preview is development-only');
@@ -12,7 +14,7 @@ const get=<T extends HTMLElement>(id: string): T=>{
 const form=get<HTMLFormElement>('generate'),seed=get<HTMLInputElement>('seed'),
   tolerance=get<HTMLInputElement>('tolerance'),resolution=get<HTMLSelectElement>('resolution'),
   layer=get<HTMLSelectElement>('layer'),anchors=get<HTMLInputElement>('anchors'),
-  rivers=get<HTMLInputElement>('rivers'),samples=get<HTMLInputElement>('samples');
+  rivers=get<HTMLInputElement>('rivers'),samples=get<HTMLInputElement>('samples'),sites=get<HTMLSelectElement>('sites');
 const status=get<HTMLElement>('status'),details=get<HTMLElement>('details'),metrics=get<HTMLElement>('metrics'),
   point=get<HTMLElement>('point'),legend=get<HTMLElement>('legend'),map=get<HTMLCanvasElement>('map');
 const ctx=map.getContext('2d')!,buffer=document.createElement('canvas'),pixels=buffer.getContext('2d')!;
@@ -24,7 +26,7 @@ const layerValue=()=>layer.value as RegionPreviewLayer;
 const send=(request: PreviewRequest)=>worker?.postMessage(request);
 function clearMap(): void {
   metadata=undefined;raster=undefined;selectedPoint=undefined;inspection++;
-  layer.disabled=true;map.removeAttribute('data-layer');map.removeAttribute('data-generation');
+  layer.disabled=true;sites.disabled=true;map.removeAttribute('data-sites');map.removeAttribute('data-layer');map.removeAttribute('data-generation');
   ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,map.width,map.height);
   metrics.textContent='No accepted candidate.';
   legend.replaceChildren();point.textContent='Select a point on the map.';
@@ -33,6 +35,7 @@ function drawLegend(): void {
   const colors=REGION_PREVIEW_COLORS,l=installedLayer;
   const entries: [string,readonly number[]][]=
     l==='collision'?[['Blocked cell',colors.blocked],['Unblocked cell',colors.clear]]:
+      isBiomePreviewLayer(l)?REGION_BIOMES.map((name,i)=>[name,REGION_BIOME_PALETTE[i]!] as [string,readonly number[]]):
       l==='terrain'?[]:[['River reservation',colors.river],['Lake core',colors.lake],
         ['Partial lake reservation',colors.shore],['Steep ground',colors.steep],
         ...(l==='crossings'?[['Bridge deck',colors.deck],['Graded pass',colors.pass]] as [string,readonly number[]][]:[])];
@@ -42,6 +45,8 @@ function drawLegend(): void {
     swatch.className='swatch';swatch.style.backgroundColor='rgb('+rgb.join(',')+')';
     item.append(swatch,document.createTextNode(name));legend.append(item);
   }
+  if(l==='biome-blend')legend.append(document.createTextNode('Weighted land colors + hillshade; exact reserved water.'));
+  if(sites.value!=='none')legend.append(document.createTextNode('Amber dots: '+sites.value+' sample centers; not footprints or routes.'));
   if(raster)legend.append(document.createTextNode('Ground height '+raster.minElevation.toFixed(1)+'–'+raster.maxElevation.toFixed(1)));
 }
 function draw(): void {
@@ -81,7 +86,19 @@ function draw(): void {
     }
     ctx.globalAlpha=1;
   }
-  if(installedLayer==='crossings'){
+  if(sites.value!=='none'){
+    const g=m.connectivity,bit=REGION_SITE_FLAGS[sites.value as RegionSiteKind];
+    const dotPx=Math.min(3,g.sampleSize*Math.min(screenX,screenY)*.45);
+    ctx.globalAlpha=.85;ctx.fillStyle='#ffcb6b';
+    for(let i=0;i<m.siteFlags.length;i++)if(m.siteFlags[i]!&bit){
+      const x=i%g.columns*g.sampleSize,y=Math.floor(i/g.columns)*g.sampleSize;
+      ctx.fillRect(x+Math.min(g.sampleSize,r.width-x)/2-dotPx/(2*screenX),
+        y+Math.min(g.sampleSize,r.height-y)/2-dotPx/(2*screenY),dotPx/screenX,dotPx/screenY);
+    }
+    ctx.globalAlpha=1;
+  }
+  map.dataset.sites=sites.value;
+  if(installedLayer==='crossings'||isBiomePreviewLayer(installedLayer)){
     ctx.lineWidth=1.5/sx;
     ctx.strokeStyle='#ffdc9a';for(const f of m.decks)ctx.strokeRect(f.x,f.y,f.width,f.height);
     ctx.strokeStyle='#c2f6b8';for(const f of m.passes)ctx.strokeRect(f.x,f.y,f.width,f.height);
@@ -115,7 +132,8 @@ function installRaster(r: PreviewRaster,l: RegionPreviewLayer,m: PreviewRasterMe
     'First canvas draw: '+firstPaintMs.toFixed(1)+' ms',
     'Raster generation: '+m.rasterMs.toFixed(1)+' ms',
     'Raster bytes: '+m.rasterBytes,'Height vertices: '+perf.vertexCount,
-    'Surface cells: '+perf.cellCount,'Barrier rectangles: '+perf.barrierCount].join('\n');
+    'Surface cells: '+perf.cellCount,'Barrier rectangles: '+perf.barrierCount,
+    'Biome derivation: '+perf.biomeMs.toFixed(1)+' ms','Site suitability: '+perf.suitabilityMs.toFixed(1)+' ms'].join('\n');
   status.dataset.state='accepted';status.setAttribute('aria-busy','false');
 }
 function attemptText(attempts: PreviewMetadata['attempts']): string {
@@ -137,11 +155,13 @@ function generate(): void {
       current.terminate();worker=undefined;}
     else if(msg.kind==='rejected'){clearMap();status.dataset.state='rejected';status.setAttribute('aria-busy','false');status.textContent='Rejected: '+msg.reason;details.textContent=attemptText(msg.attempts);metrics.textContent='Worker generation: '+msg.generationMs.toFixed(1)+' ms (rejected)';}
     else if(msg.kind==='accepted'){
-      metadata=msg.metadata;layer.disabled=false;const m=metadata,s=m.summary;
+      metadata=msg.metadata;layer.disabled=false;sites.disabled=false;const m=metadata,s=m.summary;
       status.textContent='Accepted candidate · attempt '+(m.selectedAttempt+1)+' · '+m.connectivity.count+' sampled components';
       details.textContent='World seed: '+m.worldSeed+'\nTerrain seed: '+m.terrainSeed+'\n\n'+attemptText(m.attempts)+
         '\n\n'+Object.entries(s).map(([k,v])=>k+': '+v).join('\n')+
-        '\n\n'+m.anchors.map(a=>a.id+': '+a.resolved.x+', '+a.resolved.y+' (shift '+a.displacement.toFixed(1)+')').join('\n');
+        '\n\n'+m.anchors.map(a=>a.id+': '+a.resolved.x+', '+a.resolved.y+' (shift '+a.displacement.toFixed(1)+')').join('\n')+
+        '\n\nBiome coverage:\n'+m.biomeCoverage.map(c=>c.biome+': '+(c.fraction*100).toFixed(2)+'% ('+c.patchCount+' patches)').join('\n')+
+        '\n\nSite sample counts (largest navigation component / all):\n'+m.suitabilityCoverage.map(c=>c.kind+': '+c.mainComponentSampleCount+' / '+c.sampleCount+' ('+c.patchCount+' patches)').join('\n');
       if(msg.layer===layerValue())installRaster(msg.raster,msg.layer,msg.rasterMetrics);else send({kind:'layer',layer:layerValue()});
     }else if(msg.kind==='raster'&&msg.layer===layerValue())installRaster(msg.raster,msg.layer,msg.rasterMetrics);
     else if(msg.kind==='point'&&msg.id===inspection){
@@ -155,6 +175,7 @@ function generate(): void {
 form.addEventListener('submit',event=>{event.preventDefault();if(form.reportValidity())generate();});
 layer.addEventListener('change',()=>send({kind:'layer',layer:layerValue()}));
 for(const control of [anchors,rivers,samples])control.addEventListener('change',draw);
+sites.addEventListener('change',()=>{drawLegend();draw();});
 const resize=new ResizeObserver(()=>{
   if(raster&&(map.clientWidth!==lastDisplayWidth||map.clientHeight!==lastDisplayHeight))draw();
 });
