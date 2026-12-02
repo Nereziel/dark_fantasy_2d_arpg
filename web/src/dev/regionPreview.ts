@@ -1,0 +1,140 @@
+// MIT — local development-only diagnostic; not imported by the game entry point.
+import { REGION_PREVIEW_COLORS, type RegionPreviewLayer, type PreviewRaster } from '../game/world/regionPreviewGeometry';
+import type { PreviewRequest, PreviewResponse, PreviewMetadata } from './regionPreview.worker';
+import type { Point } from '../game/core/types';
+
+if(!import.meta.env.DEV)throw Error('Region preview is development-only');
+const get=<T extends HTMLElement>(id: string): T=>{
+  const e=document.getElementById(id);
+  if(!e)throw Error('Missing preview element '+id);
+  return e as T;
+};
+const form=get<HTMLFormElement>('generate'),seed=get<HTMLInputElement>('seed'),
+  tolerance=get<HTMLInputElement>('tolerance'),resolution=get<HTMLSelectElement>('resolution'),
+  layer=get<HTMLSelectElement>('layer'),anchors=get<HTMLInputElement>('anchors'),
+  rivers=get<HTMLInputElement>('rivers'),samples=get<HTMLInputElement>('samples');
+const status=get<HTMLElement>('status'),details=get<HTMLElement>('details'),
+  point=get<HTMLElement>('point'),legend=get<HTMLElement>('legend'),map=get<HTMLCanvasElement>('map');
+const ctx=map.getContext('2d')!,buffer=document.createElement('canvas'),pixels=buffer.getContext('2d')!;
+let worker: Worker|undefined,metadata: PreviewMetadata|undefined,raster: PreviewRaster|undefined;
+let inspection=0,selectedPoint: Point|undefined;
+const layerValue=()=>layer.value as RegionPreviewLayer;
+const send=(request: PreviewRequest)=>worker?.postMessage(request);
+function clearMap(): void {
+  metadata=undefined;raster=undefined;selectedPoint=undefined;inspection++;
+  layer.disabled=true;ctx.clearRect(0,0,map.width,map.height);
+  legend.replaceChildren();point.textContent='Select a point on the map.';
+}
+function drawLegend(): void {
+  const colors=REGION_PREVIEW_COLORS,l=layerValue();
+  const entries: [string,readonly number[]][]=
+    l==='collision'?[['Blocked cell',colors.blocked],['Unblocked cell',colors.clear]]:
+      l==='terrain'?[]:[['River reservation',colors.river],['Lake core',colors.lake],
+        ['Partial lake reservation',colors.shore],['Steep ground',colors.steep],
+        ...(l==='crossings'?[['Bridge deck',colors.deck],['Graded pass',colors.pass]] as [string,readonly number[]][]:[])];
+  legend.replaceChildren();
+  for(const [name,rgb] of entries){
+    const item=document.createElement('span'),swatch=document.createElement('span');
+    swatch.className='swatch';swatch.style.backgroundColor='rgb('+rgb.join(',')+')';
+    item.append(swatch,document.createTextNode(name));legend.append(item);
+  }
+  if(raster)legend.append(document.createTextNode('Ground height '+raster.minElevation.toFixed(1)+'–'+raster.maxElevation.toFixed(1)));
+}
+function draw(): void {
+  if(!raster||!metadata)return;
+  const r=raster,m=metadata;
+  const scale=Math.min(1320/r.width,840/r.height);
+  map.width=Math.max(1,Math.round(r.width*scale));map.height=Math.max(1,Math.round(r.height*scale));
+  const sx=map.width/r.width,sy=map.height/r.height;
+  ctx.setTransform(sx,0,0,sy,0,0);ctx.imageSmoothingEnabled=false;
+  // Draw at owning cell size, not scaled to the clipped region extent.
+  ctx.save();ctx.beginPath();ctx.rect(0,0,r.width,r.height);ctx.clip();
+  ctx.drawImage(buffer,0,0,r.columns*r.cellSize,r.rows*r.cellSize);
+  if(rivers.checked){
+    ctx.lineWidth=1.15/sx;
+    for(const supported of [true,false]){
+      ctx.beginPath();ctx.strokeStyle=supported?'#70d5d4':'#e3b46e';
+      for(const river of m.rivers)if(river.supported===supported){
+        ctx.moveTo(river.start.x,river.start.y);ctx.lineTo(river.end.x,river.end.y);
+      }
+      ctx.stroke();
+    }
+  }
+  if(samples.checked){
+    const g=m.connectivity;
+    for(let i=0;i<g.labels.length;i++){
+      const id=g.labels[i]!;if(id<0)continue;
+      const x=i%g.columns*g.sampleSize,y=Math.floor(i/g.columns)*g.sampleSize;
+      ctx.fillStyle=id===g.largestComponent?'#94de96':'#e1a3ef';
+      ctx.fillRect(x+Math.min(g.sampleSize,r.width-x)/2-2/sx,
+        y+Math.min(g.sampleSize,r.height-y)/2-2/sy,4/sx,4/sy);
+    }
+  }
+  if(layerValue()==='crossings'){
+    ctx.lineWidth=1.5/sx;
+    ctx.strokeStyle='#ffdc9a';for(const f of m.decks)ctx.strokeRect(f.x,f.y,f.width,f.height);
+    ctx.strokeStyle='#c2f6b8';for(const f of m.passes)ctx.strokeRect(f.x,f.y,f.width,f.height);
+  }
+  // Screen-pixel labels and marker sizes are independent of world scale.
+  ctx.restore();ctx.setTransform(1,0,0,1,0,0);
+  if(anchors.checked)for(const a of m.anchors){
+    const x=a.resolved.x*sx,y=a.resolved.y*sy,px=a.requested.x*sx,py=a.requested.y*sy;
+    ctx.lineWidth=1.5;ctx.strokeStyle='#f8e6ab';
+    if(a.displacement>0){ctx.strokeRect(px-3,py-3,6,6);ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(x,y);ctx.stroke();}
+    ctx.beginPath();ctx.arc(x,y,4.5,0,Math.PI*2);ctx.fillStyle='#ffdf8a';ctx.fill();
+    ctx.strokeStyle='#24251e';ctx.stroke();
+    ctx.font='12px system-ui';ctx.lineWidth=3;ctx.strokeStyle='#151916';ctx.strokeText(a.id,x+8,y-6);
+    ctx.fillStyle='#fff3d4';ctx.fillText(a.id,x+8,y-6);
+  }
+  if(selectedPoint){ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.beginPath();
+    ctx.arc(selectedPoint.x*sx,selectedPoint.y*sy,6,0,Math.PI*2);ctx.stroke();}
+}
+function installRaster(r: PreviewRaster): void {
+  raster=r;buffer.width=r.columns;buffer.height=r.rows;
+  pixels.putImageData(new ImageData(r.rgba,r.columns,r.rows),0,0);drawLegend();draw();
+}
+function attemptText(attempts: PreviewMetadata['attempts']): string {
+  return attempts.map(a=>'Attempt '+(a.index+1)+': '+a.seed+' / '+(a.failure??'accepted')+
+    (a.placementFailure?' ('+a.placementFailure+')':'')+' / '+a.components+' components / '+a.isolated+' isolated samples').join('\n');
+}
+function generate(): void {
+  worker?.terminate();clearMap();
+  status.textContent='Generating candidate…';details.textContent='Computing refined terrain, drainage, crossings and anchor placement.';
+  const current=new Worker(new URL('./regionPreview.worker.ts',import.meta.url),{type:'module'});
+  worker=current;
+  current.onerror=event=>{if(worker!==current)return;clearMap();status.textContent='Preview worker failed.';
+    details.textContent=event.message;current.terminate();worker=undefined;};
+  current.onmessage=(event: MessageEvent<PreviewResponse>)=>{
+    if(worker!==current)return;
+    const msg=event.data;
+    if(msg.kind==='error'){clearMap();status.textContent='Generation or preview failed.';details.textContent=msg.message;
+      current.terminate();worker=undefined;}
+    else if(msg.kind==='rejected'){clearMap();status.textContent='Rejected: '+msg.reason;details.textContent=attemptText(msg.attempts);}
+    else if(msg.kind==='accepted'){
+      metadata=msg.metadata;layer.disabled=false;const m=metadata,s=m.summary;
+      status.textContent='Accepted candidate · attempt '+(m.selectedAttempt+1)+' · '+m.connectivity.count+' sampled components';
+      details.textContent='World seed: '+m.worldSeed+'\nTerrain seed: '+m.terrainSeed+'\n\n'+attemptText(m.attempts)+
+        '\n\n'+Object.entries(s).map(([k,v])=>k+': '+v).join('\n')+
+        '\n\n'+m.anchors.map(a=>a.id+': '+a.resolved.x+', '+a.resolved.y+' (shift '+a.displacement.toFixed(1)+')').join('\n');
+      if(msg.layer===layerValue())installRaster(msg.raster);else send({kind:'layer',layer:layerValue()});
+    }else if(msg.kind==='raster'&&msg.layer===layerValue())installRaster(msg.raster);
+    else if(msg.kind==='point'&&msg.id===inspection){
+      const p=msg.info;
+      point.textContent=p?Object.entries(p).map(([k,v])=>k+': '+(typeof v==='number'&&!Number.isInteger(v)?v.toFixed(3):JSON.stringify(v))).join('\n'):'Outside owning surface.';
+    }
+  };
+  send({kind:'generate',seed:seed.valueAsNumber,tolerance:tolerance.valueAsNumber,
+    resolution:Number(resolution.value) as 10|20|40,layer:layerValue()});
+}
+form.addEventListener('submit',event=>{event.preventDefault();if(form.reportValidity())generate();});
+layer.addEventListener('change',()=>send({kind:'layer',layer:layerValue()}));
+for(const control of [anchors,rivers,samples])control.addEventListener('change',draw);
+map.addEventListener('click',event=>{
+  if(!raster)return;const rect=map.getBoundingClientRect();
+  const x=(event.clientX-rect.left-map.clientLeft)/map.clientWidth*raster.width;
+  const y=(event.clientY-rect.top-map.clientTop)/map.clientHeight*raster.height;
+  if(x<0||y<0||x>=raster.width||y>=raster.height)return;
+  selectedPoint={x,y};draw();point.textContent='Inspecting '+x.toFixed(1)+', '+y.toFixed(1);
+  send({kind:'inspect',id:++inspection,point:selectedPoint});
+});
+generate();
