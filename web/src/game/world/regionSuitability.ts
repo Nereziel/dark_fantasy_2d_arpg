@@ -1,5 +1,6 @@
 // MIT — #208 WG3b: conservative site suitability on the shared replay authority.
 // Sampled candidates only. No footprint installation, roads, relocation or new permissions.
+import type { Point } from '../core/types';
 import { ACTOR_RADIUS } from './navigation';
 import { analyzeRegionSurfaceConnectivity, type RegionSurfaceConnectivity } from './regionSurfaceConnectivity';
 import { REGION_BIOMES, type RegionBiomeField } from './regionBiomes';
@@ -64,7 +65,7 @@ export function buildRegionSuitability(field: RegionBiomeField): RegionSuitabili
     if(x-r<0||y-r<0||x+r>bounds.width||y+r>bounds.height)return false;
     const c0=Math.floor((x-r)/cellSize),c1=Math.ceil((x+r)/cellSize);
     const r0=Math.floor((y-r)/cellSize),r1=Math.ceil((y+r)/cellSize);
-    return prefix[r1*stride+c1]!-prefix[r0*stride+c1]!-prefix[r1*stride+c0]!+prefix[r0*stride+c0]!===0;
+    return prefix[r1*stride+c1]!-prefix[r0*stride+c1]!-prefix[r1*stride+c0]!+prefix[r0*stride+c0]! === 0;
   };
   // Road candidates reuse actual actor-clearance nodes, including approved
   // crossings. No assertion about a particular edge, road grade or route.
@@ -104,4 +105,24 @@ export function buildRegionSuitability(field: RegionBiomeField): RegionSuitabili
     return Object.freeze({kind,sampleCount,mainComponentSampleCount,patchCount,largestPatchSampleCount,sampledArea});
   });
   return Object.freeze({biomes:field,connectivity:graph,mainComponentId,flags:Object.freeze(flags),coverage:Object.freeze(coverage)});
+}
+
+export interface RegionSiteSample {
+  readonly sampleId: number;
+  readonly center: Readonly<Point>;
+  readonly componentId: number;
+  readonly kinds: readonly RegionSiteKind[];
+}
+/** Reports the center of the sample bucket containing the query. A click
+ * away from this center is NOT a certificate of that exact location. */
+export function sampleRegionSuitability(field: RegionSuitabilityField,point: Readonly<Point>): RegionSiteSample|null {
+  const {bounds}=field.biomes.surface,g=field.connectivity,s=g.sampleSize;
+  if(!Number.isFinite(point.x)||!Number.isFinite(point.y)||point.x<0||point.y<0||
+    point.x>=bounds.width||point.y>=bounds.height)return null;
+  const col=Math.floor(point.x/s),row=Math.floor(point.y/s),sampleId=row*g.columns+col;
+  const x=col*s,y=row*s;
+  return Object.freeze({sampleId,center:Object.freeze({
+    x:x+Math.min(s,bounds.width-x)/2,y:y+Math.min(s,bounds.height-y)/2}),
+    componentId:g.componentBySample[sampleId]!,
+    kinds:Object.freeze(REGION_SITE_KINDS.filter(k=>(field.flags[sampleId]!&REGION_SITE_FLAGS[k])!==0))});
 }
