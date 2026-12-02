@@ -4,7 +4,7 @@ import {ACT_I_DUNGEON_IDS,buildActIDungeonInteriorCandidate,dungeonInteriorSeed}
 import {validateProceduralDungeon,generateProceduralDungeon} from '../../src/game/world/proceduralDungeon';
 import {ACTOR_RADIUS,createZoneNavigation} from '../../src/game/world/navigation';
 it('measures distinct geometry profiles and exact two-way travel over sixteen world roots',()=>{
-  const results=[];
+  const results:{seed:number;id:typeof ACT_I_DUNGEON_IDS[number];ms:number;source:'generated'|'fallback';rooms:number;doors:number;walls:number;floor:number;legacyFloor:number;secret:boolean;mask:string}[]=[];
   for(let i=0;i<16;i++){
     const seed=Math.imul(i+1,0x85ebca6b)>>>0;
     for(const id of ACT_I_DUNGEON_IDS){
