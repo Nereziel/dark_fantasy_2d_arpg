@@ -5,7 +5,7 @@ const acceptedSeed=198677718;
 const preview='region-preview.html';
 const waitAccepted=async(page:Page)=>{
   await expect(page.locator('#status')).toHaveAttribute('data-state','accepted');
-  await expect(page.locator('#map')).toHaveAttribute('data-layer',/^(terrain|water|crossings|collision|biomes|biome-blend)$/);
+  await expect(page.locator('#map')).toHaveAttribute('data-layer',/^(terrain|water|crossings|collision|biomes|biome-blend|corruption)$/);
 };
 const generation=async(page:Page)=>page.locator('#map').getAttribute('data-generation');
 const canvasStats=async(page:Page)=>page.locator('#map').evaluate((node:HTMLCanvasElement)=>{
@@ -171,4 +171,29 @@ test('shows ecological labels, blended colors and footprint sample candidates wi
   await expect(page.locator('#map')).toHaveAttribute('data-generation',first!);
   expect(workers).toBe(1);expect(errors).toEqual([]);
   await info.attach('biome-metrics',{body:await page.locator('#metrics').innerText(),contentType:'text/plain'});
+});
+
+test('shows source-driven corruption, provenance and unchanged terrain generation',async({page},info)=>{
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  let workers=0;page.on('worker',()=>workers++);
+  await page.goto(preview);await waitAccepted(page);
+  const first=await generation(page);
+  await expect(page.locator('#details')).toContainText('Corruption (synthetic sources):');
+  await expect(page.locator('#details')).toContainText('crypt-fixture / crypt @ 4300, 3380');
+  await expect(page.locator('#metrics')).toContainText(/Corruption derivation: \d+\.\d ms/);
+  await page.locator('#anchors').uncheck();
+  await selectLayer(page,'biome-blend');
+  const clean=await page.locator('#map').evaluate((node:HTMLCanvasElement)=>node.toDataURL());
+  await selectLayer(page,'corruption');
+  await expect(page.locator('#legend')).toContainText('strongest local source');
+  expect(await page.locator('#map').evaluate((node:HTMLCanvasElement)=>node.toDataURL())).not.toBe(clean);
+  const map=page.locator('#map'),box=(await map.boundingBox())!;
+  await map.click({position:{x:1+(box.width-2)*4300/6600,y:1+(box.height-2)*3380/4200}});
+  await expect(page.locator('#point')).toContainText('corruption:');
+  await expect(page.locator('#point')).toContainText('"sourceId":"crypt-fixture"');
+  await info.attach('corruption-map',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+  await info.attach('corruption-metrics',{body:await page.locator('#metrics').innerText(),contentType:'text/plain'});
+  await selectLayer(page,'collision');await selectLayer(page,'corruption');
+  await expect(map).toHaveAttribute('data-generation',first!);
+  expect(workers).toBe(1);expect(errors).toEqual([]);
 });
