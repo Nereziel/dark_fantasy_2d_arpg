@@ -1,0 +1,128 @@
+// MIT — #208 WG3b: conservative site suitability on the shared replay authority.
+// Sampled candidates only. No footprint installation, roads, relocation or new permissions.
+import type { Point } from '../core/types';
+import { ACTOR_RADIUS } from './navigation';
+import { analyzeRegionSurfaceConnectivity, type RegionSurfaceConnectivity } from './regionSurfaceConnectivity';
+import { REGION_BIOMES, type RegionBiomeField } from './regionBiomes';
+
+export const REGION_SITE_KINDS=Object.freeze(['settlement','camp','exploration','road'] as const);
+export type RegionSiteKind=typeof REGION_SITE_KINDS[number];
+export const REGION_SITE_POLICY=Object.freeze({
+  settlement:Object.freeze({radius:80,maxGrade:.12,minWaterDistance:40}),
+  camp:Object.freeze({radius:40,maxGrade:.20,minWaterDistance:20}),
+  exploration:Object.freeze({radius:ACTOR_RADIUS,maxGrade:.30,minWaterDistance:0}),
+  road:Object.freeze({radius:ACTOR_RADIUS})
+});
+export const REGION_SITE_FLAGS=Object.freeze({settlement:1,camp:2,exploration:4,road:8});
+export interface RegionSiteCoverage {
+  readonly kind: RegionSiteKind;
+  readonly sampleCount: number;
+  readonly mainComponentSampleCount: number;
+  /** D4 patches of candidate centers, NOT a buildable polygon or path proof. */
+  readonly patchCount: number;
+  readonly largestPatchSampleCount: number;
+  readonly sampledArea: number;
+}
+export interface RegionSuitabilityField {
+  readonly biomes: RegionBiomeField;
+  readonly connectivity: RegionSurfaceConnectivity;
+  readonly mainComponentId: number;
+  /** Bit mask of REGION_SITE_FLAGS on the existing sample40 lattice. */
+  readonly flags: readonly number[];
+  readonly coverage: readonly RegionSiteCoverage[];
+}
+
+/** Summed-area table of forbidden owning cells. All positive overlap is
+ * checked, including clipped edge cells; exact touching is permitted. */
+function prefixMask(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>): Uint32Array {
+  const {columns,rows,cells}=field.surface,stride=columns+1;
+  const policy=REGION_SITE_POLICY[kind],prefix=new Uint32Array(stride*(rows+1));
+  for(let row=0;row<rows;row++){
+    let count=0;
+    for(let col=0;col<columns;col++){
+      const i=row*columns+col,c=cells[i]!,biome=REGION_BIOMES[field.labels[i]!]!;
+      const wrongBiome=kind==='settlement'?
+        (biome!=='dry-scrub'&&biome!=='meadow'&&biome!=='woodland'):
+        kind==='camp'?(biome==='highland'||biome==='wetland'):false;
+      const forbidden=c.blocked||c.river||c.lakeId!==-1||c.wetLakeIds.length>0||
+        !!(c.deckId||c.replayPassId)||c.maxSlope>policy.maxGrade||
+        field.waterDistance[i]!<policy.minWaterDistance||wrongBiome;
+      count+=Number(forbidden);
+      prefix[(row+1)*stride+col+1]=prefix[row*stride+col+1]!+count;
+    }
+  }
+  return prefix;
+}
+
+export function buildRegionSuitability(field: RegionBiomeField): RegionSuitabilityField {
+  const surface=field.surface,{bounds,cellSize,columns}=surface,stride=columns+1;
+  const graph=analyzeRegionSurfaceConnectivity(surface);
+  const mainComponentId=[...graph.components].sort((a,b)=>b.sampleCount-a.sampleCount||a.id-b.id)[0]?.id??-1;
+  const flags=new Array<number>(graph.componentBySample.length).fill(0);
+  const xs=Array.from({length:graph.columns},(_,i)=>i*graph.sampleSize+Math.min(graph.sampleSize,bounds.width-i*graph.sampleSize)/2);
+  const ys=Array.from({length:graph.rows},(_,i)=>i*graph.sampleSize+Math.min(graph.sampleSize,bounds.height-i*graph.sampleSize)/2);
+  const clear=(prefix: Uint32Array,x: number,y: number,r: number): boolean=>{
+    if(x-r<0||y-r<0||x+r>bounds.width||y+r>bounds.height)return false;
+    const c0=Math.floor((x-r)/cellSize),c1=Math.ceil((x+r)/cellSize);
+    const r0=Math.floor((y-r)/cellSize),r1=Math.ceil((y+r)/cellSize);
+    return prefix[r1*stride+c1]!-prefix[r0*stride+c1]!-prefix[r1*stride+c0]!+prefix[r0*stride+c0]! === 0;
+  };
+  // Road candidates reuse actual actor-clearance nodes, including approved
+  // crossings. No assertion about a particular edge, road grade or route.
+  for(let i=0;i<flags.length;i++)if(graph.componentBySample[i]!>=0)flags[i]=REGION_SITE_FLAGS.road;
+  for(const kind of ['settlement','camp','exploration'] as const){
+    const prefix=prefixMask(field,kind),r=REGION_SITE_POLICY[kind].radius;
+    for(let i=0;i<flags.length;i++){
+      if(graph.componentBySample[i]!<0)continue;
+      if(clear(prefix,xs[i%graph.columns]!,ys[Math.floor(i/graph.columns)]!,r))
+        flags[i]=flags[i]!|REGION_SITE_FLAGS[kind];
+    }
+  }
+  const coverage=REGION_SITE_KINDS.map(kind=>{
+    const bit=REGION_SITE_FLAGS[kind],seen=new Uint8Array(flags.length),queue=new Int32Array(flags.length);
+    let sampleCount=0,mainComponentSampleCount=0,patchCount=0,largestPatchSampleCount=0,sampledArea=0;
+    for(let i=0;i<flags.length;i++){
+      if(!(flags[i]!&bit))continue;
+      sampleCount++;
+      if(graph.componentBySample[i]===mainComponentId)mainComponentSampleCount++;
+      const x=i%graph.columns*graph.sampleSize,y=Math.floor(i/graph.columns)*graph.sampleSize;
+      sampledArea+=Math.min(graph.sampleSize,bounds.width-x)*Math.min(graph.sampleSize,bounds.height-y);
+      if(seen[i])continue;
+      patchCount++;let head=0,tail=1;seen[i]=1;queue[0]=i;
+      const component=graph.componentBySample[i];
+      const visit=(j: number): void=>{
+        if(!seen[j]&&(flags[j]!&bit)&&graph.componentBySample[j]===component){seen[j]=1;queue[tail++]=j;}
+      };
+      while(head<tail){
+        const id=queue[head++]!,col=id%graph.columns,row=Math.floor(id/graph.columns);
+        if(col>0)visit(id-1);
+        if(col+1<graph.columns)visit(id+1);
+        if(row>0)visit(id-graph.columns);
+        if(row+1<graph.rows)visit(id+graph.columns);
+      }
+      largestPatchSampleCount=Math.max(largestPatchSampleCount,tail);
+    }
+    return Object.freeze({kind,sampleCount,mainComponentSampleCount,patchCount,largestPatchSampleCount,sampledArea});
+  });
+  return Object.freeze({biomes:field,connectivity:graph,mainComponentId,flags:Object.freeze(flags),coverage:Object.freeze(coverage)});
+}
+
+export interface RegionSiteSample {
+  readonly sampleId: number;
+  readonly center: Readonly<Point>;
+  readonly componentId: number;
+  readonly kinds: readonly RegionSiteKind[];
+}
+/** Reports the center of the sample bucket containing the query. A click
+ * away from this center is NOT a certificate of that exact location. */
+export function sampleRegionSuitability(field: RegionSuitabilityField,point: Readonly<Point>): RegionSiteSample|null {
+  const {bounds}=field.biomes.surface,g=field.connectivity,s=g.sampleSize;
+  if(!Number.isFinite(point.x)||!Number.isFinite(point.y)||point.x<0||point.y<0||
+    point.x>=bounds.width||point.y>=bounds.height)return null;
+  const col=Math.floor(point.x/s),row=Math.floor(point.y/s),sampleId=row*g.columns+col;
+  const x=col*s,y=row*s;
+  return Object.freeze({sampleId,center:Object.freeze({
+    x:x+Math.min(s,bounds.width-x)/2,y:y+Math.min(s,bounds.height-y)/2}),
+    componentId:g.componentBySample[sampleId]!,
+    kinds:Object.freeze(REGION_SITE_KINDS.filter(k=>(field.flags[sampleId]!&REGION_SITE_FLAGS[k])!==0))});
+}
