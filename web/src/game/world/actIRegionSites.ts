@@ -50,6 +50,8 @@ export const ACT_I_REGION_SITE_SPECS=Object.freeze([
 export const ACT_I_SECONDARY_TRAIL_SITE_IDS=Object.freeze(['act1.crypt_entrance','act1.corrupted_forest','mine'] as const);
 
 export interface ActIRegionSiteOptions extends RegionCandidateOptions {
+  /** Explicit joint assignment with the nearest resolved settlement. */
+  readonly graveyardContext?: 'legacy'|'settlement-adjacent';
   /** Opt-in hard relief context for mine/cave, with the original default unchanged. */
   readonly dungeonContext?: 'legacy'|'rock-adjacent';
   readonly maxSiteSearchSteps?: number;
@@ -93,13 +95,17 @@ export type ActIRegionSiteCandidate=AcceptedActIRegionSites|RejectedActIRegionSi
 export function buildActIRegionSiteCandidate(worldSeed: number,options:ActIRegionSiteOptions={}):ActIRegionSiteCandidate {
   regionCandidateTerrainSeed(worldSeed,0);
   const {bounds:dimensions=REGION_PREVIEW_BOUNDS,maxAttempts=REGION_CANDIDATE_DEFAULT_ATTEMPTS,
-    maxSiteSearchSteps=MAX_SITE_SEARCH_STEPS,settlementMode='strict',dungeonContext='legacy',...geometryOptions}=options;
+    maxSiteSearchSteps=MAX_SITE_SEARCH_STEPS,settlementMode='strict',dungeonContext='legacy',graveyardContext='legacy',...geometryOptions}=options;
   if(!Number.isSafeInteger(maxAttempts)||maxAttempts<1||maxAttempts>REGION_CANDIDATE_MAX_ATTEMPTS)
     throw new RangeError('Invalid Act I site attempt budget');
   if(settlementMode!=='strict'&&settlementMode!=='native-pads'&&settlementMode!=='graded-pads'&&settlementMode!=='mixed-dry-pads')throw new RangeError('Invalid settlement mode');
   if(dungeonContext!=='legacy'&&dungeonContext!=='rock-adjacent')throw new RangeError('Invalid dungeon context mode');
-  const requests=dungeonContext==='legacy'?ACT_I_REGION_SITE_SPECS:ACT_I_REGION_SITE_SPECS.map<RegionSiteRequest>(s=>
-    s.id==='mine'||s.id==='cave'?{...s,rockContext:s.id}:s);
+  if(graveyardContext!=='legacy'&&graveyardContext!=='settlement-adjacent')throw new RangeError('Invalid graveyard context mode');
+  const requests=dungeonContext==='legacy'&&graveyardContext==='legacy'?ACT_I_REGION_SITE_SPECS:ACT_I_REGION_SITE_SPECS.map<RegionSiteRequest>(s=>{
+    if(dungeonContext==='rock-adjacent'&&(s.id==='mine'||s.id==='cave'))return {...s,rockContext:s.id};
+    if(graveyardContext==='settlement-adjacent'&&s.id==='act1.abandoned_graveyard')return {...s,settlementContext:'graveyard'};
+    return s;
+  });
   validateRegionSiteRequests(requests,maxSiteSearchSteps);
   const bounds=createZoneNavigation(dimensions).bounds,attempts:ActIRegionSiteAttempt[]=[];
   const base={version:REGION_GENERATOR_VERSION,worldSeed,bounds};
