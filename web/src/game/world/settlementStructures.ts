@@ -32,6 +32,11 @@ export interface StructurePlan {
 const SIZES: Record<StructureKind, readonly [number,number]> = {
   house:[72,64],smithy:[88,68],cabin:[56,48],mine:[76,56]
 };
+/** Shared authored dimensions for candidate-region planning; copy prevents
+ * callers from changing the existing runtime structure size table. */
+export function settlementStructureSize(kind: StructureKind): readonly [number,number] {
+  return [...SIZES[kind]];
+}
 const OFFSETS: readonly Point[] = [
   {x:0,y:0},{x:48,y:0},{x:-48,y:0},{x:0,y:48},{x:0,y:-48},
   {x:48,y:48},{x:-48,y:48},{x:48,y:-48},{x:-48,y:-48},
