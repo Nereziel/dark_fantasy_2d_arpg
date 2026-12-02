@@ -8,7 +8,10 @@ import type { ReplayPassSurface } from './regionReplayPasses';
 
 import { REGION_BIOMES, sampleRegionBiome, type RegionBiomeField } from './regionBiomes';
 
-export type RegionPreviewLayer = 'terrain'|'water'|'crossings'|'collision'|'biomes'|'biome-blend';
+import type { RegionCorruptionField } from './regionCorruption';
+
+export type RegionPreviewLayer = 'terrain'|'water'|'crossings'|'collision'|'biomes'|'biome-blend'|'corruption';
+export const REGION_CORRUPTION_COLOR=Object.freeze([85,48,100] as const);
 export const REGION_BIOME_PALETTE=Object.freeze([
   Object.freeze([180,156,106] as const), // dry scrub
   Object.freeze([160,182,108] as const), // meadow
@@ -19,7 +22,7 @@ export const REGION_BIOME_PALETTE=Object.freeze([
   Object.freeze([80,125,154] as const)   // water reservation
 ] as const);
 export function isBiomePreviewLayer(layer: RegionPreviewLayer): boolean {
-  return layer==='biomes'||layer==='biome-blend';
+  return layer==='biomes'||layer==='biome-blend'||layer==='corruption';
 }
 export const REGION_PREVIEW_COLORS=Object.freeze({
   river:Object.freeze([46,112,147] as const),
@@ -93,9 +96,10 @@ export function summarizePreviewSurface(surface: ReplayPassSurface): PreviewSumm
 /** Preview exact classifications, not a second approximate water mask.
  * Terrain colors use the real bilinear cell midpoint and its native slope
  * direction, never substitute deck height for the river bed. */
-export function buildRegionPreviewRaster(surface: ReplayPassSurface,layer: RegionPreviewLayer,biomes?: RegionBiomeField): PreviewRaster {
-  if(!['terrain','water','crossings','collision','biomes','biome-blend'].includes(layer))throw new RangeError('Invalid preview layer');
+export function buildRegionPreviewRaster(surface: ReplayPassSurface,layer: RegionPreviewLayer,biomes?: RegionBiomeField,corruption?: RegionCorruptionField): PreviewRaster {
+  if(!['terrain','water','crossings','collision','biomes','biome-blend','corruption'].includes(layer))throw new RangeError('Invalid preview layer');
   if(isBiomePreviewLayer(layer)&&(!biomes||biomes.surface!==surface))throw Error('Missing owning biome field');
+  if(layer==='corruption'&&(!corruption||corruption.biomes!==biomes))throw Error('Missing owning corruption field');
   const g=surface.heightGrid,{columns,rows,cellSize,bounds}=surface;
   if(g.columns!==columns||g.rows!==rows||g.cellSize!==cellSize||
     surface.cells.length!==columns*rows)throw Error('Detached preview lattice');
@@ -129,6 +133,10 @@ export function buildRegionPreviewRaster(surface: ReplayPassSurface,layer: Regio
       else{
         const p=sampleRegionBiome(field,{x:c.x+c.width/2,y:c.y+c.height/2})!;
         color=[0,1,2].map(channel=>p.weights.reduce((sum,w,k)=>sum+w*REGION_BIOME_PALETTE[k]![channel]!,0)*shade);
+        if(layer==='corruption'){
+          const t=corruption!.intensity[c.id]!;
+          color=color.map((v,k)=>v*(1-t)+REGION_CORRUPTION_COLOR[k]!*t);
+        }
       }
     }
     rgba.set([color[0]!,color[1]!,color[2]!,255],c.id*4);
