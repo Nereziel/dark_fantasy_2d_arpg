@@ -34,7 +34,7 @@ export interface RegionSuitabilityField {
 
 /** Summed-area table of forbidden owning cells. All positive overlap is
  * checked, including clipped edge cells; exact touching is permitted. */
-function prefixMask(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>): Uint32Array {
+function prefixMask(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>,maxGrade: number=REGION_SITE_POLICY[kind].maxGrade): Uint32Array {
   const {columns,rows,cells}=field.surface,stride=columns+1;
   const policy=REGION_SITE_POLICY[kind],prefix=new Uint32Array(stride*(rows+1));
   for(let row=0;row<rows;row++){
@@ -45,7 +45,7 @@ function prefixMask(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>
         (biome!=='dry-scrub'&&biome!=='meadow'&&biome!=='woodland'):
         kind==='camp'?(biome==='highland'||biome==='wetland'):false;
       const forbidden=c.blocked||c.river||c.lakeId!==-1||c.wetLakeIds.length>0||
-        !!(c.deckId||c.replayPassId)||c.maxSlope>policy.maxGrade||
+        !!(c.deckId||c.replayPassId)||c.maxSlope>maxGrade||
         field.waterDistance[i]!<policy.minWaterDistance||wrongBiome;
       count+=Number(forbidden);
       prefix[(row+1)*stride+col+1]=prefix[row*stride+col+1]!+count;
@@ -57,12 +57,26 @@ function prefixMask(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>
 /** Reuse the exact same policy for larger rectangular site reservations.
  * A legal footprint is terrain evidence, not permission to build obstacles. */
 export function createRegionSiteFootprintTest(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>) {
+  return createRectTest(field,kind,REGION_SITE_POLICY[kind].maxGrade,REGION_SITE_POLICY[kind].radius);
+}
+/** Opt-in terrain-adapted settlement. Same dry/biome/clearance/crossing
+ * vetoes across the entire envelope, but non-building ground may slope
+ * up to the exploration-grade limit. This does not certify flat pads. */
+export function createRegionSettlementEnvelopeTest(field: RegionBiomeField) {
+  return createRectTest(field,'settlement',REGION_SITE_POLICY.exploration.maxGrade,REGION_SITE_POLICY.settlement.radius);
+}
+/** Strict native building terrace or service court. Actual smaller
+ * rectangles use the unchanged settlement grade and all other vetoes. */
+export function createRegionSettlementPadTest(field: RegionBiomeField) {
+  return createRectTest(field,'settlement',REGION_SITE_POLICY.settlement.maxGrade,ACTOR_RADIUS);
+}
+function createRectTest(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>,maxGrade: number,minHalfExtent: number) {
   const {bounds,cellSize,columns}=field.surface,stride=columns+1;
-  const prefix=prefixMask(field,kind);
+  const prefix=prefixMask(field,kind,maxGrade);
   return (point: Readonly<Point>,halfWidth: number,halfHeight: number): boolean=>{
     const {x,y}=point;
     if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(halfWidth)||!Number.isFinite(halfHeight)||
-      halfWidth<REGION_SITE_POLICY[kind].radius||halfHeight<REGION_SITE_POLICY[kind].radius||
+      halfWidth<minHalfExtent||halfHeight<minHalfExtent||
       x-halfWidth<0||y-halfHeight<0||x+halfWidth>bounds.width||y+halfHeight>bounds.height)return false;
     const c0=Math.floor((x-halfWidth)/cellSize),c1=Math.ceil((x+halfWidth)/cellSize);
     const r0=Math.floor((y-halfHeight)/cellSize),r1=Math.ceil((y+halfHeight)/cellSize);

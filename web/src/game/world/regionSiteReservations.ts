@@ -7,6 +7,9 @@ import { createRegionSiteFootprintTest, REGION_SITE_POLICY, type RegionSiteKind 
 import { analyzeRegionSurfaceConnectivity } from './regionSurfaceConnectivity';
 import { auditRegionAnchorConnectivity, type RegionAnchorConnectivityAudit } from './regionAnchorConnectivity';
 
+import { createRegionSettlementPadPlanner, isAdaptedSettlementId, auditRegionSettlementPads,
+  type SettlementPadPlan, type SettlementPadAudit } from './regionSettlementPads';
+
 export const MAX_REGION_SITE_REQUESTS=32;
 export const MAX_SITE_TOLERANCE=1280;
 export const MAX_SITE_HALF_EXTENT=320;
@@ -39,11 +42,14 @@ export interface RegionReservedSite {
   readonly sampleId: number;
   readonly footprint: RegionReservedFootprint;
   readonly minGap: number;
+  readonly settlementPads?: SettlementPadPlan;
 }
 export interface RegionSiteEvidence {
   readonly id: string;
   readonly localCount: number;
   readonly componentIds: readonly number[];
+  readonly envelopeCount?: number;
+  readonly padRejectedCount?: number;
 }
 interface SitePlanBase {
   readonly evidence: readonly RegionSiteEvidence[];
@@ -54,10 +60,11 @@ export interface AcceptedRegionSitePlan extends SitePlanBase {
   readonly componentId: number;
   readonly sites: readonly RegionReservedSite[];
   readonly audit: RegionAnchorConnectivityAudit;
+  readonly settlementPadAudit?: SettlementPadAudit;
 }
 export interface RejectedRegionSitePlan extends SitePlanBase {
   readonly status: 'rejected';
-  readonly reason: 'missing-sites'|'no-local-candidate'|'no-common-component'|'spacing-conflict'|'search-budget-exhausted';
+  readonly reason: 'missing-sites'|'no-local-candidate'|'no-common-component'|'spacing-conflict'|'search-budget-exhausted'|'settlement-layout-disconnected';
 }
 export type RegionSitePlan=AcceptedRegionSitePlan|RejectedRegionSitePlan;
 export function validateRegionSiteRequests(requests: readonly RegionSiteRequest[],maxSearchSteps=MAX_SITE_SEARCH_STEPS): void {
@@ -93,7 +100,7 @@ export function regionSiteFootprintsSeparated(a: RegionReservedSite,b: RegionRes
   return Math.hypot(Math.max(0,dx),Math.max(0,dy))>=Math.max(a.minGap,b.minGap);
 }
 interface Choice {readonly site:RegionReservedSite;readonly component:number;readonly rank:number;}
-interface Row {readonly id:string;readonly choices:readonly Choice[];}
+interface Row {readonly id:string;readonly choices:readonly Choice[];readonly envelopeCount?:number;readonly padRejectedCount?:number;}
 /** Enumerate all sample40 centers in the authored disk. Validate the
  * entire footprint using WG3b's actual policy; select a common actor
  * component and nonoverlapping reservations with bounded backtracking.
@@ -101,8 +108,12 @@ interface Row {readonly id:string;readonly choices:readonly Choice[];}
  * No global cost optimum or completeness beyond sampled centers/budget.
  * Never publish a partial assignment on rejection. */
 export function planRegionSiteReservations(field: RegionBiomeField,requests: readonly RegionSiteRequest[],
-  maxSearchSteps=MAX_SITE_SEARCH_STEPS): RegionSitePlan {
+  maxSearchSteps=MAX_SITE_SEARCH_STEPS,settlementMode: 'strict'|'native-pads'='strict'): RegionSitePlan {
   validateRegionSiteRequests(requests,maxSearchSteps);
+  if(settlementMode!=='strict'&&settlementMode!=='native-pads')throw new RangeError('Invalid settlement mode');
+  if(settlementMode==='native-pads'&&requests.some(a=>a.kind==='settlement'&&!isAdaptedSettlementId(a.id)))
+    throw new RangeError('Unknown adapted settlement ID');
+  const padPlanner=settlementMode==='native-pads'?createRegionSettlementPadPlanner(field):undefined;
   const s=field.surface,g=analyzeRegionSurfaceConnectivity(s),{bounds}=s,step=g.sampleSize;
   const tests={
     settlement:createRegionSiteFootprintTest(field,'settlement'),
@@ -115,23 +126,33 @@ export function planRegionSiteReservations(field: RegionBiomeField,requests: rea
     const c0=Math.max(0,Math.floor((point.x-r)/step)),c1=Math.min(g.columns-1,Math.floor((point.x+r)/step));
     const r0=Math.max(0,Math.floor((point.y-r)/step)),r1=Math.min(g.rows-1,Math.floor((point.y+r)/step));
     const choices: Choice[]=[];
+    const adapted=!!padPlanner&&a.kind==='settlement';
+    let envelopeCount=0,padRejectedCount=0;
     for(let row=r0;row<=r1;row++)for(let col=c0;col<=c1;col++){
       const sampleId=row*g.columns+col,component=g.componentBySample[sampleId]!;
       if(component<0)continue;
       const x=col*step+Math.min(step,bounds.width-col*step)/2,y=row*step+Math.min(step,bounds.height-row*step)/2;
       const p=Object.freeze({x,y}),displacement=Math.hypot(x-point.x,y-point.y);
-      if(displacement>r||!tests[a.kind](p,a.halfWidth,a.halfHeight))continue;
+      if(displacement>r||!(adapted?padPlanner!.envelope:tests[a.kind])(p,a.halfWidth,a.halfHeight))continue;
       const id=Math.floor(y/s.cellSize)*s.columns+Math.floor(x/s.cellSize);
       if(a.centerBiomes&&!a.centerBiomes.some(k=>k===REGION_BIOMES[field.labels[id]!]))continue;
+      let settlementPads: SettlementPadPlan|null=null;
+      if(adapted){
+        envelopeCount++;
+        if(!isAdaptedSettlementId(a.id))throw Error('Unknown adapted settlement ID');
+        settlementPads=padPlanner!.plan(a.id,p,a.halfWidth,a.halfHeight);
+        if(!settlementPads){padRejectedCount++;continue;}
+      }
       const site=Object.freeze({id:a.id,kind:a.kind,requestedPoint:point,point:p,displacement,sampleId,
-        footprint:Object.freeze({x:x-a.halfWidth,y:y-a.halfHeight,width:2*a.halfWidth,height:2*a.halfHeight}),minGap:a.minGap});
+        footprint:Object.freeze({x:x-a.halfWidth,y:y-a.halfHeight,width:2*a.halfWidth,height:2*a.halfHeight}),minGap:a.minGap,...(settlementPads?{settlementPads}:{})});
       choices.push({site,component,rank:hash(a.kind==='exploration'?featureSeed:settlementSeed,a.id,sampleId)});
     }
     choices.sort((a,b)=>a.site.displacement-b.site.displacement||a.rank-b.rank||a.site.sampleId-b.site.sampleId);
-    return {id:a.id,choices};
+    return {id:a.id,choices,...(adapted?{envelopeCount,padRejectedCount}:{})};
   });
   const evidence=Object.freeze(rows.map(row=>Object.freeze({id:row.id,localCount:row.choices.length,
-    componentIds:Object.freeze([...new Set(row.choices.map(c=>c.component))].sort((a,b)=>a-b))})));
+    componentIds:Object.freeze([...new Set(row.choices.map(c=>c.component))].sort((a,b)=>a-b)),
+    ...(row.envelopeCount!==undefined?{envelopeCount:row.envelopeCount,padRejectedCount:row.padRejectedCount}:{})})));
   let searchSteps=0;
   const reject=(reason:RejectedRegionSitePlan['reason']): RejectedRegionSitePlan=>
     Object.freeze({status:'rejected',reason,evidence,searchSteps});
@@ -163,7 +184,11 @@ export function planRegionSiteReservations(field: RegionBiomeField,requests: rea
       const sites=Object.freeze([...selected].sort((a,b)=>a.id<b.id?-1:1));
       const audit=auditRegionAnchorConnectivity(s,sites.map(a=>({id:a.id,point:a.point})));
       if(!audit.allRequiredReachable||!audit.commonComponentIds.includes(component))throw Error('Site assignment failed exact anchor revalidation');
-      return Object.freeze({status:'placed',componentId:component,sites,audit,evidence,searchSteps});
+      const settlementPadAudit=padPlanner?auditRegionSettlementPads(field,sites):undefined;
+      if(settlementPadAudit&&(!settlementPadAudit.allAccessClear||!settlementPadAudit.conservativeAnchorAudit.allRequiredReachable))
+        return reject('settlement-layout-disconnected');
+      return Object.freeze({status:'placed',componentId:component,sites,audit,evidence,searchSteps,
+        ...(settlementPadAudit?{settlementPadAudit}:{})});
     }
     if(searchSteps>=maxSearchSteps)return reject('search-budget-exhausted');
   }
