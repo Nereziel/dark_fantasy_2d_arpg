@@ -24,7 +24,9 @@
     "src/**/*",
     "tests/unit/**/*",
     "vite.config.ts",
-    "playwright.config.ts"
+    "playwright.config.ts",
+    "playwright.region-preview.config.ts",
+    "tests/region-preview/**/*"
   ],
   "exclude": [
     "node_modules",
