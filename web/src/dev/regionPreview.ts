@@ -1,5 +1,5 @@
 // MIT — local development-only diagnostic; not imported by the game entry point.
-import { REGION_PREVIEW_COLORS, REGION_BIOME_PALETTE, isBiomePreviewLayer, type RegionPreviewLayer, type PreviewRaster } from '../game/world/regionPreviewGeometry';
+import { REGION_PREVIEW_COLORS, REGION_BIOME_PALETTE, REGION_CORRUPTION_COLOR, isBiomePreviewLayer, type RegionPreviewLayer, type PreviewRaster } from '../game/world/regionPreviewGeometry';
 import type { PreviewRequest, PreviewResponse, PreviewMetadata, PreviewRasterMetrics } from './regionPreview.worker';
 import { REGION_BIOMES } from '../game/world/regionBiomes';
 import { REGION_SITE_FLAGS, type RegionSiteKind } from '../game/world/regionSuitability';
@@ -44,6 +44,12 @@ function drawLegend(): void {
     const item=document.createElement('span'),swatch=document.createElement('span');
     swatch.className='swatch';swatch.style.backgroundColor='rgb('+rgb.join(',')+')';
     item.append(swatch,document.createTextNode(name));legend.append(item);
+  }
+  if(l==='corruption'){
+    const item=document.createElement('span'),swatch=document.createElement('span');
+    swatch.className='swatch';swatch.style.backgroundColor='rgb('+REGION_CORRUPTION_COLOR.join(',')+')';
+    item.append(swatch,document.createTextNode('Corruption (strongest local source)'));legend.append(item);
+    legend.append(document.createTextNode('Diamond markers: explicit synthetic sources; water remains uncorrupted.'));
   }
   if(l==='biome-blend')legend.append(document.createTextNode('Weighted land colors + hillshade; exact reserved water.'));
   if(sites.value!=='none')legend.append(document.createTextNode('Amber dots: '+sites.value+' sample centers; not footprints or routes.'));
@@ -118,6 +124,11 @@ function draw(): void {
     const labelY=y<18?y+18:y-6;
     ctx.strokeText(a.id,labelX,labelY);ctx.fillStyle='#fff3d4';ctx.fillText(a.id,labelX,labelY);
   }
+  if(installedLayer==='corruption')for(const source of m.corruptionSources){
+    const x=source.point.x*screenX,y=source.point.y*screenY;
+    ctx.beginPath();ctx.moveTo(x,y-6);ctx.lineTo(x+6,y);ctx.lineTo(x,y+6);ctx.lineTo(x-6,y);ctx.closePath();
+    ctx.fillStyle='#d5a5f2';ctx.strokeStyle='#2e1639';ctx.lineWidth=1.5;ctx.fill();ctx.stroke();
+  }
   if(selectedPoint){ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.beginPath();
     ctx.arc(selectedPoint.x*screenX,selectedPoint.y*screenY,6,0,Math.PI*2);ctx.stroke();}
   ctx.setTransform(1,0,0,1,0,0);
@@ -133,7 +144,7 @@ function installRaster(r: PreviewRaster,l: RegionPreviewLayer,m: PreviewRasterMe
     'Raster generation: '+m.rasterMs.toFixed(1)+' ms',
     'Raster bytes: '+m.rasterBytes,'Height vertices: '+perf.vertexCount,
     'Surface cells: '+perf.cellCount,'Barrier rectangles: '+perf.barrierCount,
-    'Biome derivation: '+perf.biomeMs.toFixed(1)+' ms','Site suitability: '+perf.suitabilityMs.toFixed(1)+' ms'].join('\n');
+    'Biome derivation: '+perf.biomeMs.toFixed(1)+' ms','Site suitability: '+perf.suitabilityMs.toFixed(1)+' ms','Corruption derivation: '+perf.corruptionMs.toFixed(1)+' ms'].join('\n');
   status.dataset.state='accepted';status.setAttribute('aria-busy','false');
 }
 function attemptText(attempts: PreviewMetadata['attempts']): string {
@@ -161,7 +172,11 @@ function generate(): void {
         '\n\n'+Object.entries(s).map(([k,v])=>k+': '+v).join('\n')+
         '\n\n'+m.anchors.map(a=>a.id+': '+a.resolved.x+', '+a.resolved.y+' (shift '+a.displacement.toFixed(1)+')').join('\n')+
         '\n\nBiome coverage:\n'+m.biomeCoverage.map(c=>c.biome+': '+(c.fraction*100).toFixed(2)+'% ('+c.patchCount+' patches)').join('\n')+
-        '\n\nSite sample counts (largest navigation component / all):\n'+m.suitabilityCoverage.map(c=>c.kind+': '+c.mainComponentSampleCount+' / '+c.sampleCount+' ('+c.patchCount+' patches)').join('\n');
+        '\n\nSite sample counts (largest navigation component / all):\n'+m.suitabilityCoverage.map(c=>c.kind+': '+c.mainComponentSampleCount+' / '+c.sampleCount+' ('+c.patchCount+' patches)').join('\n')+
+        '\n\nCorruption (synthetic sources):\n'+m.corruptionSources.map(a=>a.id+' / '+a.kind+' @ '+a.point.x+', '+a.point.y+' (radius '+a.radius+', strength '+a.strength+')').join('\n')+
+        '\n'+m.skippedCorruptionSources.map(a=>'Skipped: '+a).join('\n')+
+        '\n'+m.corruptionCoverage.map(c=>c.band+': '+(c.area/(m.corruptionCoverage.reduce((sum,v)=>sum+v.area,0))*100).toFixed(2)+'%').join('\n')+
+        '\n'+m.corruptionEvidence.map(a=>a.id+': '+a.influencedCellCount+' influenced cells, dominant area '+a.dominantArea).join('\n');
       if(msg.layer===layerValue())installRaster(msg.raster,msg.layer,msg.rasterMetrics);else send({kind:'layer',layer:layerValue()});
     }else if(msg.kind==='raster'&&msg.layer===layerValue())installRaster(msg.raster,msg.layer,msg.rasterMetrics);
     else if(msg.kind==='point'&&msg.id===inspection){
