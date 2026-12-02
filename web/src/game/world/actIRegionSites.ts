@@ -47,7 +47,7 @@ export const ACT_I_REGION_SITE_SPECS=Object.freeze([
 export interface ActIRegionSiteOptions extends RegionCandidateOptions {
   readonly maxSiteSearchSteps?: number;
   /** Explicit alternative; old strict rectangle policy remains default. */
-  readonly settlementMode?: 'strict'|'native-pads'|'graded-pads';
+  readonly settlementMode?: 'strict'|'native-pads'|'graded-pads'|'mixed-dry-pads';
 }
 export interface ActIRegionSiteAttempt {
   readonly index: number;
@@ -89,7 +89,7 @@ export function buildActIRegionSiteCandidate(worldSeed: number,options:ActIRegio
     maxSiteSearchSteps=MAX_SITE_SEARCH_STEPS,settlementMode='strict',...geometryOptions}=options;
   if(!Number.isSafeInteger(maxAttempts)||maxAttempts<1||maxAttempts>REGION_CANDIDATE_MAX_ATTEMPTS)
     throw new RangeError('Invalid Act I site attempt budget');
-  if(settlementMode!=='strict'&&settlementMode!=='native-pads'&&settlementMode!=='graded-pads')throw new RangeError('Invalid settlement mode');
+  if(settlementMode!=='strict'&&settlementMode!=='native-pads'&&settlementMode!=='graded-pads'&&settlementMode!=='mixed-dry-pads')throw new RangeError('Invalid settlement mode');
   validateRegionSiteRequests(ACT_I_REGION_SITE_SPECS,maxSiteSearchSteps);
   const bounds=createZoneNavigation(dimensions).bounds,attempts:ActIRegionSiteAttempt[]=[];
   const base={version:REGION_GENERATOR_VERSION,worldSeed,bounds};
@@ -101,7 +101,7 @@ export function buildActIRegionSiteCandidate(worldSeed: number,options:ActIRegio
       planGradedRegionSiteReservations(nativeBiomes,ACT_I_REGION_SITE_SPECS,maxSiteSearchSteps):undefined;
     const biomes=graded?.field??nativeBiomes;
     const sitePlan=graded?.plan??planRegionSiteReservations(biomes,ACT_I_REGION_SITE_SPECS,maxSiteSearchSteps,
-      settlementMode==='strict'?'strict':'native-pads');
+      settlementMode==='graded-pads'?'native-pads':settlementMode);
     attempts.push(Object.freeze({index,terrainSeed,evidence:sitePlan.evidence,searchSteps:sitePlan.searchSteps,
       failure:sitePlan.status==='rejected'?sitePlan.reason:null,...(graded?{grading:graded.grading}:{})}));
     if(sitePlan.status==='placed')
