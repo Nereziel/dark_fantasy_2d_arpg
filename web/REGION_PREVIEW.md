@@ -16,3 +16,18 @@ Open `/dark_fantasy_2d_arpg/region-preview.html` at the local development server
 - The worker retains the accepted terrain and transfers only a cell-sized RGBA raster plus diagnostic metadata. Layer changes do not regenerate terrain. A new generation terminates the previous worker. Exhausted candidates display rejection evidence without a replacement map.
 
 This is a geometry diagnostic, not final art, exact wet shoreline polygons, calibrated hydraulic simulation, real-world POI placement, runtime height physics or a performance acceptance result. Browser visual QA, desktop/mobile performance measurements, actual anchors/footprints and the remaining integration gates still apply.
+
+## Browser and production checks
+
+Run from `web/` with the locked Node 26 dependencies:
+
+```sh
+npx playwright install --only-shell chromium
+npx playwright test --config playwright.region-preview.config.ts
+npm run build
+node tests/region-preview-production.mjs
+```
+
+The independent dev-server suite checks the real worker, opaque canvas, two exact collision colors, all four layers without regeneration, point inspection, deterministic rejection, worker restart and a 390px viewport. Screenshots and timing/size evidence are attached to the test result. Existing production browser lanes still use the exact production bundle; the quick-1 lane additionally runs this preview suite, and the build job scans the bundle for accidental preview entry/marker inclusion. No deploy changes.
+
+The timing panel reports worker generation time (including retries), raster creation time, time until the first canvas draw, and the RGBA payload size. Counts of height vertices, cells and barrier rectangles describe the data volume, **not** total heap use. Measurements depend on hardware/runtime. The 120-second per-test cap is a smoke-test safety budget, not the desired gameplay latency. Real device memory profiling and manual visual QA remain separate acceptance checks.
