@@ -98,7 +98,7 @@ export function buildActIRegionSiteCandidate(worldSeed: number,options:ActIRegio
     throw new RangeError('Invalid Act I site attempt budget');
   if(settlementMode!=='strict'&&settlementMode!=='native-pads'&&settlementMode!=='graded-pads'&&settlementMode!=='mixed-dry-pads')throw new RangeError('Invalid settlement mode');
   if(dungeonContext!=='legacy'&&dungeonContext!=='rock-adjacent')throw new RangeError('Invalid dungeon context mode');
-  const requests=dungeonContext==='legacy'?ACT_I_REGION_SITE_SPECS:ACT_I_REGION_SITE_SPECS.map(s=>
+  const requests=dungeonContext==='legacy'?ACT_I_REGION_SITE_SPECS:ACT_I_REGION_SITE_SPECS.map<RegionSiteRequest>(s=>
     s.id==='mine'||s.id==='cave'?{...s,rockContext:s.id}:s);
   validateRegionSiteRequests(requests,maxSiteSearchSteps);
   const bounds=createZoneNavigation(dimensions).bounds,attempts:ActIRegionSiteAttempt[]=[];
