@@ -1,0 +1,102 @@
+// MIT — #208 WG2c3n: actual development page, worker and canvas smoke.
+import { test, expect, type Page } from '@playwright/test';
+
+const acceptedSeed=198677718;
+const preview='region-preview.html';
+const waitAccepted=async(page:Page)=>{
+  await expect(page.locator('#status')).toHaveAttribute('data-state','accepted');
+  await expect(page.locator('#map')).toHaveAttribute('data-layer',/^(terrain|water|crossings|collision)$/);
+};
+const generation=async(page:Page)=>page.locator('#map').getAttribute('data-generation');
+const canvasStats=async(page:Page)=>page.locator('#map').evaluate((node:HTMLCanvasElement)=>{
+  const data=node.getContext('2d')!.getImageData(0,0,node.width,node.height).data;
+  const colors=new Set<string>();let opaque=0;
+  for(let i=0;i<data.length;i+=4){
+    if(data[i+3]===255)opaque++;
+    if(colors.size<64)colors.add(data[i]+'/'+data[i+1]+'/'+data[i+2]+'/'+data[i+3]);
+  }
+  return {width:node.width,height:node.height,opaque,colors:[...colors].sort()};
+});
+const selectLayer=async(page:Page,layer:string)=>{
+  await page.locator('#layer').selectOption(layer);
+  await expect(page.locator('#map')).toHaveAttribute('data-layer',layer);
+};
+const submit=async(page:Page,seed:number,tolerance:number,resolution:string)=>{
+  await page.locator('#seed').fill(String(seed));
+  await page.locator('#tolerance').fill(String(tolerance));
+  await page.locator('#resolution').selectOption(resolution);
+  await page.getByRole('button',{name:'Generate / restart'}).click();
+};
+
+test('renders the accepted real worker result, switches layers without a retry and inspects a cell',async({page},info)=>{
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  let workers=0;page.on('worker',()=>workers++);
+  await page.goto(preview);
+  await waitAccepted(page);
+  await expect(page.locator('#details')).toContainText('World seed: '+acceptedSeed);
+  await expect(page.locator('#details')).toContainText('Crypt fixture: 4300, 3380 (shift 20.0)');
+  const firstGeneration=await generation(page);
+  await expect(page.locator('#metrics')).toContainText('Height vertices: 278281');
+  await expect(page.locator('#metrics')).toContainText('Surface cells: 277200');
+  await expect(page.locator('#metrics')).toContainText('Raster bytes: 1108800');
+  await expect(page.locator('#metrics')).toContainText(/Worker generation: \d+\.\d ms/);
+  const first=await canvasStats(page);
+  expect(first.width).toBe(1320);expect(first.height).toBe(840);
+  expect(first.opaque).toBe(first.width*first.height);
+  expect(first.colors.length).toBeGreaterThan(8);
+  await page.locator('#anchors').uncheck();
+  await selectLayer(page,'collision');
+  const collision=await canvasStats(page);
+  expect(collision.colors).toEqual(['178/76/71/255','55/79/67/255']);
+  await expect(page.locator('#legend')).toContainText('Blocked cell');
+  await page.locator('#map').click({position:{x:120,y:100}});
+  await expect(page.locator('#point')).toContainText('groundElevation:');
+  await expect(page.locator('#point')).toContainText('walkingElevation:');
+  await expect(page.locator('#point')).toContainText('blocked:');
+  for(const layer of ['terrain','water','crossings'])await selectLayer(page,layer);
+  await page.locator('#anchors').check();await page.locator('#rivers').check();await page.locator('#samples').check();
+  await expect(page.locator('#map')).toHaveAttribute('data-generation',firstGeneration!);
+  expect(workers).toBe(1);expect(errors).toEqual([]);
+  await info.attach('desktop-overlay',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+  await info.attach('desktop-metrics',{body:await page.locator('#metrics').innerText(),contentType:'text/plain'});
+});
+
+test('rejects exhausted exact anchors, clears the canvas and restarts without stale worker state',async({page},info)=>{
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(preview);await waitAccepted(page);
+  const old=await generation(page);
+  // Fixed fixture: seed 198677718 fails the exact anchor audit on its first
+  // terrain. Find an exhausted seed only from the known previous pilot.
+  await submit(page,2246822507,0,'10');
+  await expect(page.locator('#status')).toHaveAttribute('data-state','rejected');
+  await expect(page.locator('#details')).toContainText('Attempt 3:');
+  await expect(page.locator('#layer')).toBeDisabled();
+  await expect(page.locator('#map')).not.toHaveAttribute('data-layer',/./);
+  expect((await canvasStats(page)).opaque).toBe(0);
+  await expect(page.locator('#point')).toHaveText('Select a point on the map.');
+  await info.attach('rejected',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+  // Submit twice without waiting for the first new generation. Only the
+  // latest worker can install its result, and controls remain responsive.
+  await submit(page,2246822507,160,'40');
+  await submit(page,acceptedSeed,160,'10');
+  await waitAccepted(page);
+  expect(await generation(page)).not.toBe(old);
+  await expect(page.locator('#details')).toContainText('World seed: '+acceptedSeed);
+  await expect(page.locator('#metrics')).toContainText('Raster bytes: 1108800');
+  expect(errors).toEqual([]);
+});
+
+test('renders on a narrow touch-size viewport without horizontal overflow',async({page},info)=>{
+  await page.setViewportSize({width:390,height:844});
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(preview);await waitAccepted(page);
+  const extent=await page.evaluate(()=>({viewport:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}));
+  expect(extent.scroll).toBeLessThanOrEqual(extent.viewport+1);
+  await expect(page.locator('#map')).toBeVisible();
+  await selectLayer(page,'terrain');
+  await page.locator('#map').click({position:{x:100,y:80}});
+  await expect(page.locator('#point')).toContainText('groundElevation:');
+  await info.attach('narrow-viewport',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+  await info.attach('narrow-metrics',{body:await page.locator('#metrics').innerText(),contentType:'text/plain'});
+  expect(errors).toEqual([]);
+});
