@@ -58,6 +58,8 @@ test('renders the accepted real worker result, switches layers without a retry a
   await expect(page.locator('#map')).toHaveAttribute('data-generation',firstGeneration!);
   expect(workers).toBe(1);expect(errors).toEqual([]);
   await info.attach('desktop-overlay',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+  await page.locator('#samples').uncheck();
+  await info.attach('desktop-terrain',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
   await info.attach('desktop-metrics',{body:await page.locator('#metrics').innerText(),contentType:'text/plain'});
 });
 
@@ -96,7 +98,32 @@ test('renders on a narrow touch-size viewport without horizontal overflow',async
   await selectLayer(page,'terrain');
   await page.locator('#map').click({position:{x:100,y:80}});
   await expect(page.locator('#point')).toContainText('groundElevation:');
+  const beforeResize=await generation(page);
+  await page.setViewportSize({width:700,height:900});
+  await page.setViewportSize({width:390,height:844});
+  await expect(page.locator('#map')).toHaveAttribute('data-generation',beforeResize!);
   await info.attach('narrow-viewport',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
   await info.attach('narrow-metrics',{body:await page.locator('#metrics').innerText(),contentType:'text/plain'});
+  expect(errors).toEqual([]);
+});
+
+test('measures all three height lattices for the same accepted world seed',async({page},info)=>{
+  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(preview);await waitAccepted(page);
+  for(const [resolution,vertices,cells,bytes] of [
+    ['10',278281,277200,1108800],['20',69841,69300,277200],['40',17596,17325,69300]
+  ] as const){
+    if(resolution!=='10'){
+      const previous=await generation(page);
+      await submit(page,acceptedSeed,160,resolution);await waitAccepted(page);
+      expect(await generation(page)).not.toBe(previous);
+    }
+    await expect(page.locator('#details')).toContainText('Terrain seed: '+acceptedSeed);
+    await expect(page.locator('#metrics')).toContainText('Height vertices: '+vertices);
+    await expect(page.locator('#metrics')).toContainText('Surface cells: '+cells);
+    await expect(page.locator('#metrics')).toContainText('Raster bytes: '+bytes);
+    await info.attach('lattice-'+resolution+'-metrics',{body:await page.locator('#metrics').innerText(),contentType:'text/plain'});
+    await info.attach('lattice-'+resolution+'-map',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
+  }
   expect(errors).toEqual([]);
 });
