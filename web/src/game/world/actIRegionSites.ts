@@ -44,6 +44,8 @@ export const ACT_I_REGION_SITE_SPECS=Object.freeze([
 
 export interface ActIRegionSiteOptions extends RegionCandidateOptions {
   readonly maxSiteSearchSteps?: number;
+  /** Explicit alternative; old strict rectangle policy remains default. */
+  readonly settlementMode?: 'strict'|'native-pads';
 }
 export interface ActIRegionSiteAttempt {
   readonly index: number;
@@ -81,9 +83,10 @@ export type ActIRegionSiteCandidate=AcceptedActIRegionSites|RejectedActIRegionSi
 export function buildActIRegionSiteCandidate(worldSeed: number,options:ActIRegionSiteOptions={}):ActIRegionSiteCandidate {
   regionCandidateTerrainSeed(worldSeed,0);
   const {bounds:dimensions=REGION_PREVIEW_BOUNDS,maxAttempts=REGION_CANDIDATE_DEFAULT_ATTEMPTS,
-    maxSiteSearchSteps=MAX_SITE_SEARCH_STEPS,...geometryOptions}=options;
+    maxSiteSearchSteps=MAX_SITE_SEARCH_STEPS,settlementMode='strict',...geometryOptions}=options;
   if(!Number.isSafeInteger(maxAttempts)||maxAttempts<1||maxAttempts>REGION_CANDIDATE_MAX_ATTEMPTS)
     throw new RangeError('Invalid Act I site attempt budget');
+  if(settlementMode!=='strict'&&settlementMode!=='native-pads')throw new RangeError('Invalid settlement mode');
   validateRegionSiteRequests(ACT_I_REGION_SITE_SPECS,maxSiteSearchSteps);
   const bounds=createZoneNavigation(dimensions).bounds,attempts:ActIRegionSiteAttempt[]=[];
   const base={version:REGION_GENERATOR_VERSION,worldSeed,bounds};
@@ -91,7 +94,7 @@ export function buildActIRegionSiteCandidate(worldSeed: number,options:ActIRegio
     const terrainSeed=regionCandidateTerrainSeed(worldSeed,index);
     const terrain=buildRegionReplayPassPlan(buildRegionMacroGeography(terrainSeed,bounds),geometryOptions);
     const biomes=buildRegionBiomeField(terrain.surface,worldSeed);
-    const sitePlan=planRegionSiteReservations(biomes,ACT_I_REGION_SITE_SPECS,maxSiteSearchSteps);
+    const sitePlan=planRegionSiteReservations(biomes,ACT_I_REGION_SITE_SPECS,maxSiteSearchSteps,settlementMode);
     attempts.push(Object.freeze({index,terrainSeed,evidence:sitePlan.evidence,searchSteps:sitePlan.searchSteps,
       failure:sitePlan.status==='rejected'?sitePlan.reason:null}));
     if(sitePlan.status==='placed')
