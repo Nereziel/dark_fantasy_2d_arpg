@@ -25,7 +25,7 @@ export interface PreviewRaster {
   readonly height: number;
   /** Row-major RGBA, one pixel per owning cell. Last row/column must be
    * clipped to bounds at draw time; do not stretch the entire raster. */
-  readonly rgba: Uint8ClampedArray;
+  readonly rgba: Uint8ClampedArray<ArrayBuffer>;
   readonly minElevation: number;
   readonly maxElevation: number;
 }
