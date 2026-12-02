@@ -9,6 +9,7 @@ import { planRegionSiteReservations, type RegionSiteRequest } from '../../src/ga
 import { createRegionSettlementPadPlanner, auditRegionSettlementPads, SETTLEMENT_PAD_APRON,
   SETTLEMENT_COURT_HALF_WIDTH, SETTLEMENT_LANE_HALF_WIDTH } from '../../src/game/world/regionSettlementPads';
 import { settlementStructureSize } from '../../src/game/world/settlementStructures';
+import { buildActIRegionSiteCandidate, ACT_I_REGION_SITE_SPECS } from '../../src/game/world/actIRegionSites';
 import { ACTOR_RADIUS, createZoneNavigation } from '../../src/game/world/navigation';
 
 const opts={cellSize:20 as const,bedCellSize:20 as const,riverThreshold:1e12,maxPasses:0,maxReplayPasses:0,maxReplayBridges:0};
@@ -101,4 +102,35 @@ describe('#208 WG4b native settlement pads',()=>{
     expect(planRegionSiteReservations(b,[...reqs].reverse(),50000,'native-pads')).toEqual(p);
     expect(JSON.stringify(b.surface)).toBe(before);
   });
+  it('recovers a previously rejected full-size world without changing strict mode or shrinking any reservation',()=>{
+    const options={cellSize:20 as const,bedCellSize:20 as const};
+    const seed=2445500225,strict=buildActIRegionSiteCandidate(seed,options);
+    expect(strict.status).toBe('rejected');
+    const p=buildActIRegionSiteCandidate(seed,{...options,settlementMode:'native-pads'});
+    if(p.status!=='accepted')throw Error('Native pad pilot world rejected');
+    expect(p.worldSeed).toBe(seed);
+    expect(p.selectedAttempt).toBe(2);
+    expect(p.terrainSeed).toBe(3459404467);
+    expect(p.attempts.slice(0,2).every(a=>a.failure==='no-local-candidate')).toBe(true);
+    expect(p.sitePlan.sites).toHaveLength(12);
+    expect(p.sitePlan.settlementPadAudit?.buildingCount).toBe(7);
+    expect(p.sitePlan.settlementPadAudit?.checkedSegmentCount).toBe(26);
+    expect(p.sitePlan.settlementPadAudit?.allAccessClear).toBe(true);
+    expect(p.sitePlan.settlementPadAudit?.conservativeAnchorAudit.allRequiredReachable).toBe(true);
+    const check=createRegionSettlementPadTest(p.biomes);
+    for(const a of p.sitePlan.sites){
+      const spec=ACT_I_REGION_SITE_SPECS.find(s=>s.id===a.id)!;
+      expect(a.footprint.width).toBe(spec.halfWidth*2);
+      expect(a.footprint.height).toBe(spec.halfHeight*2);
+      for(const b of a.settlementPads?.buildings??[]){
+        const o=b.obstacle;
+        expect(check({x:o.x+o.width/2,y:o.y+o.height/2},o.width/2+SETTLEMENT_PAD_APRON,o.height/2+SETTLEMENT_PAD_APRON)).toBe(true);
+      }
+    }
+    const repeat=buildActIRegionSiteCandidate(seed,{...options,settlementMode:'native-pads'});
+    if(repeat.status!=='accepted')throw Error('Deterministic native pad replay failed');
+    expect(repeat.sitePlan).toEqual(p.sitePlan);
+    expect(repeat.attempts).toEqual(p.attempts);
+  },30000);
+
 });
