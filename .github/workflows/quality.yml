@@ -80,10 +80,7 @@ jobs:
       - name: Verify development preview is absent from production
         if: steps.scope.outputs.validate == 'true'
         working-directory: web
-        run: |
-          if [[ -f tests/region-preview-production.mjs ]]; then
-            node tests/region-preview-production.mjs
-          fi
+        run: node tests/region-preview-production.mjs
 
       - name: Upload production bundle
         if: steps.scope.outputs.publish == 'true' || steps.scope.outputs.validate == 'true'
