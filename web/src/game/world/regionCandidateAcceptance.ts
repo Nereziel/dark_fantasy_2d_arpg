@@ -8,6 +8,10 @@ import { buildRegionReplayPassPlan, type ReplayPassOptions, type ReplayPassPlan 
 import { auditRegionAnchorConnectivity, validateRequiredRegionAnchors,
   type RequiredRegionAnchor, type RegionAnchorConnectivityAudit } from './regionAnchorConnectivity';
 
+import { planRegionAnchorPlacement, validateRegionAnchorPlacementRequests,
+  type RegionAnchorPlacementRequest, type RegionAnchorPlacementPlan,
+  type ResolvedRegionAnchor } from './regionAnchorPlacement';
+
 export const REGION_CANDIDATE_MAX_ATTEMPTS=4;
 export const REGION_CANDIDATE_DEFAULT_ATTEMPTS=3;
 const RETRY_STRIDE=0x9e3779b9; // odd: distinct uint32 seeds over the bounded sequence
@@ -17,11 +21,12 @@ export interface RegionCandidateOptions extends ReplayPassOptions {
   /** Includes the unchanged original terrain seed as the first attempt. */
   readonly maxAttempts?: number;
 }
-export type RegionCandidateFailure = 'anchor-blocked'|'anchor-unlinked'|'anchors-separated';
+export type RegionCandidateFailure = 'anchor-blocked'|'anchor-unlinked'|'anchors-separated'|'anchor-placement-unavailable';
 export interface RegionCandidateAttempt {
   readonly index: number;
   readonly terrainSeed: number;
   readonly anchorAudit: RegionAnchorConnectivityAudit;
+  readonly placement?: RegionAnchorPlacementPlan;
   readonly failure: RegionCandidateFailure|null;
   readonly componentCount: number;
   readonly walkableSampleCount: number;
@@ -36,6 +41,7 @@ interface RegionCandidateBase {
   readonly worldSeed: number;
   readonly bounds: ZoneBounds;
   readonly requiredAnchors: readonly RequiredRegionAnchor[];
+  readonly placementRequests?: readonly RegionAnchorPlacementRequest[];
   readonly maxAttempts: number;
   /** Only bounded diagnostic summaries, never rejected height grids. */
   readonly attempts: readonly RegionCandidateAttempt[];
@@ -45,6 +51,7 @@ export interface AcceptedRegionCandidate extends RegionCandidateBase {
   readonly selectedAttempt: number;
   readonly terrainSeed: number;
   readonly plan: ReplayPassPlan;
+  readonly resolvedAnchors?: readonly ResolvedRegionAnchor[];
 }
 export interface RejectedRegionCandidate extends RegionCandidateBase {
   readonly status: 'rejected';
@@ -76,6 +83,23 @@ export function regionCandidateTerrainSeed(worldSeed: number,index: number): num
  */
 export function buildRegionCandidate(worldSeed: number,
   anchors: readonly RequiredRegionAnchor[],options: RegionCandidateOptions = {}): RegionCandidateOutcome {
+  return buildCandidate(worldSeed,anchors,options);
+}
+
+/** Explicit opt-in local placement for each retry. Never reinterpret exact
+ * anchors in the original API. The outcome records both requested and
+ * resolved points, and the unchanged root seed; callers must consume the
+ * resolved points rather than the requested coordinates for later checks. */
+export function buildRegionCandidateWithAnchorPlacement(worldSeed: number,
+  requests: readonly RegionAnchorPlacementRequest[],options: RegionCandidateOptions = {}): RegionCandidateOutcome {
+  validateRegionAnchorPlacementRequests(requests);
+  const snapshot=Object.freeze(requests.map(a=>Object.freeze({id:a.id,
+    point:Object.freeze({...a.point}),maxDisplacement:a.maxDisplacement})));
+  return buildCandidate(worldSeed,snapshot,options,snapshot);
+}
+
+function buildCandidate(worldSeed: number,anchors: readonly RequiredRegionAnchor[],
+  options: RegionCandidateOptions,placementRequests?: readonly RegionAnchorPlacementRequest[]): RegionCandidateOutcome {
   regionCandidateTerrainSeed(worldSeed,0);
   const {bounds:dimensions=REGION_PREVIEW_BOUNDS,maxAttempts=REGION_CANDIDATE_DEFAULT_ATTEMPTS,...geometryOptions}=options;
   if(!Number.isSafeInteger(maxAttempts)||maxAttempts<1||maxAttempts>REGION_CANDIDATE_MAX_ATTEMPTS)
@@ -84,7 +108,8 @@ export function buildRegionCandidate(worldSeed: number,
   const bounds=createZoneNavigation(dimensions).bounds;
   const requiredAnchors=Object.freeze(anchors.map(a=>Object.freeze({id:a.id,point:Object.freeze({...a.point})})));
   const attempts: RegionCandidateAttempt[]=[];
-  const base=Object.freeze({version:REGION_GENERATOR_VERSION,worldSeed,bounds,requiredAnchors,maxAttempts});
+  const base=Object.freeze({version:REGION_GENERATOR_VERSION,worldSeed,bounds,requiredAnchors,maxAttempts,
+    ...(placementRequests?{placementRequests}:{})});
   if(!requiredAnchors.length)
     return Object.freeze({...base,status:'rejected',reason:'missing-required-anchors',attempts:Object.freeze(attempts)});
 
@@ -92,18 +117,22 @@ export function buildRegionCandidate(worldSeed: number,
     const terrainSeed=regionCandidateTerrainSeed(worldSeed,index);
     const field=buildRegionMacroGeography(terrainSeed,bounds);
     const plan=buildRegionReplayPassPlan(field,geometryOptions);
-    const audit=auditRegionAnchorConnectivity(plan.surface,requiredAnchors);
-    const failure: RegionCandidateFailure|null=audit.allRequiredReachable?null:
+    const placement=placementRequests?planRegionAnchorPlacement(plan.surface,placementRequests):undefined;
+    const audit=placement?(placement.status==='placed'?placement.anchorAudit:placement.originalAudit):
+      auditRegionAnchorConnectivity(plan.surface,requiredAnchors);
+    const failure: RegionCandidateFailure|null=placement?
+      (placement.status==='placed'?null:'anchor-placement-unavailable'):audit.allRequiredReachable?null:
       audit.anchors.some(a=>a.status==='blocked')?'anchor-blocked':
       audit.anchors.some(a=>a.status==='no-sample-link')?'anchor-unlinked':'anchors-separated';
     attempts.push(Object.freeze({index,terrainSeed,anchorAudit:audit,failure,
+      ...(placement?{placement}:{}),
       componentCount:plan.after.components.length,walkableSampleCount:plan.after.walkableSampleCount,
       isolatedSampleCount:plan.after.walkableSampleCount-plan.after.largestComponentSampleCount,
       deckCount:plan.surface.decks.length,passCount:plan.surface.replayPasses.length,
       drainageReplayCount:plan.drainageReplayCount,replayBudgetExhausted:plan.replayBudgetExhausted}));
     if(failure===null)
       return Object.freeze({...base,status:'accepted',selectedAttempt:index,terrainSeed,plan,
-        attempts:Object.freeze(attempts)});
+        attempts:Object.freeze(attempts),...(placement?.status==='placed'?{resolvedAnchors:placement.placements}:{})});
   }
   return Object.freeze({...base,status:'rejected',reason:'attempt-budget-exhausted',
     attempts:Object.freeze(attempts)});
