@@ -10,7 +10,7 @@ import {buildActIRegionSiteCandidate,ACT_I_REGION_SITE_SPECS} from '../../src/ga
 
 function ridge(up=true):RegionBiomeField{
   const f=buildRegionMacroGeography(42,{width:960,height:640});
-  const field={...f,elevation:f.elevation.map((_,i)=>300+(up?1:-1)*Math.max(0,(i%(f.columns+1))*80-480)),
+  const field={...f,elevation:f.elevation.map((_,i)=>240+(up?1:-1)*.5*Math.max(0,(i%(f.columns+1))*80-480)),
     moisture:f.moisture.map(()=>.44)};
   const b=buildRegionBiomeField(buildRegionReplayPassPlan(field,{cellSize:20,bedCellSize:20,riverThreshold:1e12,
     maxPasses:0,maxReplayPasses:0,maxReplayBridges:0}).surface,42);
