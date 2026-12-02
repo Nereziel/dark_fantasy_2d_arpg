@@ -19,6 +19,7 @@ const ctx=map.getContext('2d')!,buffer=document.createElement('canvas'),pixels=b
 let worker: Worker|undefined,metadata: PreviewMetadata|undefined,raster: PreviewRaster|undefined;
 let inspection=0,selectedPoint: Point|undefined,installedLayer: RegionPreviewLayer='crossings';
 let generation=0,generationStarted=0,firstPaintMs:number|undefined;
+let lastDisplayWidth=0,lastDisplayHeight=0;
 const layerValue=()=>layer.value as RegionPreviewLayer;
 const send=(request: PreviewRequest)=>worker?.postMessage(request);
 function clearMap(): void {
@@ -49,6 +50,9 @@ function draw(): void {
   const scale=Math.min(1320/r.width,840/r.height);
   map.width=Math.max(1,Math.round(r.width*scale));map.height=Math.max(1,Math.round(r.height*scale));
   const sx=map.width/r.width,sy=map.height/r.height;
+  const displayWidth=Math.max(1,map.clientWidth),displayHeight=Math.max(1,map.clientHeight);
+  lastDisplayWidth=displayWidth;lastDisplayHeight=displayHeight;
+  const screenX=displayWidth/r.width,screenY=displayHeight/r.height;
   ctx.setTransform(sx,0,0,sy,0,0);ctx.imageSmoothingEnabled=false;
   // Draw at owning cell size, not scaled to the clipped region extent.
   ctx.save();ctx.beginPath();ctx.rect(0,0,r.width,r.height);ctx.clip();
@@ -65,32 +69,41 @@ function draw(): void {
   }
   if(samples.checked){
     const g=m.connectivity;
+    // Keep diagnostic samples legible without painting over most terrain.
+    const dotPx=Math.min(2,g.sampleSize*Math.min(screenX,screenY)*.3);
+    ctx.globalAlpha=.72;
     for(let i=0;i<g.labels.length;i++){
       const id=g.labels[i]!;if(id<0)continue;
       const x=i%g.columns*g.sampleSize,y=Math.floor(i/g.columns)*g.sampleSize;
       ctx.fillStyle=id===g.largestComponent?'#94de96':'#e1a3ef';
-      ctx.fillRect(x+Math.min(g.sampleSize,r.width-x)/2-2/sx,
-        y+Math.min(g.sampleSize,r.height-y)/2-2/sy,4/sx,4/sy);
+      ctx.fillRect(x+Math.min(g.sampleSize,r.width-x)/2-dotPx/(2*screenX),
+        y+Math.min(g.sampleSize,r.height-y)/2-dotPx/(2*screenY),dotPx/screenX,dotPx/screenY);
     }
+    ctx.globalAlpha=1;
   }
   if(installedLayer==='crossings'){
     ctx.lineWidth=1.5/sx;
     ctx.strokeStyle='#ffdc9a';for(const f of m.decks)ctx.strokeRect(f.x,f.y,f.width,f.height);
     ctx.strokeStyle='#c2f6b8';for(const f of m.passes)ctx.strokeRect(f.x,f.y,f.width,f.height);
   }
-  // Screen-pixel labels and marker sizes are independent of world scale.
-  ctx.restore();ctx.setTransform(1,0,0,1,0,0);
+  // CSS-pixel labels and markers remain readable at narrow display sizes,
+  // regardless of the fixed-resolution backing canvas.
+  ctx.restore();ctx.setTransform(map.width/displayWidth,0,0,map.height/displayHeight,0,0);
   if(anchors.checked)for(const a of m.anchors){
-    const x=a.resolved.x*sx,y=a.resolved.y*sy,px=a.requested.x*sx,py=a.requested.y*sy;
+    const x=a.resolved.x*screenX,y=a.resolved.y*screenY,px=a.requested.x*screenX,py=a.requested.y*screenY;
     ctx.lineWidth=1.5;ctx.strokeStyle='#f8e6ab';
     if(a.displacement>0){ctx.strokeRect(px-3,py-3,6,6);ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(x,y);ctx.stroke();}
     ctx.beginPath();ctx.arc(x,y,4.5,0,Math.PI*2);ctx.fillStyle='#ffdf8a';ctx.fill();
     ctx.strokeStyle='#24251e';ctx.stroke();
-    ctx.font='12px system-ui';ctx.lineWidth=3;ctx.strokeStyle='#151916';ctx.strokeText(a.id,x+8,y-6);
-    ctx.fillStyle='#fff3d4';ctx.fillText(a.id,x+8,y-6);
+    ctx.font='12px system-ui';ctx.lineWidth=3;ctx.strokeStyle='#151916';
+    const labelWidth=ctx.measureText(a.id).width;
+    const labelX=Math.max(3,Math.min(displayWidth-labelWidth-3,x+8));
+    const labelY=y<18?y+18:y-6;
+    ctx.strokeText(a.id,labelX,labelY);ctx.fillStyle='#fff3d4';ctx.fillText(a.id,labelX,labelY);
   }
   if(selectedPoint){ctx.strokeStyle='#fff';ctx.lineWidth=1.5;ctx.beginPath();
-    ctx.arc(selectedPoint.x*sx,selectedPoint.y*sy,6,0,Math.PI*2);ctx.stroke();}
+    ctx.arc(selectedPoint.x*screenX,selectedPoint.y*screenY,6,0,Math.PI*2);ctx.stroke();}
+  ctx.setTransform(1,0,0,1,0,0);
 }
 function installRaster(r: PreviewRaster,l: RegionPreviewLayer,m: PreviewRasterMetrics): void {
   installedLayer=l;raster=r;buffer.width=r.columns;buffer.height=r.rows;
@@ -142,6 +155,10 @@ function generate(): void {
 form.addEventListener('submit',event=>{event.preventDefault();if(form.reportValidity())generate();});
 layer.addEventListener('change',()=>send({kind:'layer',layer:layerValue()}));
 for(const control of [anchors,rivers,samples])control.addEventListener('change',draw);
+const resize=new ResizeObserver(()=>{
+  if(raster&&(map.clientWidth!==lastDisplayWidth||map.clientHeight!==lastDisplayHeight))draw();
+});
+resize.observe(map);
 map.addEventListener('click',event=>{
   if(!raster)return;const rect=map.getBoundingClientRect();
   const x=(event.clientX-rect.left-map.clientLeft)/map.clientWidth*raster.width;
