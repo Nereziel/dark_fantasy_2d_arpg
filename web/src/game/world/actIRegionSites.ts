@@ -38,8 +38,8 @@ export const ACT_I_REGION_SITE_SPECS=Object.freeze([
   spec('act1.grave_warden','exploration',1760,1140,86,86,960,'world.graveWarden'),
   spec('act1.tainted_beasts','exploration',1050,860,74,74,960,'world.taintedBeasts'),
   spec('act1.crypt_entrance','exploration',689,397,48,48,960,'world.cryptEntrance',{dungeonId:'crypt'}),
-  spec('mine','exploration',1730,410,70,60,960,'dungeon.mine',{dungeonId:'mine'}),
-  spec('cave','exploration',1460,1190,60,60,960,'dungeon.cave',{dungeonId:'cave',centerBiomes:['woodland','deep-forest']})
+  spec('mine','exploration',1730,410,70,60,960,'dungeon.mineName',{dungeonId:'mine'}),
+  spec('cave','exploration',1460,1190,60,60,960,'dungeon.caveName',{dungeonId:'cave',centerBiomes:['woodland','deep-forest']})
 ] as const);
 
 export interface ActIRegionSiteOptions extends RegionCandidateOptions {
