@@ -32,14 +32,8 @@ export interface RegionAnchorConnectivityAudit {
 
 const SAMPLE=40,LOCAL_RADIUS=80,MAX_ANCHORS=128;
 
-/** For each actual anchor, prove occupancy and an exact swept connection
- * to nearby accessible lattice centers. The intersection of their component
- * sets is a conservative shared-path certificate. A center across a thin
- * wall cannot certify an anchor. Empty sets are not an acceptance proof.
- * Must be rerun on final geometry after settlements/POIs/obstacles.
- */
-export function auditRegionAnchorConnectivity(surface: RegionSurfaceGeometry,
-  anchors: readonly RequiredRegionAnchor[]): RegionAnchorConnectivityAudit {
+/** Validate caller input before allocating any candidate geometry. */
+export function validateRequiredRegionAnchors(anchors: readonly RequiredRegionAnchor[]): void {
   if(anchors.length>MAX_ANCHORS)throw new RangeError('Required anchor budget exceeded');
   const ids=new Set<string>();
   for(const a of anchors){
@@ -48,6 +42,17 @@ export function auditRegionAnchorConnectivity(surface: RegionSurfaceGeometry,
       throw new RangeError('Invalid required anchor');
     ids.add(a.id);
   }
+}
+
+/** For each actual anchor, prove occupancy and an exact swept connection
+ * to nearby accessible lattice centers. The intersection of their component
+ * sets is a conservative shared-path certificate. A center across a thin
+ * wall cannot certify an anchor. Empty sets are not an acceptance proof.
+ * Must be rerun on final geometry after settlements/POIs/obstacles.
+ */
+export function auditRegionAnchorConnectivity(surface: RegionSurfaceGeometry,
+  anchors: readonly RequiredRegionAnchor[]): RegionAnchorConnectivityAudit {
+  validateRequiredRegionAnchors(anchors);
   const graph=analyzeRegionSurfaceConnectivity(surface);
   const nav=createZoneNavigation(surface.bounds,surface.barriers),{bounds}=surface;
   const evidence: AnchorConnectivityEvidence[]=[];
