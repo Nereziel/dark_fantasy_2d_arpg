@@ -64,7 +64,7 @@ export function validateRegionAnchorPlacementRequests(requests: readonly RegionA
  * minimize global assignment cost or certify footprint separation. */
 function matchComponent(rows: readonly PlacementCandidateRow[],componentId: number): readonly PlacementChoice[]|null {
   const choices=rows.map(r=>r.choices.get(componentId)!);
-  const order=rows.map((r,i)=>i).sort((a,b)=>choices[a]!.length-choices[b]!.length||
+  const order=rows.map((_,i)=>i).sort((a,b)=>choices[a]!.length-choices[b]!.length||
     (rows[a]!.request.id<rows[b]!.request.id?-1:rows[a]!.request.id>rows[b]!.request.id?1:0));
   const owner=new Map<string,number>(),matched=new Map<number,PlacementChoice>();
   const assign=(index: number,choice: PlacementChoice): void=>{
