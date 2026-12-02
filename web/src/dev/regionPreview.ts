@@ -1,6 +1,6 @@
 // MIT — local development-only diagnostic; not imported by the game entry point.
 import { REGION_PREVIEW_COLORS, REGION_BIOME_PALETTE, REGION_CORRUPTION_COLOR, isBiomePreviewLayer, type RegionPreviewLayer, type PreviewRaster } from '../game/world/regionPreviewGeometry';
-import type { PreviewRequest, PreviewResponse, PreviewMetadata, PreviewRasterMetrics } from './regionPreview.worker';
+import type { PreviewRequest, PreviewResponse, PreviewMetadata, PreviewRasterMetrics, PreviewMode } from './regionPreview.worker';
 import { REGION_BIOMES } from '../game/world/regionBiomes';
 import { REGION_SITE_FLAGS, type RegionSiteKind } from '../game/world/regionSuitability';
 import type { Point } from '../game/core/types';
@@ -14,7 +14,8 @@ const get=<T extends HTMLElement>(id: string): T=>{
 const form=get<HTMLFormElement>('generate'),seed=get<HTMLInputElement>('seed'),
   tolerance=get<HTMLInputElement>('tolerance'),resolution=get<HTMLSelectElement>('resolution'),
   layer=get<HTMLSelectElement>('layer'),anchors=get<HTMLInputElement>('anchors'),
-  rivers=get<HTMLInputElement>('rivers'),samples=get<HTMLInputElement>('samples'),sites=get<HTMLSelectElement>('sites');
+  rivers=get<HTMLInputElement>('rivers'),samples=get<HTMLInputElement>('samples'),sites=get<HTMLSelectElement>('sites'),
+  mode=get<HTMLSelectElement>('preview-mode'),layoutOverlay=get<HTMLInputElement>('layout-overlay'),roadOverlay=get<HTMLInputElement>('road-overlay');
 const status=get<HTMLElement>('status'),details=get<HTMLElement>('details'),metrics=get<HTMLElement>('metrics'),
   point=get<HTMLElement>('point'),legend=get<HTMLElement>('legend'),map=get<HTMLCanvasElement>('map');
 const ctx=map.getContext('2d')!,buffer=document.createElement('canvas'),pixels=buffer.getContext('2d')!;
@@ -26,7 +27,9 @@ const layerValue=()=>layer.value as RegionPreviewLayer;
 const send=(request: PreviewRequest)=>worker?.postMessage(request);
 function clearMap(): void {
   metadata=undefined;raster=undefined;selectedPoint=undefined;inspection++;
-  layer.disabled=true;sites.disabled=true;map.removeAttribute('data-sites');map.removeAttribute('data-layer');map.removeAttribute('data-generation');
+  layer.disabled=true;sites.disabled=true;layoutOverlay.disabled=true;roadOverlay.disabled=true;
+  layoutOverlay.checked=false;roadOverlay.checked=false;
+  for(const name of ['sites','layer','generation','preview-mode','layout-overlay','road-overlay'])map.removeAttribute('data-'+name);
   ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,map.width,map.height);
   metrics.textContent='No accepted candidate.';
   legend.replaceChildren();point.textContent='Select a point on the map.';
@@ -53,6 +56,8 @@ function drawLegend(): void {
   }
   if(l==='biome-blend')legend.append(document.createTextNode('Weighted land colors + hillshade; exact reserved water.'));
   if(sites.value!=='none')legend.append(document.createTextNode('Amber dots: '+sites.value+' sample centers; not footprints or routes.'));
+  if(metadata?.layout&&layoutOverlay.checked)legend.append(document.createTextNode('Outlined rectangles: settlement and exploration reservations. Proposed buildings: filled rectangles, not installed structures.'));
+  if(metadata?.layout?.roads.status==='planned'&&roadOverlay.checked)legend.append(document.createTextNode('Gold solid: main and loop roads. Pale dashed: Secondary trail. Rings: exterior approaches; no road inside POI.'));
   if(raster)legend.append(document.createTextNode('Ground height '+raster.minElevation.toFixed(1)+'–'+raster.maxElevation.toFixed(1)));
 }
 function draw(): void {
@@ -109,6 +114,44 @@ function draw(): void {
     ctx.strokeStyle='#ffdc9a';for(const f of m.decks)ctx.strokeRect(f.x,f.y,f.width,f.height);
     ctx.strokeStyle='#c2f6b8';for(const f of m.passes)ctx.strokeRect(f.x,f.y,f.width,f.height);
   }
+  // All overlay geometry comes directly from the accepted candidate.
+  // Casing keeps the thin diagnostic road centerlines visible on any layer.
+  if(m.layout&&layoutOverlay.checked){
+    ctx.lineWidth=1.5/sx;
+    for(const site of m.layout.sites){
+      const f=site.footprint,settlement=site.kind==='settlement';
+      ctx.fillStyle=settlement?'rgba(246,205,127,.13)':'rgba(210,179,245,.13)';
+      ctx.strokeStyle=settlement?'#ffe09a':'#dcbcf7';
+      ctx.fillRect(f.x,f.y,f.width,f.height);ctx.strokeRect(f.x,f.y,f.width,f.height);
+    }
+  }
+  const roads=m.layout?.roads;
+  if(roads?.status==='planned'&&roadOverlay.checked){
+    const nodes=new Map([...roads.nodes,...(roads.secondary?.nodes??[])].map(n=>[n.id,n.point]));
+    const lines=(edges:typeof roads.edges,color:string,width:number,dashed=false)=>{
+      ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=width/sx;ctx.lineCap='round';ctx.lineJoin='round';
+      ctx.setLineDash(dashed?[4/sx,3/sx]:[]);
+      for(const e of edges){const a=nodes.get(e.from)!,b=nodes.get(e.to)!;ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);}
+      ctx.stroke();ctx.setLineDash([]);
+    };
+    lines(roads.edges,'#2c241b',4.5);lines(roads.edges,'#e7bc6c',2.2);
+    const trails=roads.secondary?.edges??[];
+    lines(trails,'#27211b',3.3);lines(trails,'#fff0c3',1.5,true);
+    ctx.strokeStyle='#fff0c3';ctx.lineWidth=1.3/sx;
+    for(const a of roads.secondary?.access??[])if(a.status==='connected'){
+      const q=nodes.get(a.approachNodeId)!;
+      ctx.beginPath();ctx.arc(q.x,q.y,3.8/sx,0,Math.PI*2);ctx.stroke();
+    }
+  }
+  if(m.layout&&layoutOverlay.checked){
+    ctx.fillStyle='#ffdc9a';ctx.strokeStyle='#392d20';ctx.lineWidth=1/sx;
+    for(const site of m.layout.sites)for(const b of site.settlementPads?.buildings??[]){
+      const o=b.obstacle;ctx.fillRect(o.x,o.y,o.width,o.height);ctx.strokeRect(o.x,o.y,o.width,o.height);
+    }
+  }
+  map.dataset.previewMode=m.mode;
+  map.dataset.layoutOverlay=String(!!m.layout&&layoutOverlay.checked);
+  map.dataset.roadOverlay=String(roads?.status==='planned'&&roadOverlay.checked);
   // CSS-pixel labels and markers remain readable at narrow display sizes,
   // regardless of the fixed-resolution backing canvas.
   ctx.restore();ctx.setTransform(map.width/displayWidth,0,0,map.height/displayHeight,0,0);
@@ -144,17 +187,34 @@ function installRaster(r: PreviewRaster,l: RegionPreviewLayer,m: PreviewRasterMe
     'Raster generation: '+m.rasterMs.toFixed(1)+' ms',
     'Raster bytes: '+m.rasterBytes,'Height vertices: '+perf.vertexCount,
     'Surface cells: '+perf.cellCount,'Barrier rectangles: '+perf.barrierCount,
-    'Biome derivation: '+perf.biomeMs.toFixed(1)+' ms','Site suitability: '+perf.suitabilityMs.toFixed(1)+' ms','Corruption derivation: '+perf.corruptionMs.toFixed(1)+' ms'].join('\n');
+    metadata!.mode==='act-i'?'Biome derivation: included in site generation':'Biome derivation: '+perf.biomeMs.toFixed(1)+' ms',
+    'Site suitability: '+perf.suitabilityMs.toFixed(1)+' ms','Corruption derivation: '+perf.corruptionMs.toFixed(1)+' ms',
+    ...(perf.roadMs!==undefined?['Road and trail planning: '+perf.roadMs.toFixed(1)+' ms']:[])].join('\n');
   status.dataset.state='accepted';status.setAttribute('aria-busy','false');
 }
 function attemptText(attempts: PreviewMetadata['attempts']): string {
   return attempts.map(a=>'Attempt '+(a.index+1)+': '+a.seed+' / '+(a.failure??'accepted')+
-    (a.placementFailure?' ('+a.placementFailure+')':'')+' / '+a.components+' components / '+a.isolated+' isolated samples').join('\n');
+    (a.placementFailure?' ('+a.placementFailure+')':'')+
+    (a.missingSites?' / '+a.searchSteps+' site search steps / Missing sites: '+(a.missingSites.join(', ')||'none'):
+      ' / '+a.components+' components / '+a.isolated+' isolated samples')).join('\n');
+}
+function layoutText(m:PreviewMetadata):string{
+  if(!m.layout)return '';
+  const {sites,roads}=m.layout;
+  const lines=['Act I site reservations: '+sites.length,'Proposed buildings: '+sites.reduce((n,s)=>n+(s.settlementPads?.buildings.length??0),0)];
+  if(roads.status==='planned'){
+    const access=roads.secondary?.access??[];
+    lines.push('Main and loop road length: '+roads.totalLength,'Main and loop edges: '+roads.edges.length,
+      'Road cycles: '+roads.cycleCount,'Secondary trail length: '+(roads.secondary?.totalLength??0),
+      'Connected trail targets: '+access.filter(a=>a.status==='connected').length+' / '+access.length,
+      ...access.map(a=>a.siteId+': '+(a.status==='connected'?a.length+' units, '+a.side+' approach; pedestrian link '+a.centerLinkLength:a.reason)));
+  }else lines.push('Road network rejected: '+roads.reason);
+  return '\n\n'+lines.join('\n');
 }
 function generate(): void {
   worker?.terminate();clearMap();generation++;firstPaintMs=undefined;generationStarted=performance.now();
   status.dataset.state='generating';status.setAttribute('aria-busy','true');
-  status.textContent='Generating candidate…';details.textContent='Computing refined terrain, drainage, crossings and anchor placement.';
+  status.textContent='Generating candidate…';details.textContent=mode.value==='act-i'?'Computing actual Act I site reservations, terrain and roads.':'Computing refined terrain, drainage, crossings and anchor placement.';
   const current=new Worker(new URL('./regionPreview.worker.ts',import.meta.url),{type:'module'});
   worker=current;
   current.onerror=event=>{if(worker!==current)return;clearMap();status.dataset.state='error';status.setAttribute('aria-busy','false');status.textContent='Preview worker failed.';
@@ -167,13 +227,14 @@ function generate(): void {
     else if(msg.kind==='rejected'){clearMap();status.dataset.state='rejected';status.setAttribute('aria-busy','false');status.textContent='Rejected: '+msg.reason;details.textContent=attemptText(msg.attempts);metrics.textContent='Worker generation: '+msg.generationMs.toFixed(1)+' ms (rejected)';}
     else if(msg.kind==='accepted'){
       metadata=msg.metadata;layer.disabled=false;sites.disabled=false;const m=metadata,s=m.summary;
-      status.textContent='Accepted candidate · attempt '+(m.selectedAttempt+1)+' · '+m.connectivity.count+' sampled components';
+      layoutOverlay.disabled=!m.layout;roadOverlay.disabled=m.layout?.roads.status!=='planned';
+      status.textContent=(m.mode==='act-i'?'Accepted Act I site candidate':'Accepted candidate')+' · attempt '+(m.selectedAttempt+1)+' · '+m.connectivity.count+' sampled components'+(m.layout?.roads.status==='rejected'?' · road network rejected':'');
       details.textContent='World seed: '+m.worldSeed+'\nTerrain seed: '+m.terrainSeed+'\n\n'+attemptText(m.attempts)+
-        '\n\n'+Object.entries(s).map(([k,v])=>k+': '+v).join('\n')+
+        '\n\n'+Object.entries(s).map(([k,v])=>k+': '+v).join('\n')+layoutText(m)+
         '\n\n'+m.anchors.map(a=>a.id+': '+a.resolved.x+', '+a.resolved.y+' (shift '+a.displacement.toFixed(1)+')').join('\n')+
         '\n\nBiome coverage:\n'+m.biomeCoverage.map(c=>c.biome+': '+(c.fraction*100).toFixed(2)+'% ('+c.patchCount+' patches)').join('\n')+
         '\n\nSite sample counts (largest navigation component / all):\n'+m.suitabilityCoverage.map(c=>c.kind+': '+c.mainComponentSampleCount+' / '+c.sampleCount+' ('+c.patchCount+' patches)').join('\n')+
-        '\n\nCorruption (synthetic sources):\n'+m.corruptionSources.map(a=>a.id+' / '+a.kind+' @ '+a.point.x+', '+a.point.y+' (radius '+a.radius+', strength '+a.strength+')').join('\n')+
+        (m.mode==='act-i'?'\n\nCorruption: no sources in Act I diagnostic\n':'\n\nCorruption (synthetic sources):\n')+m.corruptionSources.map(a=>a.id+' / '+a.kind+' @ '+a.point.x+', '+a.point.y+' (radius '+a.radius+', strength '+a.strength+')').join('\n')+
         '\n'+m.skippedCorruptionSources.map(a=>'Skipped: '+a).join('\n')+
         '\n'+m.corruptionCoverage.map(c=>c.band+': '+(c.area/(m.corruptionCoverage.reduce((sum,v)=>sum+v.area,0))*100).toFixed(2)+'%').join('\n')+
         '\n'+m.corruptionEvidence.map(a=>a.id+': '+a.influencedCellCount+' influenced cells, dominant area '+a.dominantArea).join('\n');
@@ -185,8 +246,10 @@ function generate(): void {
     }
   };
   send({kind:'generate',seed:seed.valueAsNumber,tolerance:tolerance.valueAsNumber,
-    resolution:Number(resolution.value) as 10|20|40,layer:layerValue()});
+    resolution:Number(resolution.value) as 10|20|40,layer:layerValue(),mode:mode.value as PreviewMode});
 }
+mode.addEventListener('change',()=>{tolerance.disabled=mode.value==='act-i';});
+for(const control of [layoutOverlay,roadOverlay])control.addEventListener('change',()=>{drawLegend();draw();});
 form.addEventListener('submit',event=>{event.preventDefault();if(form.reportValidity())generate();});
 layer.addEventListener('change',()=>send({kind:'layer',layer:layerValue()}));
 for(const control of [anchors,rivers,samples])control.addEventListener('change',draw);

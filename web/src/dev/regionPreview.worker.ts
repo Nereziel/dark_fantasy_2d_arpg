@@ -2,6 +2,10 @@
 // Keep the full accepted lattice here; transfer only one display pixel per
 // cell and compact diagnostic metadata. A rejected outcome has no raster.
 import { buildRegionCandidateWithAnchorPlacement, type RegionCandidateOutcome } from '../game/world/regionCandidateAcceptance';
+import { buildActIRegionSiteCandidate, ACT_I_SECONDARY_TRAIL_SITE_IDS, type ActIRegionSiteCandidate } from '../game/world/actIRegionSites';
+import { planRegionTradeRoads, type RegionTradeRoadPlan } from '../game/world/regionTradeRoads';
+import type { RegionReservedSite } from '../game/world/regionSiteReservations';
+import type { ReplayPassSurface } from '../game/world/regionReplayPasses';
 import type { RegionAnchorPlacementRequest } from '../game/world/regionAnchorPlacement';
 import { buildRegionPreviewRaster, inspectRegionPreviewPoint, regionPreviewAnchors, summarizePreviewSurface,
   type RegionPreviewLayer, type PreviewRaster, type PreviewPointInfo, type PreviewAnchor, type PreviewSummary } from '../game/world/regionPreviewGeometry';
@@ -13,8 +17,9 @@ import { buildRegionCorruptionField, canPlaceRegionCorruptionSource, sampleRegio
 import type { Point } from '../game/core/types';
 import type { ReplayBridgeFootprint } from '../game/world/regionReplayBridges';
 
+export type PreviewMode='fixture'|'act-i';
 export type PreviewRequest =
-  | {kind:'generate';seed:number;tolerance:number;resolution:10|20|40;layer:RegionPreviewLayer}
+  | {kind:'generate';seed:number;tolerance:number;resolution:10|20|40;layer:RegionPreviewLayer;mode:PreviewMode}
   | {kind:'layer';layer:RegionPreviewLayer}
   | {kind:'inspect';id:number;point:Point};
 export interface PreviewAttempt {
@@ -22,8 +27,10 @@ export interface PreviewAttempt {
   readonly seed: number;
   readonly failure: string|null;
   readonly placementFailure: string|null;
-  readonly components: number;
-  readonly isolated: number;
+  readonly components?: number;
+  readonly isolated?: number;
+  readonly missingSites?: readonly string[];
+  readonly searchSteps?: number;
 }
 export interface PreviewMetrics {
   readonly generationMs: number;
@@ -33,12 +40,19 @@ export interface PreviewMetrics {
   readonly biomeMs: number;
   readonly suitabilityMs: number;
   readonly corruptionMs: number;
+  readonly roadMs?: number;
 }
 export interface PreviewRasterMetrics {
   readonly rasterMs: number;
   readonly rasterBytes: number;
 }
+export interface PreviewActILayout {
+  readonly sites: readonly RegionReservedSite[];
+  readonly roads: RegionTradeRoadPlan;
+}
 export interface PreviewMetadata {
+  readonly mode: PreviewMode;
+  readonly layout?: PreviewActILayout;
   readonly metrics: PreviewMetrics;
   readonly worldSeed: number;
   readonly terrainSeed: number;
@@ -66,6 +80,8 @@ export interface PreviewInspectedPoint extends PreviewPointInfo {
   readonly waterDistance: number;
   readonly siteSample: RegionSiteSample;
   readonly corruption: RegionCorruptionSample;
+  readonly reservationIds?: readonly string[];
+  readonly proposedBuildingIds?: readonly string[];
 }
 export type PreviewResponse =
   | {kind:'accepted';metadata:PreviewMetadata;raster:PreviewRaster;layer:RegionPreviewLayer;rasterMetrics:PreviewRasterMetrics}
@@ -78,14 +94,18 @@ const scope=self as unknown as {
   onmessage: ((event:MessageEvent<PreviewRequest>)=>void)|null;
   postMessage(message:PreviewResponse,transfer?:Transferable[]):void;
 };
-let accepted: Extract<RegionCandidateOutcome,{status:'accepted'}>|undefined;
+let accepted: ReplayPassSurface|undefined,layout:PreviewActILayout|undefined;
 let biomes: RegionBiomeField|undefined,suitability: RegionSuitabilityField|undefined,corruption: RegionCorruptionField|undefined;
 function attempts(outcome: RegionCandidateOutcome): readonly PreviewAttempt[] {
   return outcome.attempts.map(a=>({index:a.index,seed:a.terrainSeed,failure:a.failure,
     placementFailure:a.placement?.status==='rejected'?a.placement.reason:null,
     components:a.componentCount,isolated:a.isolatedSampleCount}));
 }
-function rasterize(surface: Extract<RegionCandidateOutcome,{status:'accepted'}>['plan']['surface'],
+function siteAttempts(outcome:ActIRegionSiteCandidate):readonly PreviewAttempt[]{
+  return outcome.attempts.map(a=>({index:a.index,seed:a.terrainSeed,failure:a.failure,placementFailure:null,
+    missingSites:a.evidence.filter(e=>!e.localCount).map(e=>e.id),searchSteps:a.searchSteps}));
+}
+function rasterize(surface: ReplayPassSurface,
   layer: RegionPreviewLayer): {raster:PreviewRaster;rasterMetrics:PreviewRasterMetrics} {
   const start=performance.now(),raster=buildRegionPreviewRaster(surface,layer,biomes,corruption);
   return {raster,rasterMetrics:{rasterMs:performance.now()-start,rasterBytes:raster.rgba.byteLength}};
@@ -95,30 +115,48 @@ scope.onmessage=event=>{
   try{
     if(!import.meta.env.DEV)throw Error('Region preview is development-only');
     if(message.kind==='generate'){
-      accepted=undefined;biomes=undefined;suitability=undefined;corruption=undefined;
+      accepted=undefined;layout=undefined;biomes=undefined;suitability=undefined;corruption=undefined;
+      if(message.mode!=='fixture'&&message.mode!=='act-i')throw new RangeError('Invalid preview mode');
       const anchors: RegionAnchorPlacementRequest[]=[
         {id:'Town fixture',point:{x:1100,y:2100},maxDisplacement:message.tolerance},
         {id:'North fixture',point:{x:3100,y:900},maxDisplacement:message.tolerance},
         {id:'East fixture',point:{x:5500,y:2500},maxDisplacement:message.tolerance},
         {id:'Crypt fixture',point:{x:4300,y:3400},maxDisplacement:message.tolerance}
       ];
-      const generationStart=performance.now();
-      const outcome=buildRegionCandidateWithAnchorPlacement(message.seed,anchors,{
-        cellSize:message.resolution===40?40:20,bedCellSize:message.resolution
-      });
-      const generationMs=performance.now()-generationStart;
-      if(outcome.status==='rejected'){
-        scope.postMessage({kind:'rejected',reason:outcome.reason,attempts:attempts(outcome),generationMs});
-        return;
+      const generationStart=performance.now(),options={cellSize:message.resolution===40?40 as const:20 as const,
+        bedCellSize:message.resolution};
+      let worldSeed:number,terrainSeed:number,selectedAttempt:number,attemptEvidence:readonly PreviewAttempt[],
+        previewAnchors:readonly PreviewAnchor[],generationMs:number,biomeMs:number,roadMs:number|undefined;
+      if(message.mode==='act-i'){
+        const outcome=buildActIRegionSiteCandidate(message.seed,{...options,settlementMode:'native-pads'});
+        generationMs=performance.now()-generationStart;
+        attemptEvidence=siteAttempts(outcome);
+        if(outcome.status==='rejected'){
+          scope.postMessage({kind:'rejected',reason:outcome.reason,attempts:attemptEvidence,generationMs});return;
+        }
+        accepted=outcome.terrain.surface;biomes=outcome.biomes;
+        // Already included in the site-candidate generation metric.
+        biomeMs=0;
+        worldSeed=outcome.worldSeed;terrainSeed=outcome.terrainSeed;selectedAttempt=outcome.selectedAttempt;
+        const start=performance.now(),roads=planRegionTradeRoads(biomes,outcome.sitePlan.sites,
+          {routeQuality:'compact',secondarySiteIds:ACT_I_SECONDARY_TRAIL_SITE_IDS});
+        roadMs=performance.now()-start;
+        layout={sites:outcome.sitePlan.sites,roads};
+        previewAnchors=layout.sites.map(s=>({id:s.id,requested:s.requestedPoint,resolved:s.point,displacement:s.displacement}));
+      }else{
+        const outcome=buildRegionCandidateWithAnchorPlacement(message.seed,anchors,options);
+        generationMs=performance.now()-generationStart;attemptEvidence=attempts(outcome);
+        if(outcome.status==='rejected'){
+          scope.postMessage({kind:'rejected',reason:outcome.reason,attempts:attemptEvidence,generationMs});return;
+        }
+        accepted=outcome.plan.surface;
+        worldSeed=outcome.worldSeed;terrainSeed=outcome.terrainSeed;selectedAttempt=outcome.selectedAttempt;
+        const start=performance.now();biomes=buildRegionBiomeField(accepted,worldSeed);biomeMs=performance.now()-start;
+        previewAnchors=regionPreviewAnchors(outcome);
       }
-      accepted=outcome;
-      const s=outcome.plan.surface;
-      const biomeStart=performance.now();
-      biomes=buildRegionBiomeField(s,outcome.worldSeed);
-      const biomeMs=performance.now()-biomeStart,suitabilityStart=performance.now();
+      const s=accepted,suitabilityStart=performance.now();
       suitability=buildRegionSuitability(biomes);
       const suitabilityMs=performance.now()-suitabilityStart,c=suitability.connectivity;
-      const previewAnchors=regionPreviewAnchors(outcome);
       // Explicit synthetic story sources for this diagnostic only. Use
       // resolved locations, never stale requested coordinates.
       const sourceSpecs=[
@@ -127,7 +165,7 @@ scope.onmessage=event=>{
         {id:'ritual-fixture',anchor:'East fixture',kind:'ritual',radius:800,strength:.95}
       ] as const;
       const sourceInputs: RegionCorruptionSource[]=[],skippedCorruptionSources: string[]=[];
-      for(const spec of sourceSpecs){
+      for(const spec of message.mode==='fixture'?sourceSpecs:[]){
         const anchor=previewAnchors.find(a=>a.id===spec.anchor);
         if(!anchor||!canPlaceRegionCorruptionSource(biomes,anchor.resolved)){
           skippedCorruptionSources.push(spec.id+': unavailable dry non-crossing cell');continue;
@@ -139,9 +177,10 @@ scope.onmessage=event=>{
       const corruptionMs=performance.now()-corruptionStart;
       const supported=new Set(s.channelProfiles.filter(p=>p.supported).map(p=>p.riverFrom));
       const largest=[...c.components].sort((a,b)=>b.sampleCount-a.sampleCount||a.id-b.id)[0]?.id??-1;
-      const metadata: PreviewMetadata={worldSeed:outcome.worldSeed,terrainSeed:outcome.terrainSeed,
-        selectedAttempt:outcome.selectedAttempt,attempts:attempts(outcome),summary:summarizePreviewSurface(s),
-        metrics:{generationMs,vertexCount:s.heightGrid.elevation.length,cellCount:s.cells.length,barrierCount:s.barriers.length,biomeMs,suitabilityMs,corruptionMs},
+      const metadata: PreviewMetadata={mode:message.mode,...(layout?{layout}:{}),worldSeed,terrainSeed,
+        selectedAttempt,attempts:attemptEvidence,summary:summarizePreviewSurface(s),
+        metrics:{generationMs,vertexCount:s.heightGrid.elevation.length,cellCount:s.cells.length,barrierCount:s.barriers.length,biomeMs,suitabilityMs,corruptionMs,
+          ...(roadMs!==undefined?{roadMs}:{})},
         biomeCoverage:biomes.coverage,suitabilityCoverage:suitability.coverage,siteFlags:suitability.flags,
         corruptionCoverage:corruption.coverage,corruptionSources:corruption.sources,corruptionEvidence:corruption.sourceEvidence,skippedCorruptionSources,
         anchors:previewAnchors,decks:s.decks.map(d=>d.footprint),passes:s.replayPasses.map(p=>p.footprint),
@@ -151,16 +190,21 @@ scope.onmessage=event=>{
       const {raster,rasterMetrics}=rasterize(s,message.layer);
       scope.postMessage({kind:'accepted',metadata,raster,layer:message.layer,rasterMetrics},[raster.rgba.buffer]);
     }else if(message.kind==='layer'&&accepted){
-      const {raster,rasterMetrics}=rasterize(accepted.plan.surface,message.layer);
+      const {raster,rasterMetrics}=rasterize(accepted,message.layer);
       scope.postMessage({kind:'raster',raster,layer:message.layer,rasterMetrics},[raster.rgba.buffer]);
     }else if(message.kind==='inspect'){
-      const p=accepted?inspectRegionPreviewPoint(accepted.plan.surface,message.point):null;
+      const p=accepted?inspectRegionPreviewPoint(accepted,message.point):null;
       const b=biomes?sampleRegionBiome(biomes,message.point):null;
       const site=suitability?sampleRegionSuitability(suitability,message.point):null;
       const taint=corruption?sampleRegionCorruption(corruption,message.point):null;
+      const owns=(f:Readonly<{x:number;y:number;width:number;height:number}>)=>message.point.x>=f.x&&message.point.y>=f.y&&
+        message.point.x<f.x+f.width&&message.point.y<f.y+f.height;
       scope.postMessage({kind:'point',id:message.id,
         info:p&&b&&site&&taint?{...p,biome:b.biome,biomeWeights:b.weights,effectiveMoisture:b.effectiveMoisture,
-          waterDistance:b.waterDistance,siteSample:site,corruption:taint}:null});
+          waterDistance:b.waterDistance,siteSample:site,corruption:taint,...(layout?{
+            reservationIds:layout.sites.filter(s=>owns(s.footprint)).map(s=>s.id),
+            proposedBuildingIds:layout.sites.flatMap(s=>s.settlementPads?.buildings.filter(b=>owns(b.obstacle)).map(b=>b.id)??[])
+          }:{})}:null});
     }
   }catch(error){
     scope.postMessage({kind:'error',message:error instanceof Error?error.message:String(error)});
