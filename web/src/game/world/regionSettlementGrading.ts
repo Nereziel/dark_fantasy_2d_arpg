@@ -23,7 +23,7 @@ export interface SettlementGradePatch {
   readonly id: string;
   readonly core: Readonly<{x:number;y:number;width:number;height:number}>;
   readonly support: Readonly<{x:number;y:number;width:number;height:number}>;
-  readonly originalGrade: number;
+  readonly inputGrade: number;
 }
 export type SettlementGradeFailure='boundary'|'protected-ground'|'cut-fill'|'pad-grade'|'new-barrier'|
   'no-change'|'drainage'|'water-mask'|'channel-stage'|'crossing'|'pad-policy';
@@ -68,9 +68,18 @@ export function gradeRegionSettlementPads(field: RegionBiomeField,requests: read
   const s=field.surface,g=s.heightGrid,size=s.cellSize,stride=s.columns+1;
   const native=g.elevation,elevation=[...native],patches: SettlementGradePatch[]=[];
   const touched=new Set<number>(),changed=new Set<number>();
-  let replayed=false,maxCutFill=0,cutVolume=0,fillVolume=0;
-  const evidence=(): SettlementGradeEvidence=>Object.freeze({patches:Object.freeze([...patches]),replayed,
-    changedVertexCount:changed.size,maxCutFill,cutVolume,fillVolume});
+  let replayed=false;
+  const evidence=(): SettlementGradeEvidence=>{
+    let maxCutFill=0,cutVolume=0,fillVolume=0;
+    for(const i of changed){
+      const delta=elevation[i]!-native[i]!;
+      maxCutFill=Math.max(maxCutFill,Math.abs(delta));
+      // Interior vertices of complete cells have exactly size² support area.
+      if(delta<0)cutVolume-=delta*size*size;else fillVolume+=delta*size*size;
+    }
+    return Object.freeze({patches:Object.freeze([...patches]),replayed,
+      changedVertexCount:changed.size,maxCutFill,cutVolume,fillVolume});
+  };
   const reject=(reason:SettlementGradeFailure): SettlementGradeResult=>Object.freeze({status:'rejected',reason,evidence:evidence()});
   const grade=(row:number,col:number):number=>{
     const i=row*stride+col,z=elevation[i]!,a=elevation[i+1]!,b=elevation[i+stride]!,d=elevation[i+stride+1]!;
@@ -92,7 +101,7 @@ export function gradeRegionSettlementPads(field: RegionBiomeField,requests: read
     const a=SETTLEMENT_GRADE_APRON,ax0=x0-a,ax1=x1+a,ay0=y0-a,ay1=y1+a;
     const core=Object.freeze({x:x0,y:y0,width:x1-x0,height:y1-y0});
     const support=Object.freeze({x:ax0,y:ay0,width:ax1-ax0,height:ay1-ay0});
-    patches.push(Object.freeze({id:p.id,core,support,originalGrade}));
+    patches.push(Object.freeze({id:p.id,core,support,inputGrade:originalGrade}));
     if(ax0<0||ay0<0||ax1>s.bounds.width||ay1>s.bounds.height)return reject('boundary');
     if([...s.decks,...s.replayPasses].some(c=>touches(c.footprint,support)))return reject('protected-ground');
     for(let row=ay0/size;row<ay1/size;row++)for(let col=ax0/size;col<ax1/size;col++){
@@ -117,12 +126,6 @@ export function gradeRegionSettlementPads(field: RegionBiomeField,requests: read
     }
   }
   if(!changed.size)return reject('no-change');
-  for(const i of changed){
-    const delta=elevation[i]!-native[i]!;
-    maxCutFill=Math.max(maxCutFill,Math.abs(delta));
-    // Changed vertices are strictly interior to a full-cell support.
-    if(delta<0)cutVolume-=delta*size*size;else fillVolume+=delta*size*size;
-  }
   for(const p of requests){
     const x0=Math.floor((p.point.x-p.halfWidth)/size)*size,x1=Math.ceil((p.point.x+p.halfWidth)/size)*size;
     const y0=Math.floor((p.point.y-p.halfHeight)/size)*size,y1=Math.ceil((p.point.y+p.halfHeight)/size)*size;
