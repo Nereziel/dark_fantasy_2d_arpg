@@ -11,12 +11,18 @@ const SAMPLE=40;
 export const MAX_TRADE_ROAD_SAMPLES=30000;
 export const MAX_TRADE_ROAD_SETTLEMENTS=8;
 export const DEFAULT_TRADE_ROAD_LOOP_FRACTION=.35;
+// Working quality policy, not final balance or an absolute travel-time guarantee.
+export const COMPACT_ROAD_MAX_WEIGHTED_STRETCH=1.20;
+export const COMPACT_ROAD_MIN_LOOP_SAVING=.20;
+export const COMPACT_ROAD_MAX_LOOP_DIRECT_RATIO=3;
 const BIOME_COST: Readonly<Record<RegionBiome,number>>=Object.freeze({
   'dry-scrub':.10,meadow:0,woodland:.20,'deep-forest':.55,wetland:.85,highland:.45,'water-reservation':0
 });
 export interface TradeRoadOptions {
   /** Optional extra unique road length, relative to the selected main network. */
   readonly maxLoopFraction?: number;
+  /** Opt-in compact proposal; original weighted strategy remains the default. */
+  readonly routeQuality?: 'weighted'|'compact';
 }
 export interface TradeRoadNode {readonly id:number;readonly point:Readonly<Point>;}
 export interface TradeRoadSettlement {readonly id:string;readonly nodeId:number;}
@@ -29,12 +35,21 @@ export interface TradeRoadEdge {
 export interface TradeRoadRoute {
   readonly from:string;readonly to:string;readonly kind:'main'|'loop';
   readonly nodeIds:readonly number[];readonly length:number;readonly cost:number;
+  /** Conservative trip saving against the pre-loop union, compact mode only. */
+  readonly loopSavingFraction?:number;
+}
+export interface TradeRoadPairQuality {
+  readonly from:string;readonly to:string;readonly directDistance:number;
+  readonly shortestLegalLength:number;readonly weightedLength:number;readonly selectedLength:number;
+  readonly usedLengthFallback:boolean;
 }
 export interface PlannedRegionTradeRoads {
   readonly status:'planned';readonly settlements:readonly TradeRoadSettlement[];
   readonly nodes:readonly TradeRoadNode[];readonly edges:readonly TradeRoadEdge[];readonly routes:readonly TradeRoadRoute[];
   readonly totalLength:number;readonly totalCost:number;readonly junctionCount:number;readonly cycleCount:number;
   readonly candidateEdgeCount:number;
+  /** Candidate pairs, including links not selected into the final network. */
+  readonly pairQuality?:readonly TradeRoadPairQuality[];
 }
 export interface RejectedRegionTradeRoads {
   readonly status:'rejected';readonly reason:'missing-settlements'|'missing-settlement-layout'|'disconnected'|'exact-audit';
@@ -45,10 +60,11 @@ interface Neighbor {readonly id:number;readonly edge:TradeRoadEdge;}
 interface PairRoad {
   readonly a:number;readonly b:number;readonly nodeIds:readonly number[];readonly edges:readonly TradeRoadEdge[];
   readonly cost:number;readonly length:number;
+  readonly quality?:TradeRoadPairQuality;
 }
-interface HeapEntry {readonly id:number;readonly cost:number;}
+interface HeapEntry {readonly id:number;readonly cost:number;readonly tie:number;}
 const edgeKey=(e:TradeRoadEdge):string=>e.from+':'+e.to;
-const less=(a:HeapEntry,b:HeapEntry):boolean=>a.cost<b.cost||(a.cost===b.cost&&a.id<b.id);
+const less=(a:HeapEntry,b:HeapEntry):boolean=>a.cost<b.cost||(a.cost===b.cost&&(a.tie<b.tie||(a.tie===b.tie&&a.id<b.id)));
 function push(heap:HeapEntry[],entry:HeapEntry):void{
   let i=heap.length;heap.push(entry);
   while(i>0){const parent=(i-1)>>1;if(!less(entry,heap[parent]!))break;heap[i]=heap[parent]!;i=parent;}
@@ -64,21 +80,33 @@ function pop(heap:HeapEntry[]):HeapEntry|undefined{
   }
   heap[i]=last;return first;
 }
-function shortestPaths(graph:readonly Neighbor[][],start:number,targets:readonly number[]){
-  const dist=new Float64Array(graph.length).fill(Infinity),parent=new Int32Array(graph.length).fill(-1);
+function shortestPaths(graph:readonly Neighbor[][],start:number,targets:readonly number[],metric:'cost'|'length'='cost'){
+  const dist=new Float64Array(graph.length).fill(Infinity),tie=new Float64Array(graph.length).fill(Infinity),
+    parent=new Int32Array(graph.length).fill(-1);
   const heap:HeapEntry[]=[],pending=new Set(targets);
-  dist[start]=0;push(heap,{id:start,cost:0});
+  dist[start]=0;tie[start]=0;push(heap,{id:start,cost:0,tie:0});
   while(heap.length&&pending.size){
     const u=pop(heap)!;
-    if(u.cost!==dist[u.id])continue;
+    if(u.cost!==dist[u.id]||u.tie!==tie[u.id])continue;
     pending.delete(u.id);
     for(const n of graph[u.id]!){
-      const cost=u.cost+n.edge.cost;
-      if(cost>=dist[n.id]!)continue;
-      dist[n.id]=cost;parent[n.id]=u.id;push(heap,{id:n.id,cost});
+      const cost=u.cost+(metric==='length'?n.edge.length:n.edge.cost),
+        secondary=metric==='length'?u.tie+n.edge.cost:0;
+      if(cost>dist[n.id]!||(cost===dist[n.id]&&secondary>=tie[n.id]!))continue;
+      dist[n.id]=cost;tie[n.id]=secondary;parent[n.id]=u.id;push(heap,{id:n.id,cost,tie:secondary});
     }
   }
   return {dist,parent};
+}
+function recoverPath(graph:readonly Neighbor[][],start:number,goal:number,parent:Int32Array){
+  const nodeIds=[goal],edges:TradeRoadEdge[]=[];
+  for(let id=goal;id!==start;){
+    const prev=parent[id]!,edge=graph[id]!.find(n=>n.id===prev)?.edge;
+    if(!edge)return null;
+    edges.push(edge);nodeIds.push(prev);id=prev;
+  }
+  nodeIds.reverse();edges.reverse();
+  return {nodeIds,edges,length:edges.reduce((n,e)=>n+e.length,0),cost:edges.reduce((n,e)=>n+e.cost,0)};
 }
 
 /** Exact axis-aligned swept actor footprint, including virtual road policy
@@ -118,8 +146,9 @@ function roadPolicyWalls(sites:readonly RegionReservedSite[]):Obstacle[]{
 export function planRegionTradeRoads(field:RegionBiomeField,sites:readonly RegionReservedSite[],
   options:TradeRoadOptions={}):RegionTradeRoadPlan{
   const s=field.surface,{bounds}=s,cols=Math.ceil(bounds.width/SAMPLE),rows=Math.ceil(bounds.height/SAMPLE);
-  const count=cols*rows,maxLoop=options.maxLoopFraction??DEFAULT_TRADE_ROAD_LOOP_FRACTION;
-  if(!Number.isFinite(maxLoop)||maxLoop<0||maxLoop>1||sites.length>MAX_REGION_SITE_REQUESTS||
+  const count=cols*rows,maxLoop=options.maxLoopFraction??DEFAULT_TRADE_ROAD_LOOP_FRACTION,
+    quality=options.routeQuality??'weighted',compact=quality==='compact';
+  if((quality!=='weighted'&&quality!=='compact')||!Number.isFinite(maxLoop)||maxLoop<0||maxLoop>1||sites.length>MAX_REGION_SITE_REQUESTS||
     !Number.isSafeInteger(count)||count<=0||count>MAX_TRADE_ROAD_SAMPLES)throw new RangeError('Invalid trade road budget');
   const points=Array.from({length:count},(_,id)=>{
     const x=id%cols*SAMPLE,y=Math.floor(id/cols)*SAMPLE;
@@ -145,6 +174,7 @@ export function planRegionTradeRoads(field:RegionBiomeField,sites:readonly Regio
     a.settlementPads.halfHeight*2!==a.footprint.height))return reject('missing-settlement-layout');
   const settlements=Object.freeze(towns.map(a=>Object.freeze({id:a.id,nodeId:a.sampleId})));
   const walls=roadPolicyWalls(ordered),deckById=new Map(s.decks.map(d=>[d.id,d])),
+    openedByDeck=new Map(s.decks.map(d=>[d.id,new Set(d.openedCellIds)])),
     passIds=new Set(s.replayPasses.map(p=>p.id)),size=s.cellSize;
   const graph=Array.from({length:count},()=>[] as Neighbor[]);
   const makeEdge=(from:number,to:number):TradeRoadEdge|null=>{
@@ -159,8 +189,11 @@ export function planRegionTradeRoads(field:RegionBiomeField,sites:readonly Regio
       if(c.blocked||!biome||c.lakeId!==-1||c.wetLakeIds.length)return null;
       const deck=c.deckId?deckById.get(c.deckId):undefined;
       if(c.deckId&&!deck)return null;
+      if(deck&&(c.x<deck.footprint.x||c.y<deck.footprint.y||
+        c.x+c.width>deck.footprint.x+deck.footprint.width||c.y+c.height>deck.footprint.y+deck.footprint.height))return null;
       if(c.river||biome==='water-reservation'){
-        if(!deck||(a.y===b.y)!==(deck.start.y===deck.end.y))return null;
+        if(!c.river||!deck||!openedByDeck.get(deck.id)?.has(c.id)||
+          (a.y===b.y)!==(deck.start.y===deck.end.y))return null;
       }
       if(deck)crossings.add(deck.id);
       if(c.replayPassId){if(!passIds.has(c.replayPassId))return null;crossings.add(c.replayPassId);}
@@ -182,28 +215,35 @@ export function planRegionTradeRoads(field:RegionBiomeField,sites:readonly Regio
   }
   const pairs:PairRoad[]=[];
   for(let a=0;a<settlements.length-1;a++){
-    const start=settlements[a]!.nodeId,{dist,parent}=shortestPaths(graph,start,settlements.slice(a+1).map(t=>t.nodeId));
+    const start=settlements[a]!.nodeId,targets=settlements.slice(a+1).map(t=>t.nodeId),
+      {dist,parent}=shortestPaths(graph,start,targets),
+      shortest=compact?shortestPaths(graph,start,targets,'length'):undefined;
     for(let b=a+1;b<settlements.length;b++){
       const goal=settlements[b]!.nodeId;if(!Number.isFinite(dist[goal]))return reject('disconnected');
-      const nodes=[goal],edges:TradeRoadEdge[]=[];
-      for(let id=goal;id!==start;){
-        const prev=parent[id]!,edge=graph[id]!.find(n=>n.id===prev)?.edge;
-        if(!edge)return reject('disconnected');
-        edges.push(edge);nodes.push(prev);id=prev;
-      }
-      nodes.reverse();edges.reverse();
-      pairs.push({a,b,nodeIds:nodes,edges,cost:dist[goal]!,length:edges.reduce((n,e)=>n+e.length,0)});
+      const weighted=recoverPath(graph,start,goal,parent);
+      if(!weighted)return reject('disconnected');
+      if(!shortest){pairs.push({a,b,...weighted,cost:dist[goal]!});continue;}
+      const shortestLegalLength=shortest.dist[goal]!;
+      if(!Number.isFinite(shortestLegalLength)||shortestLegalLength<=0)return reject('disconnected');
+      const usedLengthFallback=weighted.length>shortestLegalLength*COMPACT_ROAD_MAX_WEIGHTED_STRETCH;
+      const selected=usedLengthFallback?recoverPath(graph,start,goal,shortest.parent):weighted;
+      if(!selected)return reject('disconnected');
+      const p=points[start]!,q=points[goal]!;
+      pairs.push({a,b,...selected,quality:Object.freeze({from:settlements[a]!.id,to:settlements[b]!.id,
+        directDistance:Math.hypot(p.x-q.x,p.y-q.y),shortestLegalLength,weightedLength:weighted.length,
+        selectedLength:selected.length,usedLengthFallback})});
     }
   }
-  pairs.sort((a,b)=>a.cost-b.cost||a.a-b.a||a.b-b.b);
+  pairs.sort((a,b)=>(compact?a.length-b.length:0)||a.cost-b.cost||a.a-b.a||a.b-b.b);
   const roots=settlements.map((_,i)=>i);
   const root=(i:number):number=>{while(roots[i]!==i)i=roots[i]!;return i;};
   const union=new Map<string,TradeRoadEdge>(),routes:TradeRoadRoute[]=[],chosen=new Set<PairRoad>();
-  const add=(p:PairRoad,kind:TradeRoadRoute['kind']):void=>{
+  const add=(p:PairRoad,kind:TradeRoadRoute['kind'],loopSavingFraction?:number):void=>{
     chosen.add(p);
     for(const e of p.edges)union.set(edgeKey(e),e);
     routes.push(Object.freeze({from:settlements[p.a]!.id,to:settlements[p.b]!.id,kind,
-      nodeIds:Object.freeze([...p.nodeIds]),length:p.length,cost:p.cost}));
+      nodeIds:Object.freeze([...p.nodeIds]),length:p.length,cost:p.cost,
+      ...(loopSavingFraction!==undefined?{loopSavingFraction}:{})}));
   };
   for(const p of pairs){
     const a=root(p.a),b=root(p.b);if(a===b)continue;
@@ -211,10 +251,22 @@ export function planRegionTradeRoads(field:RegionBiomeField,sites:readonly Regio
   }
   if(routes.length!==settlements.length-1)return reject('disconnected');
   const mainLength=[...union.values()].reduce((n,e)=>n+e.length,0);
+  const mainGraph=compact&&maxLoop>0?Array.from({length:count},()=>[] as Neighbor[]):undefined;
+  if(mainGraph)for(const e of union.values()){
+    mainGraph[e.from]!.push({id:e.to,edge:e});mainGraph[e.to]!.push({id:e.from,edge:e});
+  }
   const alternatives=pairs.filter(p=>!chosen.has(p)).map(p=>({p,extra:p.edges.reduce((n,e)=>n+(union.has(edgeKey(e))?0:e.length),0)}))
     .filter(x=>x.extra>0&&x.extra<=maxLoop*mainLength)
-    .sort((a,b)=>a.extra-b.extra||a.p.cost-b.p.cost||a.p.a-b.p.a||a.p.b-b.p.b);
-  if(alternatives.length)add(alternatives[0]!.p,'loop');
+    .map(x=>{
+      if(!mainGraph)return {...x,saving:undefined};
+      const start=settlements[x.p.a]!.nodeId,goal=settlements[x.p.b]!.nodeId,
+        previous=shortestPaths(mainGraph,start,[goal],'length').dist[goal]!;
+      return {...x,saving:Number.isFinite(previous)&&previous>0?Math.max(0,1-x.p.length/previous):0};
+    })
+    .filter(x=>!compact||(x.saving!==undefined&&x.saving>=COMPACT_ROAD_MIN_LOOP_SAVING&&
+      x.p.length<=x.p.quality!.directDistance*COMPACT_ROAD_MAX_LOOP_DIRECT_RATIO))
+    .sort((a,b)=>(compact?(b.saving??0)-(a.saving??0):0)||a.extra-b.extra||a.p.cost-b.p.cost||a.p.a-b.p.a||a.p.b-b.p.b);
+  if(alternatives.length)add(alternatives[0]!.p,'loop',alternatives[0]!.saving);
   const edges=Object.freeze([...union.values()].sort((a,b)=>a.from-b.from||a.to-b.to));
   const exactWalls=[...s.barriers,...walls],nav=createZoneNavigation(bounds,exactWalls),degree=new Map<number,number>();
   for(const e of edges){
@@ -224,5 +276,6 @@ export function planRegionTradeRoads(field:RegionBiomeField,sites:readonly Regio
   const nodes=Object.freeze([...degree.keys()].sort((a,b)=>a-b).map(id=>Object.freeze({id,point:points[id]!})));
   return Object.freeze({status:'planned',settlements,nodes,edges,routes:Object.freeze(routes),
     totalLength:edges.reduce((n,e)=>n+e.length,0),totalCost:edges.reduce((n,e)=>n+e.cost,0),
-    junctionCount:[...degree.values()].filter(n=>n>=3).length,cycleCount:edges.length-nodes.length+1,candidateEdgeCount});
+    junctionCount:[...degree.values()].filter(n=>n>=3).length,cycleCount:edges.length-nodes.length+1,candidateEdgeCount,
+    ...(compact?{pairQuality:Object.freeze([...pairs].sort((a,b)=>a.a-b.a||a.b-b.b).map(p=>p.quality!))}:{})});
 }
