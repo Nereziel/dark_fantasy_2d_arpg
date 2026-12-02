@@ -34,7 +34,8 @@
     </fieldset>
   </form>
   <fieldset>
-    <label>Map layer<select id="layer" disabled><option value="crossings">Terrain + crossings</option><option value="water">Water reservations</option><option value="terrain">Ground elevation</option><option value="collision">Collision cells</option></select></label>
+    <label>Map layer<select id="layer" disabled><option value="crossings">Terrain + crossings</option><option value="water">Water reservations</option><option value="terrain">Ground elevation</option><option value="collision">Collision cells</option><option value="biomes">Dominant biomes</option><option value="biome-blend">Blended biomes</option></select></label>
+    <label>Site candidates<select id="sites" disabled><option value="none">None</option><option value="settlement">Settlement</option><option value="camp">Camp</option><option value="exploration">Exploration</option><option value="road">Road nodes</option></select></label>
     <label class="toggle"><input id="anchors" type="checkbox" checked> Anchors</label>
     <label class="toggle"><input id="rivers" type="checkbox"> River centerlines</label>
     <label class="toggle"><input id="samples" type="checkbox"> Navigation samples</label>
@@ -44,7 +45,7 @@
     <main>
       <canvas id="map" width="1320" height="840" aria-label="Accepted candidate geometry. Click to inspect an owning cell."></canvas>
       <div id="legend"></div>
-      <p class="muted">Click the map to inspect ground elevation, walking elevation and the exact owning cell. Green navigation dots: largest sampled component; purple: other accessible components. Amber river lines: unverified or non-channel stage.</p>
+      <p class="muted">Click to inspect the owning terrain/biome cell and the containing navigation sample center. Site dots are candidates, not approved building footprints or roads. Green navigation dots: largest sampled component; purple: other accessible components. Amber river lines: unverified or non-channel stage.</p>
     </main>
     <aside><h2>Candidate evidence</h2><pre id="details">No candidate generated.</pre><h2>Timing and size evidence</h2><pre id="metrics">No accepted candidate.</pre><h2>Point inspection</h2><pre id="point">Select a point on the map.</pre></aside>
   </div>

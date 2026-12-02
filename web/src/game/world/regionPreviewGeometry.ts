@@ -6,7 +6,21 @@ import { sampleReplayBridgeElevation } from './regionReplayBridges';
 import type { RegionCandidateOutcome } from './regionCandidateAcceptance';
 import type { ReplayPassSurface } from './regionReplayPasses';
 
-export type RegionPreviewLayer = 'terrain'|'water'|'crossings'|'collision';
+import { REGION_BIOMES, sampleRegionBiome, type RegionBiomeField } from './regionBiomes';
+
+export type RegionPreviewLayer = 'terrain'|'water'|'crossings'|'collision'|'biomes'|'biome-blend';
+export const REGION_BIOME_PALETTE=Object.freeze([
+  Object.freeze([180,156,106] as const), // dry scrub
+  Object.freeze([160,182,108] as const), // meadow
+  Object.freeze([89,131,76] as const),   // woodland
+  Object.freeze([52,92,64] as const),    // deep forest
+  Object.freeze([102,142,132] as const), // wetland
+  Object.freeze([146,145,135] as const), // highland
+  Object.freeze([80,125,154] as const)   // water reservation
+] as const);
+export function isBiomePreviewLayer(layer: RegionPreviewLayer): boolean {
+  return layer==='biomes'||layer==='biome-blend';
+}
 export const REGION_PREVIEW_COLORS=Object.freeze({
   river:Object.freeze([46,112,147] as const),
   lake:Object.freeze([36,83,130] as const),
@@ -79,8 +93,9 @@ export function summarizePreviewSurface(surface: ReplayPassSurface): PreviewSumm
 /** Preview exact classifications, not a second approximate water mask.
  * Terrain colors use the real bilinear cell midpoint and its native slope
  * direction, never substitute deck height for the river bed. */
-export function buildRegionPreviewRaster(surface: ReplayPassSurface,layer: RegionPreviewLayer): PreviewRaster {
-  if(!['terrain','water','crossings','collision'].includes(layer))throw new RangeError('Invalid preview layer');
+export function buildRegionPreviewRaster(surface: ReplayPassSurface,layer: RegionPreviewLayer,biomes?: RegionBiomeField): PreviewRaster {
+  if(!['terrain','water','crossings','collision','biomes','biome-blend'].includes(layer))throw new RangeError('Invalid preview layer');
+  if(isBiomePreviewLayer(layer)&&(!biomes||biomes.surface!==surface))throw Error('Missing owning biome field');
   const g=surface.heightGrid,{columns,rows,cellSize,bounds}=surface;
   if(g.columns!==columns||g.rows!==rows||g.cellSize!==cellSize||
     surface.cells.length!==columns*rows)throw Error('Detached preview lattice');
@@ -108,6 +123,14 @@ export function buildRegionPreviewRaster(surface: ReplayPassSurface,layer: Regio
         if(c.deckId)color=colors.deck;
       }
     }else if(layer==='collision')color=c.blocked?colors.blocked:colors.clear;
+    else if(isBiomePreviewLayer(layer)){
+      const field=biomes!,label=field.labels[c.id]!;
+      if(layer==='biomes'||REGION_BIOMES[label]==='water-reservation')color=REGION_BIOME_PALETTE[label]!;
+      else{
+        const p=sampleRegionBiome(field,{x:c.x+c.width/2,y:c.y+c.height/2})!;
+        color=[0,1,2].map(channel=>p.weights.reduce((sum,w,k)=>sum+w*REGION_BIOME_PALETTE[k]![channel]!,0)*shade);
+      }
+    }
     rgba.set([color[0]!,color[1]!,color[2]!,255],c.id*4);
   }
   return Object.freeze({columns,rows,cellSize,width:bounds.width,height:bounds.height,rgba,minElevation,maxElevation});
