@@ -34,7 +34,7 @@ export interface RegionSuitabilityField {
 
 /** Summed-area table of forbidden owning cells. All positive overlap is
  * checked, including clipped edge cells; exact touching is permitted. */
-function prefixMask(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>,maxGrade=REGION_SITE_POLICY[kind].maxGrade): Uint32Array {
+function prefixMask(field: RegionBiomeField,kind: Exclude<RegionSiteKind,'road'>,maxGrade: number=REGION_SITE_POLICY[kind].maxGrade): Uint32Array {
   const {columns,rows,cells}=field.surface,stride=columns+1;
   const policy=REGION_SITE_POLICY[kind],prefix=new Uint32Array(stride*(rows+1));
   for(let row=0;row<rows;row++){
