@@ -113,6 +113,40 @@ describe('#208 WG4a semantic site reservations',()=>{
     expect(Object.isFrozen(specs)).toBe(true);expect(Object.isFrozen(camp.anchor)).toBe(true);
   });
 
+  it('accepts actual complete worlds deterministically and preserves every reservation contract after a retry',()=>{
+    const options={cellSize:20 as const,bedCellSize:20 as const};
+    const first=buildActIRegionSiteCandidate(2246822507,options);
+    const retried=buildActIRegionSiteCandidate(198677718,options);
+    if(first.status!=='accepted'||retried.status!=='accepted')throw Error('Expected accepted pilot worlds');
+    expect(first.selectedAttempt).toBe(0);
+    expect(retried.selectedAttempt).toBe(1);
+    expect(retried.terrainSeed).toBe(regionCandidateTerrainSeed(198677718,1));
+    expect(retried.attempts[0]!.failure).toBe('no-local-candidate');
+    expect(retried.worldSeed).toBe(198677718);
+    expect(retried.biomes.worldSeed).toBe(retried.worldSeed);
+    expect(retried.biomes.terrainSeed).toBe(retried.terrainSeed);
+    for(const result of [first,retried]){
+      expect(result.sitePlan.sites).toHaveLength(12);
+      expect(result.sitePlan.audit.allRequiredReachable).toBe(true);
+      expect(result.sitePlan.audit.commonComponentIds).toContain(result.sitePlan.componentId);
+      for(const a of result.sitePlan.sites){
+        const spec=ACT_I_REGION_SITE_SPECS.find(s=>s.id===a.id)!;
+        expect(a.displacement).toBeLessThanOrEqual(spec.maxDisplacement);
+        expect(createRegionSiteFootprintTest(result.biomes,a.kind)(a.point,spec.halfWidth,spec.halfHeight)).toBe(true);
+        expect(result.sitePlan.sites.every(b=>a===b||regionSiteFootprintsSeparated(a,b))).toBe(true);
+      }
+    }
+    const repeat=buildActIRegionSiteCandidate(198677718,options);
+    if(repeat.status!=='accepted')throw Error('Deterministic replay rejected');
+    expect(repeat.sitePlan).toEqual(retried.sitePlan);
+    expect(repeat.attempts).toEqual(retried.attempts);
+    const rejected=buildActIRegionSiteCandidate(2445500225,options);
+    if(rejected.status!=='rejected')throw Error('Expected strict footprint failure');
+    expect(rejected.attempts.map(a=>a.evidence.filter(e=>!e.localCount).map(e=>e.id)))
+      .toEqual([['north-village'],['north-village'],['east-village']]);
+    expect('sitePlan' in rejected).toBe(false);
+  },30000);
+
   it('keeps bounded terrain seed provenance and never publishes rejected geometry or partial reservations',()=>{
     const options={...opts,bounds:{width:480,height:240},maxAttempts:2};
     const p=buildActIRegionSiteCandidate(42,options);
