@@ -84,7 +84,7 @@ function crossing(c: ReplayPassCell): boolean {return !!(c.deckId||c.replayPassI
  * cell centers use their actual width/height. Keep the reservation as a
  * moisture influence even under a permitted bridge. */
 function waterDistances(s: ReplayPassSurface): readonly number[] {
-  const {columns,rows,cells}=s,dist=cells.map(c=>water(c)?0:BIOME_WATER_RADIUS);
+  const {columns,rows,cells}=s,dist: number[]=cells.map(c=>water(c)?0:BIOME_WATER_RADIUS);
   const x=cells.slice(0,columns).map(c=>c.x+c.width/2);
   const y=Array.from({length:rows},(_,i)=>{const c=cells[i*columns]!;return c.y+c.height/2;});
   for(let row=0;row<rows;row++){
