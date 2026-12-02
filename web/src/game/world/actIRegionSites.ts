@@ -44,6 +44,11 @@ export const ACT_I_REGION_SITE_SPECS=Object.freeze([
   spec('cave','exploration',1460,1190,60,60,960,'dungeon.caveName',{dungeonId:'cave',centerBiomes:['woodland','deep-forest']})
 ] as const);
 
+/** Working selection of optional authored trail targets. The other six
+ * exploration reservations stay off-road; mandatory walking access is
+ * independent of whether these optional trails can be proposed. */
+export const ACT_I_SECONDARY_TRAIL_SITE_IDS=Object.freeze(['act1.crypt_entrance','act1.corrupted_forest','mine'] as const);
+
 export interface ActIRegionSiteOptions extends RegionCandidateOptions {
   readonly maxSiteSearchSteps?: number;
   /** Explicit alternative; old strict rectangle policy remains default. */
