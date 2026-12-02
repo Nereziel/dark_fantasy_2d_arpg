@@ -13,7 +13,8 @@ import type {ContextPoiPlan} from './regionContextPois';
 import type {RegionFieldObjectPlan} from './regionFieldObjects';
 import type {RegionWorldEventPlan,RegionWorldEvent} from './regionWorldEvents';
 import {createRegionPopulationSession,type RegionPopulationSession,type RegionPopulationSessionResult,
-  type RegionPopulationPolicy,type RegionPopulationStep} from './regionPopulationSession';
+  type RegionPopulationPolicy,type RegionPopulationStep,type RegionPopulationSnapshot} from './regionPopulationSession';
+import {validatedPopulationUnits} from './populationSnapshot';
 import {stepRegionPopulationMember,REGION_COMBAT_MAX_DELTA,type RegionCombatExecution,
   type RegionMemberCombatResult} from './regionPopulationCombat';
 import {worldEventReward,projectWorldEventCandidate,type WorldEventId,type WorldEventReward,
@@ -40,6 +41,16 @@ export interface RegionBossView {
 export interface RegionEventView {
   readonly id:WorldEventId;readonly status:WorldEventStatus;readonly enemies:EnemyUnit[];
 }
+export interface RegionEncounterSnapshot {
+  version:1;
+  /** Exact owning catalogue, level and arena geometry, not a terrain hash. */
+  specialKey:string;
+  population:RegionPopulationSnapshot;
+  bosses:{actor:EnemySnapshot;state:MiniBossState;summonPoints:Point[]}[];
+  events:{id:WorldEventId;status:WorldEventStatus;enemies:EnemyUnit[]}[];
+  /** Unfinished event ownership, not viewport/local activation. */
+  activeEventId:WorldEventId|null;
+}
 export interface RegionBossStep {
   readonly status:'stepped';readonly actions:readonly MiniBossActionPlan[];
   /** A shape/LOS/arena witness for the current target, not applied damage. */
@@ -60,6 +71,13 @@ export type RegionEncounterSessionResult=
   | {readonly status:'rejected';readonly reason:'invalid-special-arena'}
   | {readonly status:'ready';readonly population:RegionPopulationSession;readonly encounters:RegionEncounterSession};
 const FRAME=Object.freeze({x:1100,y:700});
+const plain=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&
+  (Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
+const keys=(v:unknown,names:readonly string[]):v is Record<string,unknown>=>plain(v)&&
+  Object.keys(v).length===names.length&&!Object.getOwnPropertySymbols(v).length&&names.every(k=>Object.hasOwn(v,k));
+const pointRecord=(p:unknown):p is Point=>keys(p,['x','y'])&&typeof p.x==='number'&&typeof p.y==='number'&&
+  Number.isFinite(p.x)&&Number.isFinite(p.y);
+const equalPoint=(a:Readonly<Point>,b:Readonly<Point>)=>a.x===b.x&&a.y===b.y;
 const copy=(p:Readonly<Point>)=>Object.freeze({x:p.x,y:p.y});
 const dist=(a:Readonly<Point>,b:Readonly<Point>)=>Math.hypot(a.x-b.x,a.y-b.y);
 const finite=(p:Readonly<Point>)=>!!p&&Number.isFinite(p.x)&&Number.isFinite(p.y);
@@ -93,6 +111,7 @@ function validDelta(dt:number):void{
  * The actual certified arena remains the stricter execution boundary. */
 export class RegionEncounterSession {
   private readonly nav:ReturnType<typeof createZoneNavigation>;
+  private readonly specialKey:string;
   private readonly activeBosses=new Set<MiniBossId>();
   private readonly defeatedBosses=new Set<MiniBossId>();
   private readonly completedEvents=new Set<WorldEventId>();
@@ -103,6 +122,15 @@ export class RegionEncounterSession {
     bounds:ZoneBounds,private readonly obstacles:readonly Obstacle[],
     private readonly bosses:Map<MiniBossId,BossRecord>,private readonly events:Map<WorldEventId,EventRecord>){
     this.nav=createZoneNavigation(bounds,obstacles);
+    // Canonical static binding, independent of caller order and live state.
+    const geometry=(a:Arena)=>[a.center.x,a.center.y,a.footprint.x,a.footprint.y,
+      a.footprint.width,a.footprint.height,a.radius];
+    this.specialKey=JSON.stringify([1,level,bounds.width,bounds.height,population.plan.seed,population.plan.terrainSeed,
+      [...bosses.values()].sort((a,b)=>a.actor.id.localeCompare(b.actor.id)).map(b=>
+        [b.actor.id,b.actor.type,b.actor.maxHealth,geometry(b.arena)]),
+      [...events.values()].sort((a,b)=>a.plan.event.id.localeCompare(b.plan.event.id)).map(e=>
+        [e.plan.event.id,e.plan.event.kind,e.plan.event.region,e.plan.event.triggerRadius,geometry(e.arena),
+          e.plan.event.enemySpawns.map(m=>[m.id,m.type,m.position.x,m.position.y])])]);
   }
   static create(c:ActIRegionSiteCandidate,roads:RegionTradeRoadPlan,context:ContextPoiPlan,
     field:RegionFieldObjectPlan,events:RegionWorldEventPlan,level:number,sessionId:string):RegionEncounterSessionResult{
@@ -275,6 +303,111 @@ export class RegionEncounterSession {
     b.actor.health=0;b.actor.alive=false;b.state=reward.state;
     this.defeatedBosses.add(b.state.bossId);this.activeBosses.delete(b.state.bossId);
     return Object.freeze({status:'defeated',applied,reward:reward.proposal});
+  }
+  /** One detached JSON-safe snapshot of the owning ordinary and special
+   * combat records. Boss state retains the canonical planner's local frame;
+   * actor and summon positions remain world coordinates. Activation, target,
+   * transient cues and reward delivery are intentionally not serialized. */
+  snapshot():RegionEncounterSnapshot{
+    return structuredClone({version:1,specialKey:this.specialKey,population:this.population.snapshot(),
+      bosses:[...this.bosses.values()].map(b=>({actor:b.actor,state:b.state,summonPoints:b.summonPoints})),
+      events:[...this.events.values()].sort((a,b)=>a.plan.event.id.localeCompare(b.plan.event.id))
+        .map(e=>({id:e.plan.event.id,status:e.status,enemies:e.units})),activeEventId:this.activeEvent});
+  }
+  /** Validate all special records before asking the existing ordinary
+   * authority to restore. Only then commit prevalidated detached special
+   * records, with no reward, spawn or cue side effects. Same-instance
+   * monotonic facts cannot be rolled back: deaths, phase/intro/summon
+   * consumption and event activation/completion. This is not a trusted
+   * persistent transaction or anti-replay across independent sessions. */
+  restore(raw:unknown):boolean{
+    if(!keys(raw,['version','specialKey','population','bosses','events','activeEventId'])||
+      raw.version!==1||raw.specialKey!==this.specialKey||
+      !Array.isArray(raw.bosses)||raw.bosses.length!==this.bosses.size||
+      !Array.isArray(raw.events)||raw.events.length!==this.events.size)return false;
+    const nextBosses=new Map<MiniBossId,RegionEncounterSnapshot['bosses'][number]>(),
+      nextEvents=new Map<WorldEventId,RegionEncounterSnapshot['events'][number]>();
+    let owner:WorldEventId|null=null;
+    try{
+      for(const row of raw.bosses){
+        if(!keys(row,['actor','state','summonPoints'])||
+          !keys(row.actor,['id','type','level','x','y','health','maxHealth','alive'])||
+          typeof row.actor.id!=='string'||!validateMiniBossState(row.state)||
+          !Array.isArray(row.summonPoints))return false;
+        const id=row.actor.id as MiniBossId,b=this.bosses.get(id),a=row.actor as unknown as EnemySnapshot,state=row.state;
+        if(!b||nextBosses.has(id)||a.type!==b.actor.type||a.level!==this.level||a.maxHealth!==b.actor.maxHealth||
+          !Number.isFinite(a.health)||a.health<0||a.health>a.maxHealth||a.alive!==(a.health>0)||
+          !this.allowed(b.arena,a)||state.bossId!==id||state.occurrenceId!==id||
+          (state.stage==='dead')===a.alive||state.deathPlanned!==!a.alive||
+          (!b.actor.alive&&a.alive)||state.phase<b.state.phase||
+          (b.state.introPlayed&&!state.introPlayed)||state.summonsRequested<b.state.summonsRequested||
+          (state.lockedPoint!==null&&(!this.allowed(b.arena,world(b.arena,state.lockedPoint))||
+            !this.clear(a,world(b.arena,state.lockedPoint)))))return false;
+        const points:Point[]=[];
+        if(row.summonPoints.length>state.summonsRequested||row.summonPoints.length<b.summonPoints.length)
+          return false;
+        for(const [i,p] of row.summonPoints.entries()){
+          if(!pointRecord(p)||!this.allowed(b.arena,p)||points.some(q=>dist(p,q)<ACTOR_RADIUS*2)||
+            (i<b.summonPoints.length&&!equalPoint(p,b.summonPoints[i]!)))return false;
+          points.push({...p});
+        }
+        nextBosses.set(id,{actor:{...a},state:structuredClone(state),summonPoints:points});
+      }
+      for(const row of raw.events){
+        if(!keys(row,['id','status','enemies'])||typeof row.id!=='string'||
+          (row.status!=='available'&&row.status!=='active'&&row.status!=='completed'))return false;
+        const id=row.id as WorldEventId,e=this.events.get(id),status=row.status;
+        if(!e||nextEvents.has(id)||(e.status==='completed'&&status!=='completed')||
+          (e.status==='active'&&status==='available'))return false;
+        if(status==='available'){
+          if(!Array.isArray(row.enemies)||row.enemies.length)return false;
+          nextEvents.set(id,{id,status,enemies:[]});continue;
+        }
+        const canonical=e.plan.event.enemySpawns.map((m,i)=>unitAt(m.id,m.type,m.position,this.level,
+          ENEMY_DEFINITIONS[m.type].health+Math.max(0,this.level-1)*12,.35+i*.3)),
+          units=validatedPopulationUnits(row.enemies,canonical,this.obstacles,undefined,this.nav);
+        if(!units||units.some((u,i)=>{
+          const a=u.actor,old=e.units.find(x=>x.actor.id===a.id);
+          return a.level!==this.level||a.maxHealth!==canonical[i]!.actor.maxHealth||u.elite!==undefined||
+            !this.allowed(e.arena,a)||(old!==undefined&&!old.actor.alive&&a.alive)||
+            (u.intent!==null&&(!a.alive||!this.allowed(e.arena,u.intent)||!this.clear(a,u.intent)));
+        })||(status==='completed'&&units.some(u=>u.actor.alive))||
+          (status==='active'&&!units.some(u=>u.actor.alive)))return false;
+        if(status==='active'){if(owner!==null)return false;owner=id;}
+        nextEvents.set(id,{id,status,enemies:units});
+      }
+      if(owner!==raw.activeEventId)return false;
+      // The ordinary schema validates IDs, geometry, cooldowns and deaths;
+      // bind its immutable scaling too. No foreign level/max HP can enter
+      // via the ordinary part of an otherwise valid composite snapshot.
+      if(!keys(raw.population,['seed','terrainSeed','sessionId','rosterKey','enemies'])||
+        !Array.isArray(raw.population.enemies))return false;
+      const canonical=new Map(this.population.allUnits().map(u=>[u.actor.id,u.actor]));
+      if(raw.population.enemies.length!==canonical.size||raw.population.enemies.some(u=>{
+        if(!plain(u)||!plain(u.actor)||typeof u.actor.id!=='string')return true;
+        const a=canonical.get(u.actor.id);
+        return !a||u.actor.level!==this.level||u.actor.maxHealth!==a.maxHealth;
+      }))return false;
+      if(!this.population.restore(raw.population))return false;
+    }catch{
+      // All shape/clone validation precedes special mutation; the existing
+      // ordinary restore likewise validates before its in-place commit.
+      return false;
+    }
+    this.defeatedBosses.clear();this.completedEvents.clear();
+    for(const [id,b] of this.bosses){
+      const next=nextBosses.get(id)!;
+      Object.assign(b.actor,next.actor);b.state=next.state;
+      b.summonPoints.splice(0,b.summonPoints.length,...next.summonPoints.map(copy));
+      if(!b.actor.alive)this.defeatedBosses.add(id);
+    }
+    for(const [id,e] of this.events){
+      const next=nextEvents.get(id)!;
+      e.status=next.status;e.units=next.enemies;
+      if(e.status==='completed')this.completedEvents.add(id);
+    }
+    this.activeEvent=owner;this.activeBosses.clear();this.eventLocal=false;this.target=null;
+    return true;
   }
   private eventMember(id:string):{record:EventRecord;unit:EnemyUnit;policy:RegionPopulationPolicy}|undefined{
     const record=this.activeEvent?this.events.get(this.activeEvent):undefined,
