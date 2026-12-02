@@ -108,12 +108,19 @@ interface Row {readonly id:string;readonly choices:readonly Choice[];readonly en
  * No global cost optimum or completeness beyond sampled centers/budget.
  * Never publish a partial assignment on rejection. */
 export function planRegionSiteReservations(field: RegionBiomeField,requests: readonly RegionSiteRequest[],
-  maxSearchSteps=MAX_SITE_SEARCH_STEPS,settlementMode: 'strict'|'native-pads'='strict'): RegionSitePlan {
+  maxSearchSteps=MAX_SITE_SEARCH_STEPS,settlementMode: 'strict'|'native-pads'|'mixed-dry-pads'='strict'): RegionSitePlan {
   validateRegionSiteRequests(requests,maxSearchSteps);
-  if(settlementMode!=='strict'&&settlementMode!=='native-pads')throw new RangeError('Invalid settlement mode');
-  if(settlementMode==='native-pads'&&requests.some(a=>a.kind==='settlement'&&!isAdaptedSettlementId(a.id)))
+  if(settlementMode!=='strict'&&settlementMode!=='native-pads'&&settlementMode!=='mixed-dry-pads')throw new RangeError('Invalid settlement mode');
+  if(settlementMode!=='strict'&&requests.some(a=>a.kind==='settlement'&&!isAdaptedSettlementId(a.id)))
     throw new RangeError('Unknown adapted settlement ID');
-  const padPlanner=settlementMode==='native-pads'?createRegionSettlementPadPlanner(field):undefined;
+  // Preserve all successful native assignments. Only a missing settlement
+  // can trigger the alternative, and missing non-settlement sites cannot.
+  if(settlementMode==='mixed-dry-pads'){
+    const native=planRegionSiteReservations(field,requests,maxSearchSteps,'native-pads');
+    if(native.status==='placed'||native.reason!=='no-local-candidate'||
+      native.evidence.some(e=>!e.localCount&&!requests.some(r=>r.id===e.id&&r.kind==='settlement')))return native;
+  }
+  const padPlanner=settlementMode!=='strict'?createRegionSettlementPadPlanner(field,settlementMode==='mixed-dry-pads'?'mixed-dry':'strict'):undefined;
   const s=field.surface,g=analyzeRegionSurfaceConnectivity(s),{bounds}=s,step=g.sampleSize;
   const tests={
     settlement:createRegionSiteFootprintTest(field,'settlement'),
