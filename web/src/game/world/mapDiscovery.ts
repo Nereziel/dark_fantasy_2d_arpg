@@ -5,7 +5,8 @@
  */
 import type { Point } from '../core/types';
 import type { WildernessFeature } from './wildernessFeatures';
-import type { WildernessTerrainResult, TerrainId } from './wildernessTerrain';
+import type { TerrainId } from './wildernessTerrain';
+import type { RegionBiome } from './regionBiomes';
 import { CAMP } from './generator';
 import { WORLD_HEIGHT, WORLD_WIDTH, createZoneNavigation, type ZoneBounds } from './navigation';
 
@@ -24,7 +25,7 @@ const MAX_WAYPOINTS = 64;
 const MAX_QUEST_HINTS = 128;
 const WORLD_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/;
 const FEATURE_ID = /^(?:act1\.[a-z][a-z0-9_]{0,63}|wild\.(?:poi|treasure|event|encounter)\.[1-9][0-9]{0,3})$/;
-const WAYPOINT_ID = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){1,3}$/;
+const WAYPOINT_ID = /^(?:shrine\.soul-shrine|[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){1,3})$/;
 const HINT_ID = /^[a-z][a-z0-9_.:-]{0,63}$/;
 const TRANSLATION_KEY = /^[a-z][a-zA-Z0-9_.]{0,95}$/;
 const FOG_ID = /^fog\/(0|[1-9][0-9]*)\/(0|[1-9][0-9]*)$/;
@@ -104,7 +105,13 @@ export interface MapFogCell extends MapViewport {
   readonly id: FogCellId;
   readonly visibility: FogVisibility;
   /** World map: discovered terrain only. Local minimap: all viewport terrain. */
-  readonly terrainId?: TerrainId;
+  readonly terrainId?: MapTerrainId;
+}
+
+export type MapTerrainId = TerrainId | RegionBiome;
+export interface MapTerrainInput {
+  readonly tiles: readonly (Readonly<MapViewport> & { readonly terrainId: MapTerrainId })[];
+  readonly roads: readonly { readonly id: string; readonly width: number; readonly points: readonly Readonly<Point>[] }[];
 }
 
 export interface MapMarker {
@@ -789,7 +796,7 @@ function indexPaintedCells(cells: readonly MapFogCell[]) {
 
 /** Geometry is clipped to painted cells without changing discovery or save data. */
 export function projectVisibleTerrain(
-  projection: Readonly<MapProjection>, terrain: Readonly<WildernessTerrainResult>
+  projection: Readonly<MapProjection>, terrain: MapTerrainInput
 ): MapProjection {
   const visible = projection.cells.filter(cell => mapCellPainted(projection.mode,cell));
   if (!visible.length) return Object.freeze({

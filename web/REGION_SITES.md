@@ -194,3 +194,7 @@ The development preview can show the accepted terrain from the isometric camera.
 ### WG7e — map road clipping index
 
 World map and minimap road projection indexes the cells each view can paint. Each road segment checks nearby cells before exact clipping. The projection preserves edge contact and segment order, and clips world map roads to discovered cells.
+
+### WG7f — map and fog from the Act I manifest
+
+The candidate map takes its extent, biome samples, roads, story locations and both waypoints from the same regional manifest. The world map clips terrain and roads to discovered cells. The minimap paints the local viewport while discovery still governs its markers. The map and terrain preview share the region biome colors.

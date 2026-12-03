@@ -111,8 +111,8 @@ describe('Issue #121 — terrain visibility, stable fog and camera projection', 
     });
     const a={x:40,y:80},b={x:220,y:80};
     const points=Array.from({length:128},(_,i)=>i%2===0?a:b);
-    const result=projectVisibleTerrain({...base,areaBounds:large,viewport:{x:0,y:0,...large},cells},
-      {...world.terrain,tiles:[],roads:[{id:'sample',from:a,to:b,points,width:40}]});
+    const terrain={...world.terrain,tiles:[],roads:[{id:'sample',from:a,to:b,points,width:40}]};
+    const result=projectVisibleTerrain({...base,areaBounds:large,viewport:{x:0,y:0,...large},cells},terrain);
     expect(result.roads?.slice(0,5).map(road=>road.cellId))
       .toEqual(['fog/0/0','fog/1/0','fog/2/0','fog/0/1','fog/2/1']);
     expect(result.roads?.some(road=>road.cellId==='fog/1/1')).toBe(false);
