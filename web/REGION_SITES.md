@@ -170,3 +170,7 @@ Bolts are transient. A successful encounter snapshot restore drops in-flight bol
 ### WG6l — composed Act I region manifest
 
 `planActIRegionManifest` assembles an accepted site candidate, trade roads, optional landmarks, all three dungeon links and interiors, story services, field interactions, events and population. Each stage uses the owning geography and the existing IDs. A required failure returns its stage and reason as a rejection. Optional omissions stay in their planners' evidence.
+
+### WG6m — bounded settlement search
+
+The explicit `settlementSearch: 'bounded-wider'` option can recover a terrain attempt whose missing placements are all settlements. It tests the existing 1280-unit limit for settlements with the selected terrain and pad rules. The first successful recovery is held until the authored attempts finish, so a valid authored placement takes precedence. The chosen attempt records the missing settlements from its authored search, and the dungeon, story and population audits apply that attempt's displacement policy.

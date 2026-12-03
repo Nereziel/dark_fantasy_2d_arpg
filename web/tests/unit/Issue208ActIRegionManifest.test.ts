@@ -46,7 +46,10 @@ describe('#208 composed Act I region', () => {
     expect(recovered.worldSeed).toBe(root);
     expect(recovered.sitePlan.sites.find(s => s.id === 'north-village')?.displacement).toBeGreaterThan(960);
     expect(recovered.sitePlan.sites.find(s => s.id === 'north-village')?.displacement).toBeLessThanOrEqual(1280);
-    expect(planActIRegionManifest(recovered, 3)).toMatchObject({ status: 'planned' });
+    const plan = planActIRegionManifest(recovered, 3);
+    if (plan.status === 'rejected') throw Error(plan.stage + ': ' + plan.reason);
+    const detached = { ...recovered, attempts: recovered.attempts.map(row => ({ ...row, widerSettlements: undefined })) };
+    expect(planActIRegionManifest(detached, 3)).toMatchObject({ status: 'rejected', stage: 'dungeon-links' });
   }, 30000);
 
   it('keeps already successful authored site placement when the wider search is allowed', () => {

@@ -7,7 +7,7 @@ import { buildRegionReplayPassPlan, type ReplayPassPlan } from './regionReplayPa
 import { REGION_CANDIDATE_DEFAULT_ATTEMPTS, REGION_CANDIDATE_MAX_ATTEMPTS, regionCandidateTerrainSeed,
   type RegionCandidateOptions } from './regionCandidateAcceptance';
 import { createZoneNavigation, type ZoneBounds } from './navigation';
-import { MAX_SITE_SEARCH_STEPS, planRegionSiteReservations, validateRegionSiteRequests,
+import { MAX_SITE_SEARCH_STEPS, MAX_SITE_TOLERANCE, planRegionSiteReservations, validateRegionSiteRequests,
   type RegionSiteRequest, type RegionSiteEvidence, type AcceptedRegionSitePlan, type RejectedRegionSitePlan } from './regionSiteReservations';
 
 import { planGradedRegionSiteReservations, type SettlementGradingSearchEvidence } from './regionSettlementGradingSearch';
@@ -57,6 +57,8 @@ export interface ActIRegionSiteOptions extends RegionCandidateOptions {
   readonly maxSiteSearchSteps?: number;
   /** Explicit alternative; old strict rectangle policy remains default. */
   readonly settlementMode?: 'strict'|'native-pads'|'graded-pads'|'mixed-dry-pads';
+  /** If authored terrain attempts all fail, consider a wider settlement search. */
+  readonly settlementSearch?: 'authored'|'bounded-wider';
 }
 export interface ActIRegionSiteAttempt {
   readonly index: number;
@@ -65,6 +67,7 @@ export interface ActIRegionSiteAttempt {
   readonly evidence: readonly RegionSiteEvidence[];
   readonly searchSteps: number;
   readonly grading?: SettlementGradingSearchEvidence;
+  readonly widerSettlements?: { readonly authoredMissing: readonly string[] };
 }
 interface CandidateBase {
   readonly version: typeof REGION_GENERATOR_VERSION;
@@ -86,6 +89,15 @@ export interface RejectedActIRegionSites extends CandidateBase {
 }
 export type ActIRegionSiteCandidate=AcceptedActIRegionSites|RejectedActIRegionSites;
 
+/** Recovery extends settlement search only. Downstream audits use the
+ * selected attempt's policy with the same authored IDs and footprints.
+ */
+export function actIRegionSiteDisplacementLimit(candidate:AcceptedActIRegionSites,
+  spec:ActIRegionSiteSpec):number{
+  return spec.kind==='settlement'&&candidate.attempts[candidate.selectedAttempt]?.widerSettlements?
+    MAX_SITE_TOLERANCE:spec.maxDisplacement;
+}
+
 /** Retry complete terrain candidates directly against semantic footprints,
  * not earlier synthetic point anchors. Preserve the root seed and reuse
  * the existing bounded terrain seed schedule. No unchecked fallback or
@@ -95,10 +107,12 @@ export type ActIRegionSiteCandidate=AcceptedActIRegionSites|RejectedActIRegionSi
 export function buildActIRegionSiteCandidate(worldSeed: number,options:ActIRegionSiteOptions={}):ActIRegionSiteCandidate {
   regionCandidateTerrainSeed(worldSeed,0);
   const {bounds:dimensions=REGION_PREVIEW_BOUNDS,maxAttempts=REGION_CANDIDATE_DEFAULT_ATTEMPTS,
-    maxSiteSearchSteps=MAX_SITE_SEARCH_STEPS,settlementMode='strict',dungeonContext='legacy',graveyardContext='legacy',...geometryOptions}=options;
+    maxSiteSearchSteps=MAX_SITE_SEARCH_STEPS,settlementMode='strict',settlementSearch='authored',
+    dungeonContext='legacy',graveyardContext='legacy',...geometryOptions}=options;
   if(!Number.isSafeInteger(maxAttempts)||maxAttempts<1||maxAttempts>REGION_CANDIDATE_MAX_ATTEMPTS)
     throw new RangeError('Invalid Act I site attempt budget');
   if(settlementMode!=='strict'&&settlementMode!=='native-pads'&&settlementMode!=='graded-pads'&&settlementMode!=='mixed-dry-pads')throw new RangeError('Invalid settlement mode');
+  if(settlementSearch!=='authored'&&settlementSearch!=='bounded-wider')throw new RangeError('Invalid settlement search');
   if(dungeonContext!=='legacy'&&dungeonContext!=='rock-adjacent')throw new RangeError('Invalid dungeon context mode');
   if(graveyardContext!=='legacy'&&graveyardContext!=='settlement-adjacent')throw new RangeError('Invalid graveyard context mode');
   const requests=dungeonContext==='legacy'&&graveyardContext==='legacy'?ACT_I_REGION_SITE_SPECS:ACT_I_REGION_SITE_SPECS.map<RegionSiteRequest>(s=>{
@@ -107,22 +121,52 @@ export function buildActIRegionSiteCandidate(worldSeed: number,options:ActIRegio
     return s;
   });
   validateRegionSiteRequests(requests,maxSiteSearchSteps);
+  const widened=settlementSearch==='bounded-wider'?
+    requests.map(r=>r.kind==='settlement'?{...r,maxDisplacement:MAX_SITE_TOLERANCE}:r):null;
+  const settlementIds=new Set(requests.filter(r=>r.kind==='settlement').map(r=>r.id));
   const bounds=createZoneNavigation(dimensions).bounds,attempts:ActIRegionSiteAttempt[]=[];
   const base={version:REGION_GENERATOR_VERSION,worldSeed,bounds};
+  let recovery: {
+    readonly plan: Pick<AcceptedActIRegionSites,'terrainSeed'|'selectedAttempt'|'terrain'|'biomes'|'sitePlan'>;
+    readonly attempt: ActIRegionSiteAttempt;
+  }|undefined;
+  const place=(field:RegionBiomeField,requests:readonly RegionSiteRequest[])=>{
+    const graded=settlementMode==='graded-pads'?
+      planGradedRegionSiteReservations(field,requests,maxSiteSearchSteps):undefined;
+    return {biomes:graded?.field??field,
+      sitePlan:graded?.plan??planRegionSiteReservations(field,requests,maxSiteSearchSteps,
+        settlementMode==='graded-pads'?'native-pads':settlementMode),
+      ...(graded?{grading:graded.grading}:{})};
+  };
   for(let index=0;index<maxAttempts;index++){
     const terrainSeed=regionCandidateTerrainSeed(worldSeed,index);
     const terrain=buildRegionReplayPassPlan(buildRegionMacroGeography(terrainSeed,bounds),geometryOptions);
     const nativeBiomes=buildRegionBiomeField(terrain.surface,worldSeed);
-    const graded=settlementMode==='graded-pads'?
-      planGradedRegionSiteReservations(nativeBiomes,requests,maxSiteSearchSteps):undefined;
-    const biomes=graded?.field??nativeBiomes;
-    const sitePlan=graded?.plan??planRegionSiteReservations(biomes,requests,maxSiteSearchSteps,
-      settlementMode==='graded-pads'?'native-pads':settlementMode);
+    const {biomes,sitePlan,grading}=place(nativeBiomes,requests);
     attempts.push(Object.freeze({index,terrainSeed,evidence:sitePlan.evidence,searchSteps:sitePlan.searchSteps,
-      failure:sitePlan.status==='rejected'?sitePlan.reason:null,...(graded?{grading:graded.grading}:{})}));
+      failure:sitePlan.status==='rejected'?sitePlan.reason:null,...(grading?{grading}:{})}));
     if(sitePlan.status==='placed')
       return Object.freeze({...base,status:'accepted',terrainSeed,selectedAttempt:index,terrain:biomes.surface===terrain.surface?terrain:Object.freeze({...terrain,surface:biomes.surface}),biomes,sitePlan,
         attempts:Object.freeze(attempts)});
+
+    if(!widened||recovery||sitePlan.reason!=='no-local-candidate')continue;
+    const missing=sitePlan.evidence.filter(row=>row.localCount===0).map(row=>row.id);
+    if(missing.length===0||missing.some(id=>!settlementIds.has(id)))continue;
+    const alternative=place(nativeBiomes,widened);
+    if(alternative.sitePlan.status!=='placed')continue;
+    const surface=alternative.biomes.surface;
+    recovery={
+      plan:{terrainSeed,selectedAttempt:index,terrain:surface===terrain.surface?terrain:Object.freeze({...terrain,surface}),
+        biomes:alternative.biomes,sitePlan:alternative.sitePlan},
+      attempt:Object.freeze({index,terrainSeed,evidence:alternative.sitePlan.evidence,
+        searchSteps:alternative.sitePlan.searchSteps,failure:null,
+        ...(alternative.grading?{grading:alternative.grading}:{}),
+        widerSettlements:Object.freeze({authoredMissing:Object.freeze(missing)})})
+    };
+  }
+  if(recovery){
+    attempts[recovery.plan.selectedAttempt]=recovery.attempt;
+    return Object.freeze({...base,status:'accepted',...recovery.plan,attempts:Object.freeze(attempts)});
   }
   return Object.freeze({...base,status:'rejected',reason:'site-attempt-budget-exhausted',attempts:Object.freeze(attempts)});
 }
