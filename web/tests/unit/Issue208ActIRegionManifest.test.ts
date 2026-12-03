@@ -19,7 +19,7 @@ describe('#208 composed Act I region', () => {
     for (const { link, content } of plan.dungeons) {
       expect(content.worldSeed).toBe(candidate.worldSeed);
       expect(content.dungeonId).toBe(link.entrance.id);
-      expect(link.interiorEntry).toEqual(link.interior.entry);
+      expect(link.interiorEntry).toEqual(link.interior.playerSpawn);
     }
     expect(plan.story).toMatchObject({ status: 'planned', worldSeed: candidate.worldSeed });
     expect(plan.field.objects).toHaveLength(2);

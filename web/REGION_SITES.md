@@ -166,3 +166,7 @@ Check all special records first: exact canonical identities and counts; actor le
 The candidate encounter session owns each ordinary or event member bolt from launch until impact, blockage, timeout or target loss. Existing bolts advance once over the frame's elapsed time using the owning region's swept collision geometry. New bolts enter at the frame boundary and begin moving on the next step. The frame reports stable session-local projectile IDs, active positions and one terminal result per removed bolt. The hit result remains a request for future damage resolution.
 
 Bolts are transient. A successful encounter snapshot restore drops in-flight bolts and preserves the session's ID counter.
+
+### WG6l — composed Act I region manifest
+
+`planActIRegionManifest` assembles an accepted site candidate, trade roads, optional landmarks, all three dungeon links and interiors, story services, field interactions, events and population. Each stage uses the owning geography and the existing IDs. A required failure returns its stage and reason as a rejection. Optional omissions stay in their planners' evidence.
