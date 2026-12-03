@@ -1,4 +1,4 @@
-// MIT — #208 WG6h: one candidate world-instance combat snapshot.
+// MIT — #208 WG6i: one candidate encounter frame.
 import {describe,expect,it,beforeAll} from 'vitest';
 import {buildActIRegionSiteCandidate,ACT_I_SECONDARY_TRAIL_SITE_IDS} from '../../src/game/world/actIRegionSites';
 import {planRegionTradeRoads} from '../../src/game/world/regionTradeRoads';
