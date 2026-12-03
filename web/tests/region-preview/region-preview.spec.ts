@@ -73,6 +73,8 @@ test('switches to the elevated isometric view and inspects the owning surface',a
   const stats=await canvasStats(page);
   expect(stats.opaque).toBeGreaterThan(0);
   expect(stats.opaque).toBeLessThan(stats.width*stats.height);
+  await selectLayer(page,'collision');
+  await expect(map).toHaveAttribute('data-projection','isometric');
   await map.click();
   await expect(page.locator('#point')).toContainText('walkingElevation:');
   await map.click({position:{x:4,y:4}});

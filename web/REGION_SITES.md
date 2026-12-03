@@ -186,3 +186,7 @@ Zone navigation indexes immutable obstacle rectangles at construction. Occupancy
 ### WG7c — isometric surface projection and picking
 
 The projection samples the owning ground or bridge patch and applies the existing 2:1 transform. Picking intersects the same elevation field along the inverse viewing ray, splitting the ray at terrain cell boundaries. A frontmost intersection carries its original world point, deck identity and blocked flag. Camera bounds include the range of terrain and deck elevations.
+
+### WG7d — elevated region development preview
+
+The development preview can show the accepted terrain from the isometric camera. The worker projects the owning terrain and bridge cells, and the canvas paints them in ground-depth order with the selected layer's colors. Clicking the view inspects the frontmost surface through the elevation-aware picker. The top-down view carries the road, site and navigation overlays.

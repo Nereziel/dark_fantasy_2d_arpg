@@ -1,6 +1,7 @@
 // MIT — local development-only diagnostic; not imported by the game entry point.
 import { REGION_PREVIEW_COLORS, REGION_BIOME_PALETTE, REGION_CORRUPTION_COLOR, isBiomePreviewLayer, type RegionPreviewLayer, type PreviewRaster } from '../game/world/regionPreviewGeometry';
-import type { PreviewRequest, PreviewResponse, PreviewMetadata, PreviewRasterMetrics, PreviewMode } from './regionPreview.worker';
+import type { PreviewRequest, PreviewResponse, PreviewMetadata, PreviewRasterMetrics, PreviewMode,
+  PreviewIsometricGeometry } from './regionPreview.worker';
 import { REGION_BIOMES } from '../game/world/regionBiomes';
 import { REGION_SITE_FLAGS, type RegionSiteKind } from '../game/world/regionSuitability';
 import type { Point } from '../game/core/types';
@@ -15,11 +16,15 @@ const form=get<HTMLFormElement>('generate'),seed=get<HTMLInputElement>('seed'),
   tolerance=get<HTMLInputElement>('tolerance'),resolution=get<HTMLSelectElement>('resolution'),
   layer=get<HTMLSelectElement>('layer'),anchors=get<HTMLInputElement>('anchors'),
   rivers=get<HTMLInputElement>('rivers'),samples=get<HTMLInputElement>('samples'),sites=get<HTMLSelectElement>('sites'),
-  mode=get<HTMLSelectElement>('preview-mode'),layoutOverlay=get<HTMLInputElement>('layout-overlay'),roadOverlay=get<HTMLInputElement>('road-overlay');
+  mode=get<HTMLSelectElement>('preview-mode'),mapView=get<HTMLSelectElement>('map-view'),
+  layoutOverlay=get<HTMLInputElement>('layout-overlay'),roadOverlay=get<HTMLInputElement>('road-overlay');
 const status=get<HTMLElement>('status'),details=get<HTMLElement>('details'),metrics=get<HTMLElement>('metrics'),
   point=get<HTMLElement>('point'),legend=get<HTMLElement>('legend'),map=get<HTMLCanvasElement>('map');
 const ctx=map.getContext('2d')!,buffer=document.createElement('canvas'),pixels=buffer.getContext('2d')!;
+const projectedBuffer=document.createElement('canvas'),projectedInk=projectedBuffer.getContext('2d')!;
 let worker: Worker|undefined,metadata: PreviewMetadata|undefined,raster: PreviewRaster|undefined;
+let isometricGeometry: PreviewIsometricGeometry|undefined, paintedRaster: PreviewRaster|undefined;
+let requestingIsometric=false;
 let inspection=0,selectedPoint: Point|undefined,installedLayer: RegionPreviewLayer='crossings';
 let generation=0,generationStarted=0,firstPaintMs:number|undefined;
 let lastDisplayWidth=0,lastDisplayHeight=0;
@@ -27,12 +32,56 @@ const layerValue=()=>layer.value as RegionPreviewLayer;
 const send=(request: PreviewRequest)=>worker?.postMessage(request);
 function clearMap(): void {
   metadata=undefined;raster=undefined;selectedPoint=undefined;inspection++;
-  layer.disabled=true;sites.disabled=true;layoutOverlay.disabled=true;roadOverlay.disabled=true;
+  isometricGeometry=undefined;paintedRaster=undefined;requestingIsometric=false;
+  layer.disabled=true;sites.disabled=true;layoutOverlay.disabled=true;roadOverlay.disabled=true;mapView.disabled=true;
   layoutOverlay.checked=false;roadOverlay.checked=false;
-  for(const name of ['sites','layer','generation','preview-mode','layout-overlay','road-overlay'])map.removeAttribute('data-'+name);
+  for(const name of ['sites','layer','generation','preview-mode','layout-overlay','road-overlay','projection'])map.removeAttribute('data-'+name);
   ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,map.width,map.height);
   metrics.textContent='No accepted candidate.';
   legend.replaceChildren();point.textContent='Select a point on the map.';
+}
+function drawIsometric(r: PreviewRaster, geometry: PreviewIsometricGeometry): void {
+  const {bounds,corners}=geometry;
+  if(paintedRaster!==r){
+    const scale=Math.min(1320/bounds.width,840/bounds.height);
+    projectedBuffer.width=Math.max(1,Math.round(bounds.width*scale));
+    projectedBuffer.height=Math.max(1,Math.round(bounds.height*scale));
+    const sx=projectedBuffer.width/bounds.width,sy=projectedBuffer.height/bounds.height;
+    projectedInk.setTransform(sx,0,0,sy,-bounds.x*sx,-bounds.y*sy);
+    // Painter order by the existing ground depth, with row as the tie-break.
+    for(let depth=0;depth<r.rows+r.columns-1;depth++){
+      const lastRow=Math.min(r.rows-1,depth);
+      for(let row=Math.max(0,depth-r.columns+1);row<=lastRow;row++){
+        const id=row*r.columns+depth-row,p=id*8,color=id*4;
+        projectedInk.beginPath();
+        projectedInk.moveTo(corners[p]!,corners[p+1]!);
+        for(let vertex=2;vertex<8;vertex+=2)projectedInk.lineTo(corners[p+vertex]!,corners[p+vertex+1]!);
+        projectedInk.closePath();
+        projectedInk.fillStyle='rgb('+r.rgba[color]+','+r.rgba[color+1]+','+r.rgba[color+2]+')';
+        projectedInk.fill();
+      }
+    }
+    paintedRaster=r;
+  }
+  map.width=projectedBuffer.width;map.height=projectedBuffer.height;
+  lastDisplayWidth=map.clientWidth;lastDisplayHeight=map.clientHeight;
+  ctx.drawImage(projectedBuffer,0,0);
+  if(selectedPoint){
+    ctx.beginPath();ctx.strokeStyle='#fff0c9';ctx.lineWidth=2;
+    ctx.arc((selectedPoint.x-bounds.x)*map.width/bounds.width,
+      (selectedPoint.y-bounds.y)*map.height/bounds.height,6,0,Math.PI*2);ctx.stroke();
+  }
+  map.dataset.projection='isometric';
+}
+function setMapView():void{
+  const isometric=mapView.value==='isometric';
+  for(const control of [sites,anchors,rivers,samples])control.disabled=isometric;
+  layoutOverlay.disabled=isometric||!metadata?.layout;
+  roadOverlay.disabled=isometric||metadata?.layout?.roads.status!=='planned';
+  if(isometric&&!isometricGeometry&&!requestingIsometric){
+    requestingIsometric=true;
+    send({kind:'isometric'});
+  }
 }
 function drawLegend(): void {
   const colors=REGION_PREVIEW_COLORS,l=installedLayer;
@@ -55,13 +104,17 @@ function drawLegend(): void {
     legend.append(document.createTextNode('Diamond markers: explicit synthetic sources; water remains uncorrupted.'));
   }
   if(l==='biome-blend')legend.append(document.createTextNode('Weighted land colors + hillshade; exact reserved water.'));
-  if(sites.value!=='none')legend.append(document.createTextNode('Amber dots: '+sites.value+' sample centers; not footprints or routes.'));
-  if(metadata?.layout&&layoutOverlay.checked)legend.append(document.createTextNode('Outlined rectangles: settlement and exploration reservations. Proposed buildings: filled rectangles, not installed structures.'));
-  if(metadata?.layout?.roads.status==='planned'&&roadOverlay.checked)legend.append(document.createTextNode('Gold solid: main and loop roads. Pale dashed: Secondary trail. Rings: exterior approaches; no road inside POI.'));
+  if(mapView.value==='flat'){
+    if(sites.value!=='none')legend.append(document.createTextNode('Amber dots: '+sites.value+' sample centers; not footprints or routes.'));
+    if(metadata?.layout&&layoutOverlay.checked)legend.append(document.createTextNode('Outlined rectangles: settlement and exploration reservations. Proposed buildings: filled rectangles, not installed structures.'));
+    if(metadata?.layout?.roads.status==='planned'&&roadOverlay.checked)legend.append(document.createTextNode('Gold solid: main and loop roads. Pale dashed: Secondary trail. Rings: exterior approaches; no road inside POI.'));
+  }
   if(raster)legend.append(document.createTextNode('Ground height '+raster.minElevation.toFixed(1)+'–'+raster.maxElevation.toFixed(1)));
 }
 function draw(): void {
   if(!raster||!metadata)return;
+  if(mapView.value==='isometric'&&isometricGeometry){drawIsometric(raster,isometricGeometry);return;}
+  map.dataset.projection='flat';
   const r=raster,m=metadata;
   const scale=Math.min(1320/r.width,840/r.height);
   map.width=Math.max(1,Math.round(r.width*scale));map.height=Math.max(1,Math.round(r.height*scale));
@@ -226,8 +279,8 @@ function generate(): void {
       current.terminate();worker=undefined;}
     else if(msg.kind==='rejected'){clearMap();status.dataset.state='rejected';status.setAttribute('aria-busy','false');status.textContent='Rejected: '+msg.reason;details.textContent=attemptText(msg.attempts);metrics.textContent='Worker generation: '+msg.generationMs.toFixed(1)+' ms (rejected)';}
     else if(msg.kind==='accepted'){
-      metadata=msg.metadata;layer.disabled=false;sites.disabled=false;const m=metadata,s=m.summary;
-      layoutOverlay.disabled=!m.layout;roadOverlay.disabled=m.layout?.roads.status!=='planned';
+      metadata=msg.metadata;layer.disabled=false;mapView.disabled=false;const m=metadata,s=m.summary;
+      setMapView();
       status.textContent=(m.mode==='act-i'?'Accepted Act I site candidate':'Accepted candidate')+' · attempt '+(m.selectedAttempt+1)+' · '+m.connectivity.count+' sampled components'+(m.layout?.roads.status==='rejected'?' · road network rejected':'');
       details.textContent='World seed: '+m.worldSeed+'\nTerrain seed: '+m.terrainSeed+'\n\n'+attemptText(m.attempts)+
         '\n\n'+Object.entries(s).map(([k,v])=>k+': '+v).join('\n')+layoutText(m)+
@@ -240,6 +293,13 @@ function generate(): void {
         '\n'+m.corruptionEvidence.map(a=>a.id+': '+a.influencedCellCount+' influenced cells, dominant area '+a.dominantArea).join('\n');
       if(msg.layer===layerValue())installRaster(msg.raster,msg.layer,msg.rasterMetrics);else send({kind:'layer',layer:layerValue()});
     }else if(msg.kind==='raster'&&msg.layer===layerValue())installRaster(msg.raster,msg.layer,msg.rasterMetrics);
+    else if(msg.kind==='isometric'){
+      isometricGeometry=msg.geometry;requestingIsometric=false;
+      if(mapView.value==='isometric'){
+        selectedPoint=undefined;inspection++;point.textContent='Select a point on the map.';
+        draw();
+      }
+    }
     else if(msg.kind==='point'&&msg.id===inspection){
       const p=msg.info;
       point.textContent=p?Object.entries(p).map(([k,v])=>k+': '+(typeof v==='number'&&!Number.isInteger(v)?v.toFixed(3):JSON.stringify(v))).join('\n'):'Outside owning surface.';
@@ -249,6 +309,10 @@ function generate(): void {
     resolution:Number(resolution.value) as 10|20|40,layer:layerValue(),mode:mode.value as PreviewMode});
 }
 mode.addEventListener('change',()=>{tolerance.disabled=mode.value==='act-i';});
+mapView.addEventListener('change',()=>{
+  selectedPoint=undefined;inspection++;point.textContent='Select a point on the map.';
+  setMapView();drawLegend();draw();
+});
 for(const control of [layoutOverlay,roadOverlay])control.addEventListener('change',()=>{drawLegend();draw();});
 form.addEventListener('submit',event=>{event.preventDefault();if(form.reportValidity())generate();});
 layer.addEventListener('change',()=>send({kind:'layer',layer:layerValue()}));
@@ -260,10 +324,13 @@ const resize=new ResizeObserver(()=>{
 resize.observe(map);
 map.addEventListener('click',event=>{
   if(!raster)return;const rect=map.getBoundingClientRect();
-  const x=(event.clientX-rect.left-map.clientLeft)/map.clientWidth*raster.width;
-  const y=(event.clientY-rect.top-map.clientTop)/map.clientHeight*raster.height;
-  if(x<0||y<0||x>=raster.width||y>=raster.height)return;
-  selectedPoint={x,y};draw();point.textContent='Inspecting '+x.toFixed(1)+', '+y.toFixed(1);
-  send({kind:'inspect',id:++inspection,point:selectedPoint});
+  const projected=map.dataset.projection==='isometric';
+  const bounds=projected&&isometricGeometry?isometricGeometry.bounds:{x:0,y:0,width:raster.width,height:raster.height};
+  const u=(event.clientX-rect.left-map.clientLeft)/map.clientWidth;
+  const v=(event.clientY-rect.top-map.clientTop)/map.clientHeight;
+  if(u<0||v<0||u>=1||v>=1)return;
+  selectedPoint={x:bounds.x+u*bounds.width,y:bounds.y+v*bounds.height};
+  draw();point.textContent='Inspecting surface…';
+  send({kind:projected?'inspect-isometric':'inspect',id:++inspection,point:selectedPoint});
 });
 generate();

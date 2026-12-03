@@ -72,6 +72,18 @@ export function createRegionSurfaceProjection(surface: ReplayPassSurface, origin
       cellId: cell.id, blocked: cell.blocked, ...(cell.deckId ? { deckId: cell.deckId } : {}) });
   }
 
+  function cellOutline(id: number): readonly Point[] {
+    const cell = surface.cells[id];
+    if (!cell) throw new RangeError('Unknown region surface cell');
+    const { x, y, width, height, deckId } = cell;
+    return [{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }]
+      .map(point => {
+        const heightAtCorner = elevationAt(point, deckId);
+        if (heightAtCorner === undefined) throw Error('Surface corner outside its elevation patch');
+        return projectIsometric(point, heightAtCorner, sceneOrigin);
+      });
+  }
+
   function pick(scene: Readonly<Point>): ProjectedRegionPoint | null {
     const ray = unprojectIsometric(scene, 0, sceneOrigin);
     // At elevation t, the inverse XY moves by t along both world axes.
@@ -115,5 +127,5 @@ export function createRegionSurfaceProjection(surface: ReplayPassSurface, origin
     return null;
   }
 
-  return Object.freeze({ bounds, project, pick });
+  return Object.freeze({ bounds, project, cellOutline, pick });
 }
