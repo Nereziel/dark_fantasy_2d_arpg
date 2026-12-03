@@ -198,3 +198,7 @@ World map and minimap road projection indexes the cells each view can paint. Eac
 ### WG7f — map and fog from the Act I manifest
 
 The candidate map takes its extent, biome samples, roads, story locations and both waypoints from the same regional manifest. The world map clips terrain and roads to discovered cells. The minimap paints the local viewport while discovery still governs its markers. The map and terrain preview share the region biome colors.
+
+### WG7g — long-distance travel on the regional road graph
+
+The travel planner tests an exact direct segment first. For longer obstructed trips, it can connect both endpoints to nearby trade road nodes and use the owning graph's length metric and stable tie order. Each returned segment passes swept collision on the actual terrain and settlement obstacles. Off-road trips can use the existing area navigation search.
