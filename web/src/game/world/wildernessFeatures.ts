@@ -97,6 +97,16 @@ const CRYPT: FeatureSpec = {
   id: 'act1.crypt_entrance', kind: 'cryptEntrance', anchor: CRYPT_GATE,
   radius: 30, presentationKey: 'world.cryptEntrance', visualKey: 'crypt_gate'
 };
+const WORLD_EVENT_FEATURE_SPEC=Object.freeze({category:'event' as const,kind:'event' as const,
+  count:2,radius:28,presentationKey:'world.optionalEvent',eventKind:'world_event_discovered',
+  visualKey:'wilderness_event'});
+/** Existing discovery metadata on a candidate geometry position. */
+export function worldEventFeatureAt(id:'wild.event.1'|'wild.event.2',position:Readonly<Point>):WildernessFeature{
+  if((id!=='wild.event.1'&&id!=='wild.event.2')||!point(position))throw new RangeError('Invalid event feature projection');
+  const s=WORLD_EVENT_FEATURE_SPEC;
+  return {id,kind:s.kind,position:{...position},radius:s.radius,mandatory:false,presentationKey:s.presentationKey,
+    eventKind:s.eventKind,visualKey:s.visualKey};
+}
 const SEPARATION = 12;
 const NPC_CLEARANCE = 75;
 const MAX_OBSTACLES = 512;
@@ -322,9 +332,7 @@ export function planWildernessFeatures(seed: number, layout: Readonly<WorldLayou
     { category: 'treasure' as const, kind: 'treasure' as const,
       count: 2, radius: 22, presentationKey: 'world.optionalTreasure', eventKind: 'treasure_discovered',
       visualKey: 'wilderness_treasure' },
-    { category: 'event' as const, kind: 'event' as const,
-      count: 2, radius: 28, presentationKey: 'world.optionalEvent', eventKind: 'world_event_discovered',
-      visualKey: 'wilderness_event' }
+    WORLD_EVENT_FEATURE_SPEC
   ];
 
   for (const variant of variants) {
