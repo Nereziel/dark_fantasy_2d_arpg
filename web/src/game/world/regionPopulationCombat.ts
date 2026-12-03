@@ -10,6 +10,8 @@ import {monsterAction,monsterActions} from '../enemies/monsterRuntime';
 import type {RegionPopulationSession,RegionPopulationPolicy,RegionPopulationStep} from './regionPopulationSession';
 import {ACTOR_RADIUS} from './navigation';
 
+/** Minimal execution gate shared by finite ordinary and special event rosters. */
+export type RegionCombatExecution=Pick<RegionPopulationSession,'policyFor'|'activeUnits'|'canEngage'|'tryStep'>;
 export const REGION_COMBAT_MAX_DELTA=.25;
 const MIN_ALLY_DISTANCE=ACTOR_RADIUS*2;
 const DEAD_BAND=1;
@@ -38,7 +40,7 @@ function segmentDistance(p:Readonly<Point>,a:Readonly<Point>,b:Readonly<Point>):
 /** Local formation guard. Every executed segment (including a leap) must
  * keep living allies outside two actor radii. Do not repair existing
  * overlaps by teleport or choose a destination beyond a certified home. */
-function move(s:RegionPopulationSession,u:EnemyUnit,goal:Readonly<Point>,distance:number,
+function move(s:RegionCombatExecution,u:EnemyUnit,goal:Readonly<Point>,distance:number,
   allies:readonly EnemyUnit[]):RegionPopulationStep|'ally-blocked'{
   const from=u.actor,length=dist(from,goal);
   if(!length)return 'unchanged';
@@ -57,7 +59,7 @@ function move(s:RegionPopulationSession,u:EnemyUnit,goal:Readonly<Point>,distanc
  * proposal at the locked aim. The coordinator must still resolve hit,
  * damage/status and reward rules. Heal/buff proposals are same-group
  * only; summons explicitly deferred until their lifecycle is integrated. */
-export function stepRegionPopulationMember(s:RegionPopulationSession,id:string,
+export function stepRegionPopulationMember(s:RegionCombatExecution,id:string,
   target:EnemyBehaviorActor|null,dt:number):RegionMemberCombatResult{
   if(!Number.isFinite(dt)||dt<=0||dt>REGION_COMBAT_MAX_DELTA||!validTarget(target))
     throw new RangeError('Invalid regional combat step');
