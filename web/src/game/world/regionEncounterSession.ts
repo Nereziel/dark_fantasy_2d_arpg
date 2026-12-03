@@ -15,6 +15,7 @@ import type {RegionWorldEventPlan,RegionWorldEvent} from './regionWorldEvents';
 import {createRegionPopulationSession,type RegionPopulationSession,type RegionPopulationSessionResult,
   type RegionPopulationPolicy,type RegionPopulationStep,type RegionPopulationSnapshot} from './regionPopulationSession';
 import {validatedPopulationUnits} from './populationSnapshot';
+import type {PopulationActivation} from './populationLifecycle';
 import {stepRegionPopulationMember,REGION_COMBAT_MAX_DELTA,type RegionCombatExecution,
   type RegionMemberCombatResult} from './regionPopulationCombat';
 import {worldEventReward,projectWorldEventCandidate,type WorldEventId,type WorldEventReward,
@@ -70,6 +71,21 @@ export type RegionEncounterSessionResult=
   | Extract<RegionPopulationSessionResult,{status:'rejected'}>
   | {readonly status:'rejected';readonly reason:'invalid-special-arena'}
   | {readonly status:'ready';readonly population:RegionPopulationSession;readonly encounters:RegionEncounterSession};
+/** Candidate-only orchestration; null target means sanctuary, death or no combat. */
+export interface RegionEncounterFrameInput {
+  readonly activation:PopulationActivation;
+  readonly target:EnemyBehaviorActor|null;
+  readonly morrowQuestActive:boolean;
+  readonly deltaSeconds:number;
+}
+export interface RegionEncounterFrame {
+  readonly activation:ReturnType<RegionPopulationSession['refresh']>;
+  readonly activeEventId:WorldEventId|null;
+  readonly eventLocal:boolean;
+  readonly ordinary:readonly {readonly id:string;readonly result:RegionMemberCombatResult}[];
+  readonly bosses:readonly {readonly id:MiniBossId;readonly result:ReturnType<RegionEncounterSession['stepBoss']>}[];
+  readonly events:readonly {readonly id:string;readonly result:RegionMemberCombatResult}[];
+}
 const FRAME=Object.freeze({x:1100,y:700});
 const plain=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&
   (Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
@@ -222,6 +238,35 @@ export class RegionEncounterSession {
     this.eventLocal=!!e&&!!this.target&&this.allowed(e.arena,this.target);
     if(e&&!this.eventLocal)for(const u of e.units)u.intent=null;
     return Object.freeze({activeBossIds:Object.freeze([...this.activeBosses].sort()),activeEventId:this.activeEvent,eventLocal:this.eventLocal});
+  }
+  /** Advance the owning encounter authorities exactly once per bounded frame.
+   * Validate before activation, which changes residency and can materialize an
+   * event. Sort IDs explicitly so the tactical ordering does not depend on
+   * insertion order. Results are proposals, not applied effects or rewards.
+   * An inactive named/event encounter does not tick remotely. */
+  stepFrame(input:RegionEncounterFrameInput):RegionEncounterFrame{
+    if(!input||!input.activation)throw new RangeError('Invalid regional encounter frame');
+    validDelta(input.deltaSeconds);
+    const a=input.activation,p=a.player,b=a.visible,t=input.target;
+    if(!finite(p)||!b||![b.minX,b.minY,b.maxX,b.maxY].every(Number.isFinite)||
+      b.minX>b.maxX||b.minY>b.maxY||
+      (a.pinnedMemberIds!==undefined&&(!Array.isArray(a.pinnedMemberIds)||
+        a.pinnedMemberIds.some(id=>typeof id!=='string')))||
+      !validTarget(t)||typeof input.morrowQuestActive!=='boolean'||
+      (t!==null&&!equalPoint(p,t)))throw new RangeError('Invalid regional encounter frame');
+    // Keep ordinary and special target eligibility identical. A caller may
+    // explicitly suppress combat by passing null even inside a valid arena.
+    const target=t?.alive&&this.nav.canOccupy(t,ACTOR_RADIUS)?{...t}:null;
+    const activation=this.population.refresh(a),special=this.refresh(target,input.morrowQuestActive);
+    const ordinaryIds=this.population.activeUnits().filter(u=>u.actor.alive).map(u=>u.actor.id).sort();
+    const eventIds=special.eventLocal&&special.activeEventId!==null?
+      (this.events.get(special.activeEventId)?.units??[]).filter(u=>u.actor.alive).map(u=>u.actor.id).sort():[];
+    const ordinary=ordinaryIds.map(id=>Object.freeze({id,result:stepRegionPopulationMember(
+      this.population,id,target,input.deltaSeconds)}));
+    const bosses=[...special.activeBossIds].sort().map(id=>Object.freeze({id,result:this.stepBoss(id,input.deltaSeconds)}));
+    const events=eventIds.map(id=>Object.freeze({id,result:this.stepEventMember(id,input.deltaSeconds)}));
+    return Object.freeze({activation,activeEventId:special.activeEventId,eventLocal:special.eventLocal,
+      ordinary:Object.freeze(ordinary),bosses:Object.freeze(bosses),events:Object.freeze(events)});
   }
   private bossInput(b:BossRecord,dt:number,health=b.actor.health){
     return {deltaSeconds:dt,health,maxHealth:b.actor.maxHealth,alive:health>0,
