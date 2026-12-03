@@ -1,0 +1,80 @@
+// MIT — #208 WG6h: one candidate world-instance combat snapshot.
+import {describe,expect,it,beforeAll} from 'vitest';
+import {buildActIRegionSiteCandidate,ACT_I_SECONDARY_TRAIL_SITE_IDS} from '../../src/game/world/actIRegionSites';
+import {planRegionTradeRoads} from '../../src/game/world/regionTradeRoads';
+import {planRegionContextPois} from '../../src/game/world/regionContextPois';
+import {planRegionFieldObjects} from '../../src/game/world/regionFieldObjects';
+import {planRegionWorldEvents} from '../../src/game/world/regionWorldEvents';
+import {createRegionEncounterSession} from '../../src/game/world/regionEncounterSession';
+
+function fixture(){
+  const c=buildActIRegionSiteCandidate(2246822507,{cellSize:20,bedCellSize:20,settlementMode:'native-pads'});
+  if(c.status!=='accepted')throw Error('Required reference region rejected');
+  const roads=planRegionTradeRoads(c.biomes,c.sitePlan.sites,{routeQuality:'compact',secondarySiteIds:ACT_I_SECONDARY_TRAIL_SITE_IDS}),
+    context=planRegionContextPois(c.biomes,c.sitePlan,roads),field=planRegionFieldObjects(c,roads,context),
+    events=planRegionWorldEvents(c,roads,context,field);
+  if(roads.status!=='planned'||context.status!=='planned'||field.status!=='planned'||events.status!=='planned')
+    throw Error('Reference prerequisites rejected');
+  return {c,roads,context,field,events};
+}
+const hero=(p:Readonly<{x:number;y:number}>)=>({...p,id:'hero',health:100,maxHealth:100,alive:true});
+const near=(p:Readonly<{x:number;y:number}>)=>({player:p,visible:{minX:p.x-30,minY:p.y-30,maxX:p.x+30,maxY:p.y+30}});
+let w:ReturnType<typeof fixture>;
+beforeAll(()=>{w=fixture();},30000);
+function session(id='snapshotA',level=3){
+  const {c,roads,context,field,events}=w,p=createRegionEncounterSession(c,roads,context,field,events,level,id);
+  if(p.status!=='ready')throw Error('Special encounter session rejected: '+p.reason);
+  return p;
+}
+describe('#208 WG6i regional encounter frame',()=>{
+  it('steps each living resident at most once in canonical order and rejects invalid input before mutation',()=>{
+    const {population,encounters:s}=session(),g=population.plan.starter,refs=population.allUnits();
+    population.refresh(near(g.anchor));
+    population.applyResolvedDamage(g.members[0]!.id,100000);
+    const before=s.snapshot(),resident=population.activeUnits().map(u=>u.actor.id);
+    for(const deltaSeconds of [0,.251,NaN]){
+      expect(()=>s.stepFrame({activation:near(g.anchor),target:hero(g.anchor),morrowQuestActive:false,deltaSeconds})).toThrow(RangeError);
+      expect(s.snapshot()).toEqual(before);
+      expect(population.activeUnits().map(u=>u.actor.id)).toEqual(resident);
+    }
+    expect(()=>s.stepFrame({activation:near(g.anchor),target:hero({x:g.anchor.x+1,y:g.anchor.y}),morrowQuestActive:false,deltaSeconds:.25})).toThrow(RangeError);
+    expect(s.snapshot()).toEqual(before);
+    const f=s.stepFrame({activation:near(g.anchor),target:null,morrowQuestActive:false,deltaSeconds:.25});
+    const ids=population.activeUnits().filter(u=>u.actor.alive).map(u=>u.actor.id).sort();
+    expect(f.ordinary.map(x=>x.id)).toEqual(ids);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(f.ordinary.some(x=>x.id===g.members[0]!.id)).toBe(false);
+    expect(f.bosses).toEqual([]);expect(f.events).toEqual([]);
+    expect(population.allUnits().every((u,i)=>u===refs[i])).toBe(true);
+    for(const id of ids){
+      const old=before.population.enemies.find(u=>u.actor.id===id)!;
+      const live=population.allUnits().find(u=>u.actor.id===id)!;
+      expect(live.cooldown).toBeCloseTo(Math.max(0,old.cooldown-.25));
+    }
+  },30000);
+  it('respects unfinished event ownership, sanctuary and the Morrow quest gate',()=>{
+    const {population,encounters:s}=session(),m=population.plan.morrow,[first,second]=w.events.events;
+    const frame=(p:Readonly<{x:number;y:number}>,target:ReturnType<typeof hero>|null,quest=false)=>
+      s.stepFrame({activation:near(p),target,morrowQuestActive:quest,deltaSeconds:.25});
+    const e=first!.event;
+    expect(frame(e.position,null).activeEventId).toBeNull();
+    const local=frame(e.position,hero(e.position));
+    expect(local.activeEventId).toBe(e.id);expect(local.eventLocal).toBe(true);
+    expect(local.events.map(x=>x.id)).toEqual(e.enemySpawns.map(x=>x.id).sort());
+    const away=frame(second!.event.position,hero(second!.event.position));
+    expect(away.activeEventId).toBe(e.id);expect(away.eventLocal).toBe(false);
+    expect(away.events).toEqual([]);expect(s.eventView(second!.event.id)!.status).toBe('available');
+    expect(s.eventView(e.id)!.enemies.every(u=>u.intent===null)).toBe(true);
+    expect(frame(m.approach,hero(m.approach)).bosses.map(x=>x.id)).not.toContain(m.id);
+    expect(frame(m.approach,hero(m.approach),true).bosses.map(x=>x.id)).toContain(m.id);
+    expect(frame(m.approach,null,true).bosses).toEqual([]);
+  },30000);
+  it('replays identical frame inputs on identical initial states without duplicating actors',()=>{
+    const a=session(),b=session(),g=a.population.plan.starter;
+    for(const p of [g.anchor,g.anchor,w.events.events[0]!.event.position,w.events.events[0]!.event.position,a.population.plan.morrow.approach]){
+      const input={activation:near(p),target:hero(p),morrowQuestActive:true,deltaSeconds:.25};
+      expect(a.encounters.stepFrame(input)).toEqual(b.encounters.stepFrame(input));
+      expect(a.encounters.snapshot()).toEqual(b.encounters.snapshot());
+    }
+  },30000);
+});
