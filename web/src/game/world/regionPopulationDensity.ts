@@ -1,7 +1,7 @@
 // MIT — #208 WG6a: sample-derived ordinary population capacity on the
 // owning candidate. No enemy creation, runtime safe zones or activation.
 import type {Point} from '../core/types';
-import {ACT_I_REGION_SITE_SPECS,type ActIRegionSiteCandidate} from './actIRegionSites';
+import {ACT_I_REGION_SITE_SPECS,actIRegionSiteDisplacementLimit,type ActIRegionSiteCandidate} from './actIRegionSites';
 import {regionCandidateTerrainSeed,REGION_CANDIDATE_MAX_ATTEMPTS} from './regionCandidateAcceptance';
 import {REGION_BIOMES,type RegionBiome} from './regionBiomes';
 import {REGION_CONTEXT_POI_SPECS,REGION_FIELD_RESERVATION_SPECS,REGION_EVENT_RESERVATION_SPECS,
@@ -100,7 +100,7 @@ export function planRegionPopulationDensity(c:ActIRegionSiteCandidate,roads:Regi
     if(!spec||!validSite(a,spec))return reject('detached-plan');
     const requested={x:spec.anchor.x*bounds.width,y:spec.anchor.y*bounds.height};
     if(!same(a.requestedPoint,requested)||a.displacement!==Math.hypot(a.point.x-requested.x,a.point.y-requested.y)||
-      a.displacement>spec.maxDisplacement||(a.kind==='settlement'&&(!a.settlementPads||a.settlementPads.id!==a.id||
+      a.displacement>actIRegionSiteDisplacementLimit(c,spec)||(a.kind==='settlement'&&(!a.settlementPads||a.settlementPads.id!==a.id||
       !same(a.settlementPads.center,a.point)||a.settlementPads.halfWidth*2!==a.footprint.width||
       a.settlementPads.halfHeight*2!==a.footprint.height)))return reject('detached-plan');
     ids.add(a.id);
