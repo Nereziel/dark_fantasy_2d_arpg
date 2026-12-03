@@ -174,3 +174,7 @@ Bolts are transient. A successful encounter snapshot restore drops in-flight bol
 ### WG6m — bounded settlement search
 
 The explicit `settlementSearch: 'bounded-wider'` option can recover a terrain attempt whose missing placements are all settlements. It tests the existing 1280-unit limit for settlements with the selected terrain and pad rules. The first successful recovery is held until the authored attempts finish, so a valid authored placement takes precedence. The chosen attempt records the missing settlements from its authored search, and the dungeon, story and population audits apply that attempt's displacement policy.
+
+### WG7a — projected ground chunk index
+
+The ground layer indexes chunk bounds in projected coordinates when the area changes. The camera's retention envelope selects candidate bins and the existing prefetch and retention checks decide which chunk textures to load or evict. Chunk ordering and inclusive edge contact follow the existing ground planner. Wide camera envelopes can use the full scan. This index serves the renderer's texture residency only.

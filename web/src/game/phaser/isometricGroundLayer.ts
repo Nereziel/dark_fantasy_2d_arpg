@@ -4,7 +4,7 @@ import type { Point } from '../core/types';
 import type { IsometricRect } from './isometricProjection';
 import { createGroundAtlas, paintTerrainChunk, planTerrainChunks,
   type GroundAtlas, type GroundLayout, type TerrainChunk } from './isometricTerrain';
-import { planGroundResidency } from './isometricGroundResidency';
+import { createGroundResidencyIndex } from './isometricGroundResidency';
 
 let nextLayerId = 0;
 
@@ -15,25 +15,25 @@ let nextLayerId = 0;
 export class IsometricGroundLayer {
   private readonly prefix = 'iso-ground-' + nextLayerId++ + '/';
   private atlas: GroundAtlas | undefined;
-  private chunks: readonly TerrainChunk[] = [];
+  private residency: ReturnType<typeof createGroundResidencyIndex<TerrainChunk>> | undefined;
   private origin: Readonly<Point> = { x: 0, y: 0 };
   private readonly resident = new Map<string, Phaser.GameObjects.Image>();
 
   constructor(private readonly scene: Phaser.Scene) {}
 
   get count(): number { return this.resident.size; }
-  get total(): number { return this.chunks.length; }
+  get total(): number { return this.residency?.size ?? 0; }
 
   rebuild(layout: GroundLayout, origin: Readonly<Point>): void {
     this.clear();
     this.atlas ??= createGroundAtlas();
     this.origin = { ...origin };
-    this.chunks = planTerrainChunks(layout, origin);
+    this.residency = createGroundResidencyIndex(planTerrainChunks(layout, origin));
   }
 
   sync(view: Readonly<IsometricRect>): void {
-    if (!this.atlas) return;
-    const delta = planGroundResidency(this.chunks, new Set(this.resident.keys()), view);
+    if (!this.atlas || !this.residency) return;
+    const delta = this.residency.plan(new Set(this.resident.keys()), view);
     for (const id of delta.unload) {
       this.resident.get(id)?.destroy();
       this.resident.delete(id);
@@ -61,6 +61,6 @@ export class IsometricGroundLayer {
       this.scene.textures.remove(this.prefix + id);
     }
     this.resident.clear();
-    this.chunks = [];
+    this.residency = undefined;
   }
 }
