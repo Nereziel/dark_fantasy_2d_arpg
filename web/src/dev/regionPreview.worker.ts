@@ -16,12 +16,20 @@ import { buildRegionCorruptionField, canPlaceRegionCorruptionSource, sampleRegio
   type RegionCorruptionSourceEvidence, type RegionCorruptionSample } from '../game/world/regionCorruption';
 import type { Point } from '../game/core/types';
 import type { ReplayBridgeFootprint } from '../game/world/regionReplayBridges';
+import { createRegionSurfaceProjection } from '../game/phaser/regionSurfaceProjection';
+import type { IsometricRect } from '../game/phaser/isometricProjection';
 
 export type PreviewMode='fixture'|'act-i';
 export type PreviewRequest =
   | {kind:'generate';seed:number;tolerance:number;resolution:10|20|40;layer:RegionPreviewLayer;mode:PreviewMode}
   | {kind:'layer';layer:RegionPreviewLayer}
-  | {kind:'inspect';id:number;point:Point};
+  | {kind:'isometric'}
+  | {kind:'inspect'|'inspect-isometric';id:number;point:Point};
+export interface PreviewIsometricGeometry {
+  readonly bounds: Readonly<IsometricRect>;
+  /** Four projected XY corners per row-major owning cell. */
+  readonly corners: Float32Array<ArrayBuffer>;
+}
 export interface PreviewAttempt {
   readonly index: number;
   readonly seed: number;
@@ -87,6 +95,7 @@ export type PreviewResponse =
   | {kind:'accepted';metadata:PreviewMetadata;raster:PreviewRaster;layer:RegionPreviewLayer;rasterMetrics:PreviewRasterMetrics}
   | {kind:'rejected';reason:string;attempts:readonly PreviewAttempt[];generationMs:number}
   | {kind:'raster';raster:PreviewRaster;layer:RegionPreviewLayer;rasterMetrics:PreviewRasterMetrics}
+  | {kind:'isometric';geometry:PreviewIsometricGeometry}
   | {kind:'point';id:number;info:PreviewInspectedPoint|null}
   | {kind:'error';message:string};
 
@@ -95,6 +104,7 @@ const scope=self as unknown as {
   postMessage(message:PreviewResponse,transfer?:Transferable[]):void;
 };
 let accepted: ReplayPassSurface|undefined,layout:PreviewActILayout|undefined;
+let projection: ReturnType<typeof createRegionSurfaceProjection>|undefined;
 let biomes: RegionBiomeField|undefined,suitability: RegionSuitabilityField|undefined,corruption: RegionCorruptionField|undefined;
 function attempts(outcome: RegionCandidateOutcome): readonly PreviewAttempt[] {
   return outcome.attempts.map(a=>({index:a.index,seed:a.terrainSeed,failure:a.failure,
@@ -115,7 +125,7 @@ scope.onmessage=event=>{
   try{
     if(!import.meta.env.DEV)throw Error('Region preview is development-only');
     if(message.kind==='generate'){
-      accepted=undefined;layout=undefined;biomes=undefined;suitability=undefined;corruption=undefined;
+      accepted=undefined;layout=undefined;biomes=undefined;suitability=undefined;corruption=undefined;projection=undefined;
       if(message.mode!=='fixture'&&message.mode!=='act-i')throw new RangeError('Invalid preview mode');
       const anchors: RegionAnchorPlacementRequest[]=[
         {id:'Town fixture',point:{x:1100,y:2100},maxDisplacement:message.tolerance},
@@ -192,13 +202,23 @@ scope.onmessage=event=>{
     }else if(message.kind==='layer'&&accepted){
       const {raster,rasterMetrics}=rasterize(accepted,message.layer);
       scope.postMessage({kind:'raster',raster,layer:message.layer,rasterMetrics},[raster.rgba.buffer]);
-    }else if(message.kind==='inspect'){
-      const p=accepted?inspectRegionPreviewPoint(accepted,message.point):null;
-      const b=biomes?sampleRegionBiome(biomes,message.point):null;
-      const site=suitability?sampleRegionSuitability(suitability,message.point):null;
-      const taint=corruption?sampleRegionCorruption(corruption,message.point):null;
-      const owns=(f:Readonly<{x:number;y:number;width:number;height:number}>)=>message.point.x>=f.x&&message.point.y>=f.y&&
-        message.point.x<f.x+f.width&&message.point.y<f.y+f.height;
+    }else if(message.kind==='isometric'&&accepted){
+      projection??=createRegionSurfaceProjection(accepted);
+      const corners=new Float32Array(accepted.cells.length*8);
+      for(const cell of accepted.cells)for(const [i,p] of projection.cellOutline(cell.id).entries()){
+        corners[cell.id*8+i*2]=p.x;
+        corners[cell.id*8+i*2+1]=p.y;
+      }
+      scope.postMessage({kind:'isometric',geometry:{bounds:projection.bounds,corners}},[corners.buffer]);
+    }else if(message.kind==='inspect'||message.kind==='inspect-isometric'){
+      const world=message.kind==='inspect-isometric'?projection?.pick(message.point)?.point:message.point;
+      if(!world){scope.postMessage({kind:'point',id:message.id,info:null});return;}
+      const p=accepted?inspectRegionPreviewPoint(accepted,world):null;
+      const b=biomes?sampleRegionBiome(biomes,world):null;
+      const site=suitability?sampleRegionSuitability(suitability,world):null;
+      const taint=corruption?sampleRegionCorruption(corruption,world):null;
+      const owns=(f:Readonly<{x:number;y:number;width:number;height:number}>)=>world.x>=f.x&&world.y>=f.y&&
+        world.x<f.x+f.width&&world.y<f.y+f.height;
       scope.postMessage({kind:'point',id:message.id,
         info:p&&b&&site&&taint?{...p,biome:b.biome,biomeWeights:b.weights,effectiveMoisture:b.effectiveMoisture,
           waterDistance:b.waterDistance,siteSample:site,corruption:taint,...(layout?{

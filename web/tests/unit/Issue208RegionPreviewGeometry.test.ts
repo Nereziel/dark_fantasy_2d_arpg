@@ -6,6 +6,7 @@ import { sampleReplayBridgeElevation } from '../../src/game/world/regionReplayBr
 import { buildRegionCandidate, buildRegionCandidateWithAnchorPlacement } from '../../src/game/world/regionCandidateAcceptance';
 import { buildRegionPreviewRaster, inspectRegionPreviewPoint, regionPreviewAnchors, summarizePreviewSurface,
   REGION_PREVIEW_COLORS, type RegionPreviewLayer, type PreviewRaster } from '../../src/game/world/regionPreviewGeometry';
+import { createRegionSurfaceProjection } from '../../src/game/phaser/regionSurfaceProjection';
 
 function valley(): RegionMacroGeography {
   const f=buildRegionMacroGeography(42,{width:480,height:480});
@@ -16,6 +17,30 @@ function pixel(r: PreviewRaster,id: number): number[]{return Array.from(r.rgba.s
 const opts={cellSize:20 as const,bedCellSize:10 as const,riverThreshold:16000,maxPasses:0};
 
 describe('#208 WG2c3m preview geometry',()=>{
+  it('picks the owning walking surface in elevated isometric coordinates',()=>{
+    const surface=buildRegionReplayPassPlan(valley(),opts).surface;
+    const origin={x:51,y:23},projection=createRegionSurfaceProjection(surface,origin);
+    const samples=[...surface.decks.flatMap(deck=>deck.openedCellIds),...surface.cells.filter(c=>c.blocked).slice(0,20).map(c=>c.id)];
+    let deckPicks=0,blockedPicks=0;
+    for(const id of samples){
+      const cell=surface.cells[id]!,p={x:cell.x+cell.width*.37,y:cell.y+cell.height*.61};
+      const projected=projection.project(p)!;
+      const actual=inspectRegionPreviewPoint(surface,p)!;
+      expect(projected.elevation).toBeCloseTo(actual.walkingElevation,9);
+      expect(projected.blocked).toBe(actual.blocked);
+      expect(projected.scene.x).toBeCloseTo(origin.x+p.x-p.y,9);
+      const picked=projection.pick(projected.scene)!;
+      expect(picked.scene.x).toBeCloseTo(projected.scene.x,6);
+      expect(picked.scene.y).toBeCloseTo(projected.scene.y,6);
+      expect(picked.elevation).toBeGreaterThanOrEqual(projected.elevation-1e-5);
+      if(picked.deckId)deckPicks++;
+      if(picked.blocked)blockedPicks++;
+    }
+    expect(deckPicks).toBeGreaterThan(0);
+    expect(blockedPicks).toBeGreaterThan(0);
+    expect(projection.pick({x:-5000,y:0})).toBeNull();
+    expect(projection.project({x:surface.bounds.width,y:120})).toBeNull();
+  });
   it('paints every collision and water pixel from the shared flags without independent classification',()=>{
     const s=buildRegionReplayPassPlan(valley(),opts).surface,snapshot=JSON.stringify(s);
     const water=buildRegionPreviewRaster(s,'water'),collision=buildRegionPreviewRaster(s,'collision'),

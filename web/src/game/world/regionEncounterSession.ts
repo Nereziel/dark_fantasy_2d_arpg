@@ -8,11 +8,12 @@ import {createMiniBossState,getMiniBossDefinition,stepMiniBoss,planMiniBossDefea
   validateMiniBossState,type MiniBossId,type MiniBossState,type MiniBossActionPlan,
   type MiniBossRewardProposal} from '../enemies/miniBossRules';
 import type {ActIRegionSiteCandidate} from './actIRegionSites';
+import type {ActIRegionManifest} from './actIRegionManifest';
 import type {RegionTradeRoadPlan} from './regionTradeRoads';
 import type {ContextPoiPlan} from './regionContextPois';
 import type {RegionFieldObjectPlan} from './regionFieldObjects';
 import type {RegionWorldEventPlan,RegionWorldEvent} from './regionWorldEvents';
-import {createRegionPopulationSession,type RegionPopulationSession,type RegionPopulationSessionResult,
+import {createRegionPopulationSession,RegionPopulationSession,type RegionPopulationSessionResult,
   type RegionPopulationPolicy,type RegionPopulationStep,type RegionPopulationSnapshot} from './regionPopulationSession';
 import {validatedPopulationUnits} from './populationSnapshot';
 import type {PopulationActivation} from './populationLifecycle';
@@ -168,15 +169,27 @@ export class RegionEncounterSession {
     const p=createRegionPopulationSession(c,roads,context,field,events,level,sessionId);
     if(p.status!=='ready')return p;
     if(c.status!=='accepted'||events.status!=='planned')return {status:'rejected',reason:'invalid-special-arena'};
+    return this.compose(c,events,level,p.session);
+  }
+
+  static fromManifest(manifest:Extract<ActIRegionManifest,{status:'planned'}>,sessionId:string):RegionEncounterSessionResult{
+    const p=RegionPopulationSession.fromManifest(manifest,sessionId);
+    if(p.status!=='ready')return p;
+    return this.compose(manifest.sites,manifest.events,manifest.level,p.session);
+  }
+
+  private static compose(c:Extract<ActIRegionSiteCandidate,{status:'accepted'}>,
+    events:Extract<RegionWorldEventPlan,{status:'planned'}>,level:number,
+    population:RegionPopulationSession):RegionEncounterSessionResult{
     const obstacles=Object.freeze([...c.terrain.surface.barriers,
       ...c.sitePlan.sites.flatMap(s=>s.settlementPads?.buildings.map(b=>b.obstacle)??[])].map(o=>Object.freeze({...o}))),
       nav=createZoneNavigation(c.bounds,obstacles),bosses=new Map<MiniBossId,BossRecord>(),
-      eventRecords=new Map<WorldEventId,EventRecord>(),ids=new Set(p.session.allUnits().map(u=>u.actor.id));
+      eventRecords=new Map<WorldEventId,EventRecord>(),ids=new Set(population.allUnits().map(u=>u.actor.id));
     const validArena=(a:Arena)=>Number.isFinite(a.radius)&&a.radius>0&&a.radius<=500&&
       a.footprint.width>0&&a.footprint.height>0&&
       nav.canOccupy(a.center,a.radius+ACTOR_RADIUS)&&inside(a,a.center);
-    const morrow=p.session.plan.morrow,grave=c.sitePlan.sites.find(s=>s.id===morrow.sourceId)!;
-    for(const b of [{id:morrow.id,type:morrow.type,spawn:morrow.spawn,footprint:grave.footprint},...p.session.plan.bosses]){
+    const morrow=population.plan.morrow,grave=c.sitePlan.sites.find(s=>s.id===morrow.sourceId)!;
+    for(const b of [{id:morrow.id,type:morrow.type,spawn:morrow.spawn,footprint:grave.footprint},...population.plan.bosses]){
       const def=getMiniBossDefinition(b.id),state=createMiniBossState(b.id,b.id),a=arena(b.spawn,b.footprint);
       if(!def||!state||def.enemyType!==b.type||ids.has(b.id)||!validArena(a))
         return {status:'rejected',reason:'invalid-special-arena'};
@@ -200,8 +213,8 @@ export class RegionEncounterSession {
       // Capture detached geometry so later caller edits cannot change an active event.
       eventRecords.set(e.id,{plan:structuredClone(item),arena:a,status:'available',units:[]});
     }
-    return Object.freeze({status:'ready',population:p.session,encounters:new RegionEncounterSession(
-      p.session,level,c.bounds,obstacles,bosses,eventRecords)});
+    return Object.freeze({status:'ready',population,encounters:new RegionEncounterSession(
+      population,level,c.bounds,obstacles,bosses,eventRecords)});
   }
   bossIds():MiniBossId[]{return [...this.bosses.keys()];}
   completedBossIds():MiniBossId[]{return [...this.defeatedBosses].sort();}

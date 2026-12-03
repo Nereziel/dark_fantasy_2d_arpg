@@ -5,7 +5,7 @@ import { CAMP } from '../../src/game/world/generator';
 import { buildWilderness } from '../../src/game/world/wildernessRuntime';
 import {
   createMapDiscovery, projectMap, projectVisibleTerrain, revealAtPosition,
-  type MapResult
+  type MapFogCell, type MapResult
 } from '../../src/game/world/mapDiscovery';
 
 function value<T>(r: MapResult<T>): T {
@@ -93,5 +93,30 @@ describe('Issue #121 — terrain visibility, stable fog and camera projection', 
     })).toMatchObject({ ok: false, error: 'invalidViewport' });
     expect(map.cells.filter(c => c.visibility === 'discovered').length)
       .toBeLessThan(discovered.revealedCells.length + 1);
+  });
+  it('clips short road segments only against nearby painted cells on a large map', () => {
+    const base = value(projectMap(value(createMapDiscovery(input)), input, CAMP));
+    const large = { width: 6600, height: 4200 };
+    const cells: MapFogCell[] = Array.from({length: 83*53}, (_, i) => {
+      const col=i%83,row=Math.floor(i/83),x=col*80,y=row*80;
+      return {id:'fog/'+col+'/'+row,x,y,width:Math.min(80,large.width-x),height:Math.min(80,large.height-y),
+        visibility:row===1&&col===1?'unexplored':'discovered'};
+    });
+    let remoteReads=0;
+    cells[cells.length-1]=new Proxy(cells.at(-1)!,{
+      get(target,key,receiver){
+        if(key==='x')remoteReads++;
+        return Reflect.get(target,key,receiver);
+      }
+    });
+    const a={x:40,y:80},b={x:220,y:80};
+    const points=Array.from({length:128},(_,i)=>i%2===0?a:b);
+    const terrain={...world.terrain,tiles:[],roads:[{id:'sample',from:a,to:b,points,width:40}]};
+    const result=projectVisibleTerrain({...base,areaBounds:large,viewport:{x:0,y:0,...large},cells},terrain);
+    expect(result.roads?.slice(0,5).map(road=>road.cellId))
+      .toEqual(['fog/0/0','fog/1/0','fog/2/0','fog/0/1','fog/2/1']);
+    expect(result.roads?.some(road=>road.cellId==='fog/1/1')).toBe(false);
+    expect(result.roads).toHaveLength(127*5);
+    expect(remoteReads).toBeLessThan(10);
   });
 });

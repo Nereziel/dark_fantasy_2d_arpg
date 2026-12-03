@@ -17,6 +17,7 @@ interface PlannedDungeon {
 }
 interface PlannedActIRegionManifest {
   readonly status: 'planned';
+  readonly level: number;
   readonly sites: AcceptedActIRegionSites;
   readonly roads: PlannedRegionTradeRoads;
   readonly context: Planned<ContextPoiPlan>;
@@ -34,6 +35,11 @@ interface RejectedActIRegionManifest {
   readonly objectId?: string;
 }
 export type ActIRegionManifest = PlannedActIRegionManifest | RejectedActIRegionManifest;
+const plannedManifests = new WeakSet<PlannedActIRegionManifest>();
+
+export function ownsActIRegionManifest(manifest: ActIRegionManifest): manifest is PlannedActIRegionManifest {
+  return manifest.status === 'planned' && plannedManifests.has(manifest);
+}
 
 function reject(stage: RejectedActIRegionManifest['stage'], reason: string,
   objectId?: string): RejectedActIRegionManifest {
@@ -71,6 +77,8 @@ export function planActIRegionManifest(sites: ActIRegionSiteCandidate, level: nu
   const population = planRegionOptionalBosses(sites, roads, context, field, events);
   if (population.status !== 'planned') return reject('population', population.reason);
 
-  return Object.freeze({ status: 'planned', sites, roads, context, dungeons: Object.freeze(dungeons),
+  const manifest: PlannedActIRegionManifest = Object.freeze({ status: 'planned', level, sites, roads, context, dungeons: Object.freeze(dungeons),
     story, field, events, population });
+  plannedManifests.add(manifest);
+  return manifest;
 }
