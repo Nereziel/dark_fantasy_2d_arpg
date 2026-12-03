@@ -127,6 +127,11 @@ test('renders on a narrow touch-size viewport without horizontal overflow',async
   await expect(page.locator('#map')).toHaveAttribute('data-generation',beforeResize!);
   await info.attach('narrow-viewport',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
   await info.attach('narrow-metrics',{body:await page.locator('#metrics').innerText(),contentType:'text/plain'});
+  await page.getByLabel('Map view').selectOption('isometric');
+  await expect(page.locator('#map')).toHaveAttribute('data-projection','isometric');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(extent.viewport+1);
+  await page.locator('#map').click();
+  await expect(page.locator('#point')).toContainText('walkingElevation:');
   expect(errors).toEqual([]);
 });
 

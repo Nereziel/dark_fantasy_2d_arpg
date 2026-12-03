@@ -7,6 +7,7 @@ import type {QuestLedger} from '../quests/questDialogue';
 import {FIRST_QUEST_ID} from '../quests/firstQuest';
 import {questKillCredits} from './questPopulation';
 import type {ActIRegionSiteCandidate} from './actIRegionSites';
+import {ownsActIRegionManifest,type ActIRegionManifest} from './actIRegionManifest';
 import type {RegionTradeRoadPlan} from './regionTradeRoads';
 import type {ContextPoiPlan} from './regionContextPois';
 import type {RegionFieldObjectPlan} from './regionFieldObjects';
@@ -58,6 +59,10 @@ const contains=(p:Readonly<Point>,policy:RegionPopulationPolicy)=>{
     p.y-ACTOR_RADIUS>=f.y&&p.y+ACTOR_RADIUS<=f.y+f.height;
 };
 const chunk=(p:Readonly<Point>):ChunkId=>'wilderness/'+Math.floor(p.x/CHUNK_SIZE)+'/'+Math.floor(p.y/CHUNK_SIZE);
+function validateInstance(level:number,sessionId:string):void{
+  if(!/^[A-Za-z0-9_-]{1,40}$/.test(sessionId)||!Number.isSafeInteger(level)||level<1||level>100)
+    throw new RangeError('Invalid regional population instance or level');
+}
 
 /** Own one existing lifecycle instance for this proposed world instance.
  * The caller must invoke refresh before rendering a new viewport/teleport.
@@ -91,11 +96,21 @@ export class RegionPopulationSession {
 
   static create(c:ActIRegionSiteCandidate,roads:RegionTradeRoadPlan,context:ContextPoiPlan,
     field:RegionFieldObjectPlan,events:RegionWorldEventPlan,level:number,sessionId:string):RegionPopulationSessionResult{
-    if(!/^[A-Za-z0-9_-]{1,40}$/.test(sessionId)||!Number.isSafeInteger(level)||level<1||level>100)
-      throw new RangeError('Invalid regional population instance or level');
+    validateInstance(level,sessionId);
     const p=planRegionOptionalBosses(c,roads,context,field,events);
     if(p.status!=='planned')return p;
     if(c.status!=='accepted')return Object.freeze({status:'rejected',reason:'detached-plan'});
+    return this.fromPlan(c,p,level,sessionId);
+  }
+
+  static fromManifest(manifest:ActIRegionManifest,sessionId:string):RegionPopulationSessionResult{
+    if(!ownsActIRegionManifest(manifest))return Object.freeze({status:'rejected',reason:'detached-plan'});
+    validateInstance(manifest.level,sessionId);
+    return this.fromPlan(manifest.sites,manifest.population,manifest.level,sessionId);
+  }
+
+  private static fromPlan(c:Extract<ActIRegionSiteCandidate,{status:'accepted'}>,p:Planned,level:number,
+    sessionId:string):RegionPopulationSessionResult{
     const obstacles=Object.freeze([...c.terrain.surface.barriers,
       ...c.sitePlan.sites.flatMap(s=>s.settlementPads?.buildings.map(b=>b.obstacle)??[])].map(o=>Object.freeze({...o}))),
       nav=createZoneNavigation(c.bounds,obstacles),policies=new Map<string,RegionPopulationPolicy>();

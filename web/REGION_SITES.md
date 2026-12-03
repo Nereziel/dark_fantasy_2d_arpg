@@ -202,3 +202,9 @@ The candidate map takes its extent, biome samples, roads, story locations and bo
 ### WG7g — long-distance travel on the regional road graph
 
 The travel planner tests an exact direct segment first. For longer obstructed trips, it can connect both endpoints to nearby trade road nodes and use the owning graph's length metric and stable tie order. Each returned segment passes swept collision on the actual terrain and settlement obstacles. Off-road trips can use the existing area navigation search.
+
+### WG7h — candidate session bootstrap
+
+The candidate session initializes encounters, map discovery, elevation projection and travel routing from one composed Act I manifest. Encounter initialization reuses the already validated population plan with the manifest's level. The initial map observation uses the proposed camp and the caller's reveal radius.
+
+The explicit candidate sweep runs `tests/unit/Issue208ActIRegionSweep.test.ts` with `ACT_I_CANDIDATE_SWEEP_COUNT=250` and start offsets 0, 250, 500 and 750 in `ACT_I_CANDIDATE_SWEEP_START`. Each shard reports failed seeds and their manifest stages. Acceptance requires every shard to pass.
