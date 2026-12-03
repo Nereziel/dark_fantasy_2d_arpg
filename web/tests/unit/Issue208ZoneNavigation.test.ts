@@ -70,4 +70,31 @@ describe('#208 independent region/dungeon navigation',()=>{
     expect(nav.bounds).toEqual({width:800,height:560});
     expect(Object.isFrozen(nav.bounds)).toBe(true);
   });
+  it('limits immutable regional collision queries to nearby obstacles',()=>{
+    let remoteReads=0;
+    const remote=new Proxy(Object.freeze({id:'remote',x:6000,y:3000,width:20,height:30}),{
+      get(target,key,receiver){
+        if(key==='x')remoteReads++;
+        return Reflect.get(target,key,receiver);
+      }
+    });
+    const obstacles=Object.freeze([remote,...Array.from({length:64},(_,i)=>
+      Object.freeze({id:'distant-'+i,x:4000+i*30,y:3100,width:10,height:20})),
+      Object.freeze({id:'thin-corner',x:399,y:399,width:2,height:2})]);
+    const indexed=createZoneNavigation(large,obstacles),linear=createZoneNavigation(large,[...obstacles]);
+    const start={x:295,y:295},end={x:505,y:505},outside={x:399,y:396};
+    const sight=linear.hasLineOfSight(start,end);
+    remoteReads=0;
+    expect(indexed.canOccupy(outside,3)).toBe(true);
+    expect(indexed.movementSegmentClear(start,end,obstacles,3)).toBe(false);
+    expect(indexed.hasLineOfSight(start,end)).toBe(sight);
+    expect(remoteReads).toBe(0);
+    expect(indexed.findMovementPath(start,end,3)).toEqual(linear.findMovementPath(start,end,3));
+    const mutable:Obstacle[]=[];
+    const dynamic=createZoneNavigation(large,mutable);
+    expect(dynamic.canOccupy(end)).toBe(true);
+    mutable.push({id:'new',x:end.x,y:end.y,width:10,height:10});
+    expect(dynamic.canOccupy(end)).toBe(false);
+    expect(indexed.canOccupy(end,3,mutable)).toBe(false);
+  });
 });
