@@ -28,8 +28,6 @@ export function eventSpawnPositions(seed:number,layout:Readonly<WorldLayout>,
   // The anchor itself must not be inside the camp approach even if its
   // enemies can stand farther out. Shared by anchor selection and runtime.
   if(distance(feature.position,CAMP)<=CAMP_RADIUS+70)return [];
-  const rotated=worldEventHash(seed ^ 0xa31eab2f,feature.id)%OFFSETS.length;
-  const preferred=Array.from({length:OFFSETS.length},(_,i)=>OFFSETS[(rotated+i)%OFFSETS.length]!);
   const safe=(p:Point):boolean=>
     canOccupy(p,ACTOR_RADIUS,layout.obstacles)
     && distance(p,CAMP)>CAMP_RADIUS+100
@@ -38,10 +36,18 @@ export function eventSpawnPositions(seed:number,layout:Readonly<WorldLayout>,
     && !all.some(f=>f.mandatory&&distance(p,f.position)<=f.radius+20)
     && findPath(feature.position,p,ACTOR_RADIUS,layout.obstacles).length>0
     && findPath(layout.camp,p,ACTOR_RADIUS,layout.obstacles).length>0;
+  return selectEventSpawnPair(seed,feature.id,feature.position,safe);
+}
+
+/** Same deterministic finite preference order for legacy and region
+ * candidates; caller provides the owning geometry safety predicate. */
+export function selectEventSpawnPair(seed:number,id:string,center:Readonly<Point>,safe:(p:Point)=>boolean):Point[]{
+  const rotated=worldEventHash(seed ^ 0xa31eab2f,id)%OFFSETS.length;
+  const preferred=Array.from({length:OFFSETS.length},(_,i)=>OFFSETS[(rotated+i)%OFFSETS.length]!);
   const points:Point[]=[];
   // Match the old successful selection and stop immediately after two spawns.
   for(const offset of preferred){
-    const p={x:feature.position.x+offset.x,y:feature.position.y+offset.y};
+    const p={x:center.x+offset.x,y:center.y+offset.y};
     if(!safe(p))continue;
     points.push(p);
     if(points.length>1&&distance(points[0]!,p)>=ACTOR_RADIUS*2)return [points[0]!,p];
@@ -49,8 +55,8 @@ export function eventSpawnPositions(seed:number,layout:Readonly<WorldLayout>,
   // Only failed legacy placements pay the bounded extra search cost.
   for(let i=0;i<24;i++){
     const theta=(i+rotated)*Math.PI/12;
-    const p={x:feature.position.x+Math.round(72*Math.cos(theta)),
-      y:feature.position.y+Math.round(72*Math.sin(theta))};
+    const p={x:center.x+Math.round(72*Math.cos(theta)),
+      y:center.y+Math.round(72*Math.sin(theta))};
     if(safe(p)&&!points.some(q=>q.x===p.x&&q.y===p.y))points.push(p);
   }
   for(let i=0;i<points.length;i++)
