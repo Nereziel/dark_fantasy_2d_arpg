@@ -190,3 +190,7 @@ The projection samples the owning ground or bridge patch and applies the existin
 ### WG7d — elevated region development preview
 
 The development preview can show the accepted terrain from the isometric camera. The worker projects the owning terrain and bridge cells, and the canvas paints them in ground-depth order with the selected layer's colors. Clicking the view inspects the frontmost surface through the elevation-aware picker. The top-down view carries the road, site and navigation overlays.
+
+### WG7e — map road clipping index
+
+World map and minimap road projection indexes the cells each view can paint. Each road segment checks nearby cells before exact clipping. The projection preserves edge contact and segment order, and clips world map roads to discovered cells.
