@@ -127,6 +127,6 @@ describe('#208 WG6i regional encounter frame',()=>{
     const third=launch().active[0]!;
     expect(s.restore(s.snapshot())).toBe(true);
     expect(frame(.25).bolts).toEqual({active:[],ended:[]});
-    expect(launch().active[0]?.id).not.toBe(third.id);
+    expect(launch().active[0]!.id).toBeGreaterThan(third.id);
   },30000);
 });

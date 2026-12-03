@@ -18,7 +18,8 @@ import {validatedPopulationUnits} from './populationSnapshot';
 import type {PopulationActivation} from './populationLifecycle';
 import {stepRegionPopulationMember,REGION_COMBAT_MAX_DELTA,type RegionCombatExecution,
   type RegionMemberCombatResult} from './regionPopulationCombat';
-import {resolveRegionMemberAttack,type RegionAttackResolution} from './regionMemberImpacts';
+import {advanceRegionBolt,resolveRegionMemberAttack,type RegionAttackResolution,type RegionBolt,
+  type RegionBoltAdvance} from './regionMemberImpacts';
 import {worldEventReward,projectWorldEventCandidate,type WorldEventId,type WorldEventReward,
   type WorldEventStatus} from './worldEvents';
 import {ACTOR_RADIUS,createZoneNavigation,type Obstacle,type ZoneBounds} from './navigation';
@@ -79,6 +80,11 @@ export interface RegionEncounterFrameInput {
   readonly morrowQuestActive:boolean;
   readonly deltaSeconds:number;
 }
+interface ActiveRegionBolt {
+  readonly id:number;
+  readonly bolt:RegionBolt;
+}
+type EndedRegionBolt=Readonly<Omit<Extract<RegionBoltAdvance,{status:'ended'}>,'status'>&{id:number}>;
 export interface RegionEncounterFrame {
   readonly activation:ReturnType<RegionPopulationSession['refresh']>;
   readonly activeEventId:WorldEventId|null;
@@ -86,8 +92,12 @@ export interface RegionEncounterFrame {
   readonly ordinary:readonly {readonly id:string;readonly result:RegionMemberCombatResult}[];
   readonly bosses:readonly {readonly id:MiniBossId;readonly result:ReturnType<RegionEncounterSession['stepBoss']>}[];
   readonly events:readonly {readonly id:string;readonly result:RegionMemberCombatResult}[];
-  /** Canonical member attack witnesses; no effects applied or bolts stored. */
+  /** Canonical member attack witnesses before any player effects. */
   readonly memberAttacks:readonly RegionAttackResolution[];
+  readonly bolts:{
+    readonly active:readonly ActiveRegionBolt[];
+    readonly ended:readonly EndedRegionBolt[];
+  };
 }
 const FRAME=Object.freeze({x:1100,y:700});
 const plain=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&
@@ -137,6 +147,8 @@ export class RegionEncounterSession {
   private activeEvent:WorldEventId|null=null;
   private eventLocal=false;
   private target:EnemyBehaviorActor|null=null;
+  private activeBolts:readonly ActiveRegionBolt[]=[];
+  private nextBoltId=1;
   private constructor(private readonly population:RegionPopulationSession,private readonly level:number,
     bounds:ZoneBounds,private readonly obstacles:readonly Obstacle[],
     private readonly bosses:Map<MiniBossId,BossRecord>,private readonly events:Map<WorldEventId,EventRecord>){
@@ -276,7 +288,22 @@ export class RegionEncounterSession {
       memberAttacks.push(resolveRegionMemberAttack(eventGate,row.result,target,this.level));
     return Object.freeze({activation,activeEventId:special.activeEventId,eventLocal:special.eventLocal,
       ordinary:Object.freeze(ordinary),bosses:Object.freeze(bosses),events:Object.freeze(events),
-      memberAttacks:Object.freeze(memberAttacks)});
+      memberAttacks:Object.freeze(memberAttacks),bolts:this.stepBolts(memberAttacks,target,input.deltaSeconds)});
+  }
+  private stepBolts(attacks:readonly RegionAttackResolution[],target:EnemyBehaviorActor|null,
+    dt:number):RegionEncounterFrame['bolts']{
+    const active:ActiveRegionBolt[]=[],ended:EndedRegionBolt[]=[];
+    for(const {id,bolt} of this.activeBolts){
+      const step=advanceRegionBolt(bolt,target,dt,(from,to,radius)=>
+        this.nav.movementSegmentClear(from,to,this.obstacles,radius));
+      if(step.status==='flight')active.push(Object.freeze({id,bolt:step.bolt}));
+      else ended.push(Object.freeze({id,reason:step.reason,hit:step.hit}));
+    }
+    // A launch completes at this frame boundary. Only existing bolts consume dt.
+    for(const attack of attacks)if(attack.status==='bolt')
+      active.push(Object.freeze({id:this.nextBoltId++,bolt:attack.bolt}));
+    this.activeBolts=Object.freeze(active);
+    return Object.freeze({active:this.activeBolts,ended:Object.freeze(ended)});
   }
   private bossInput(b:BossRecord,dt:number,health=b.actor.health){
     return {deltaSeconds:dt,health,maxHealth:b.actor.maxHealth,alive:health>0,
@@ -462,6 +489,8 @@ export class RegionEncounterSession {
       if(e.status==='completed')this.completedEvents.add(id);
     }
     this.activeEvent=owner;this.activeBosses.clear();this.eventLocal=false;this.target=null;
+    // In-flight bolts are transient. Keep IDs monotonic for this session.
+    this.activeBolts=[];
     return true;
   }
   private eventMember(id:string):{record:EventRecord;unit:EnemyUnit;policy:RegionPopulationPolicy}|undefined{
