@@ -166,3 +166,7 @@ Check all special records first: exact canonical identities and counts; actor le
 The candidate encounter session owns each ordinary or event member bolt from launch until impact, blockage, timeout or target loss. Existing bolts advance once over the frame's elapsed time using the owning region's swept collision geometry. New bolts enter at the frame boundary and begin moving on the next step. The frame reports stable session-local projectile IDs, active positions and one terminal result per removed bolt. The hit result remains a request for future damage resolution.
 
 Bolts are transient. A successful encounter snapshot restore drops in-flight bolts and preserves the session's ID counter.
+
+### WG7a — projected ground chunk index
+
+The ground layer indexes chunk bounds in projected coordinates when the area changes. The camera's retention envelope selects candidate bins and the existing prefetch and retention checks decide which chunk textures to load or evict. Chunk ordering and inclusive edge contact follow the existing ground planner. Wide camera envelopes can use the full scan. This index serves the renderer's texture residency only.
