@@ -174,3 +174,7 @@ The ground layer indexes chunk bounds in projected coordinates when the area cha
 ### WG7b — navigation obstacle index
 
 Zone navigation indexes immutable obstacle rectangles at construction. Occupancy and swept movement query the bins touched by the actor's expanded bounds, then run the existing collision predicates. Mutable or call-specific obstacle lists use the direct scan. The path search uses the same grid and route ordering.
+
+### WG7c — isometric surface projection and picking
+
+The projection samples the owning ground or bridge patch and applies the existing 2:1 transform. Picking intersects the same elevation field along the inverse viewing ray, splitting the ray at terrain cell boundaries. A frontmost intersection carries its original world point, deck identity and blocked flag. Camera bounds include the range of terrain and deck elevations.
