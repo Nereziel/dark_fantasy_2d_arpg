@@ -170,3 +170,7 @@ Bolts are transient. A successful encounter snapshot restore drops in-flight bol
 ### WG7a — projected ground chunk index
 
 The ground layer indexes chunk bounds in projected coordinates when the area changes. The camera's retention envelope selects candidate bins and the existing prefetch and retention checks decide which chunk textures to load or evict. Chunk ordering and inclusive edge contact follow the existing ground planner. Wide camera envelopes can use the full scan. This index serves the renderer's texture residency only.
+
+### WG7b — navigation obstacle index
+
+Zone navigation indexes immutable obstacle rectangles at construction. Occupancy and swept movement query the bins touched by the actor's expanded bounds, then run the existing collision predicates. Mutable or call-specific obstacle lists use the direct scan. The path search uses the same grid and route ordering.
