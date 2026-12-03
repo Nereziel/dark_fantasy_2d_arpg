@@ -6,6 +6,7 @@ import {planRegionContextPois} from '../../src/game/world/regionContextPois';
 import {planRegionFieldObjects} from '../../src/game/world/regionFieldObjects';
 import {planRegionWorldEvents} from '../../src/game/world/regionWorldEvents';
 import {createRegionEncounterSession} from '../../src/game/world/regionEncounterSession';
+import {ENEMY_DEFINITIONS} from '../../src/game/enemies/enemies';
 
 function fixture(){
   const c=buildActIRegionSiteCandidate(2246822507,{cellSize:20,bedCellSize:20,settlementMode:'native-pads'});
@@ -68,6 +69,24 @@ describe('#208 WG6i regional encounter frame',()=>{
     expect(frame(m.approach,hero(m.approach)).bosses.map(x=>x.id)).not.toContain(m.id);
     expect(frame(m.approach,hero(m.approach),true).bosses.map(x=>x.id)).toContain(m.id);
     expect(frame(m.approach,null,true).bosses).toEqual([]);
+  },30000);
+  it('projects one canonical member attack from a completed frame windup without applying player damage',()=>{
+    const {population,encounters:s}=session(),g=population.plan.starter,t=hero(g.anchor);
+    const u=population.allUnits().find(x=>x.actor.id===g.members[0]!.id)!;
+    expect(u.actor.type).toBe('wraith');
+    population.refresh(near(g.anchor));
+    expect(population.canEngage(u.actor.id,t)).toBe(true);
+    const def=ENEMY_DEFINITIONS.wraith;
+    u.intent={pattern:def.attack,x:t.x,y:t.y,radius:def.dangerRadius,remaining:.1,total:def.windup};
+    const before=structuredClone(t),f=s.stepFrame({activation:near(g.anchor),target:t,morrowQuestActive:false,deltaSeconds:.25});
+    expect(f.ordinary.find(x=>x.id===u.actor.id)?.result.status).toBe('attack-ready');
+    expect(f.memberAttacks).toContainEqual(expect.objectContaining({status:'bolt',
+      bolt:expect.objectContaining({hit:{sourceId:u.actor.id,targetId:t.id,type:'shadow',base:def.baseDamage+6},
+        target:{x:t.x,y:t.y}})}));
+    expect(t).toEqual(before);
+    expect(u.intent).toBeNull();
+    const next=s.stepFrame({activation:near(g.anchor),target:t,morrowQuestActive:false,deltaSeconds:.25});
+    expect(next.memberAttacks.some(a=>a.status==='bolt'&&a.bolt.hit.sourceId===u.actor.id)).toBe(false);
   },30000);
   it('replays identical frame inputs on identical initial states without duplicating actors',()=>{
     const a=session(),b=session(),g=a.population.plan.starter;

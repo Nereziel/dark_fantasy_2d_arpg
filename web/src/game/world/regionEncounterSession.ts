@@ -18,6 +18,7 @@ import {validatedPopulationUnits} from './populationSnapshot';
 import type {PopulationActivation} from './populationLifecycle';
 import {stepRegionPopulationMember,REGION_COMBAT_MAX_DELTA,type RegionCombatExecution,
   type RegionMemberCombatResult} from './regionPopulationCombat';
+import {resolveRegionMemberAttack,type RegionAttackResolution} from './regionMemberImpacts';
 import {worldEventReward,projectWorldEventCandidate,type WorldEventId,type WorldEventReward,
   type WorldEventStatus} from './worldEvents';
 import {ACTOR_RADIUS,createZoneNavigation,type Obstacle,type ZoneBounds} from './navigation';
@@ -85,6 +86,8 @@ export interface RegionEncounterFrame {
   readonly ordinary:readonly {readonly id:string;readonly result:RegionMemberCombatResult}[];
   readonly bosses:readonly {readonly id:MiniBossId;readonly result:ReturnType<RegionEncounterSession['stepBoss']>}[];
   readonly events:readonly {readonly id:string;readonly result:RegionMemberCombatResult}[];
+  /** Canonical member attack witnesses; no effects applied or bolts stored. */
+  readonly memberAttacks:readonly RegionAttackResolution[];
 }
 const FRAME=Object.freeze({x:1100,y:700});
 const plain=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v)&&
@@ -265,8 +268,15 @@ export class RegionEncounterSession {
       this.population,id,target,input.deltaSeconds)}));
     const bosses=[...special.activeBossIds].sort().map(id=>Object.freeze({id,result:this.stepBoss(id,input.deltaSeconds)}));
     const events=eventIds.map(id=>Object.freeze({id,result:this.stepEventMember(id,input.deltaSeconds)}));
+    const memberAttacks:RegionAttackResolution[]=[];
+    for(const row of ordinary)if(row.result.status==='attack-ready')
+      memberAttacks.push(resolveRegionMemberAttack(this.population,row.result,target,this.level));
+    const eventGate=this.eventExecution();
+    for(const row of events)if(row.result.status==='attack-ready')
+      memberAttacks.push(resolveRegionMemberAttack(eventGate,row.result,target,this.level));
     return Object.freeze({activation,activeEventId:special.activeEventId,eventLocal:special.eventLocal,
-      ordinary:Object.freeze(ordinary),bosses:Object.freeze(bosses),events:Object.freeze(events)});
+      ordinary:Object.freeze(ordinary),bosses:Object.freeze(bosses),events:Object.freeze(events),
+      memberAttacks:Object.freeze(memberAttacks)});
   }
   private bossInput(b:BossRecord,dt:number,health=b.actor.health){
     return {deltaSeconds:dt,health,maxHealth:b.actor.maxHealth,alive:health>0,
