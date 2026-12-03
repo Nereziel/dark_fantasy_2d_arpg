@@ -96,4 +96,37 @@ describe('#208 WG6i regional encounter frame',()=>{
       expect(a.encounters.snapshot()).toEqual(b.encounters.snapshot());
     }
   },30000);
+  it('advances a launched bolt once on subsequent frames and clears transient bolts only after a valid restore',()=>{
+    const {population,encounters:s}=session(),g=population.plan.starter,t=hero(g.anchor);
+    const wraith=population.allUnits().find(u=>u.actor.id===g.members[0]!.id)!;
+    const frame=(deltaSeconds:number,target:ReturnType<typeof hero>|null=t)=>
+      s.stepFrame({activation:near(g.anchor),target,morrowQuestActive:false,deltaSeconds});
+    const launch=()=>{
+      const def=ENEMY_DEFINITIONS.wraith;
+      wraith.intent={pattern:def.attack,x:t.x,y:t.y,radius:def.dangerRadius,remaining:.01,total:def.windup};
+      return frame(.02).bolts;
+    };
+    const first=launch();
+    expect(first.active).toHaveLength(1);
+    expect(first.ended).toEqual([]);
+    const id=first.active[0]!.id, original=first.active[0]!.bolt;
+    expect(s.restore({...s.snapshot(),version:0})).toBe(false);
+    const flight=frame(.02).bolts;
+    expect(flight.active[0]?.id).toBe(id);
+    expect(flight.active[0]!.bolt.remaining).toBeCloseTo(original.remaining-.02);
+    const hit=frame(.25).bolts;
+    expect(hit.active).toEqual([]);
+    expect(hit.ended).toEqual([{id,reason:'hit',hit:original.hit}]);
+    expect(frame(.25).bolts.ended).toEqual([]);
+    expect(t.health).toBe(100);
+
+    const second=launch().active[0]!;
+    expect(second.id).not.toBe(id);
+    const cancelled=frame(.02,null).bolts;
+    expect(cancelled).toEqual({active:[],ended:[{id:second.id,reason:'target-unavailable',hit:null}]});
+    const third=launch().active[0]!;
+    expect(s.restore(s.snapshot())).toBe(true);
+    expect(frame(.25).bolts).toEqual({active:[],ended:[]});
+    expect(launch().active[0]!.id).toBeGreaterThan(third.id);
+  },30000);
 });

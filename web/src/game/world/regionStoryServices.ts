@@ -5,7 +5,7 @@ import {ACT_I_EVENT_CONTRACTS,type ActIEventContract,type ActIStoryQuestId} from
 import {VILLAGE_QUESTS} from '../quests/villageQuests';
 import {WARDEN_ID} from '../quests/firstQuest';
 import {CAMP} from './generator';
-import {ACT_I_REGION_SITE_SPECS,type ActIRegionSiteCandidate} from './actIRegionSites';
+import {ACT_I_REGION_SITE_SPECS,actIRegionSiteDisplacementLimit,type ActIRegionSiteCandidate} from './actIRegionSites';
 import {type RegionDungeonLinkPlan} from './regionDungeonLinks';
 import {dungeonInteriorSeed} from './actIDungeonEntrances';
 import {validateProceduralDungeon} from './proceduralDungeon';
@@ -85,7 +85,7 @@ export function planRegionStoryServices(c:ActIRegionSiteCandidate,links:RegionDu
     const x=a.sampleId%cols*40,y=Math.floor(a.sampleId/cols)*40,
       requested={x:spec.anchor.x*bounds.width,y:spec.anchor.y*bounds.height};
     if(p.x!==x+Math.min(40,bounds.width-x)/2||p.y!==y+Math.min(40,bounds.height-y)/2||
-      !same(a.requestedPoint,requested)||a.displacement!==dist(p,requested)||a.displacement>spec.maxDisplacement||
+      !same(a.requestedPoint,requested)||a.displacement!==dist(p,requested)||a.displacement>actIRegionSiteDisplacementLimit(c,spec)||
       f.x!==p.x-spec.halfWidth||f.y!==p.y-spec.halfHeight||f.width!==2*spec.halfWidth||f.height!==2*spec.halfHeight||
       f.x<0||f.y<0||f.x+f.width>bounds.width||f.y+f.height>bounds.height)return reject('detached-site-plan',a.id);
     byId.set(a.id,a);

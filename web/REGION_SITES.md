@@ -160,3 +160,17 @@ Check all special records first: exact canonical identities and counts; actor le
 ### WG6j — canonical member impact and swept bolt witnesses (candidate only)
 
 `RegionEncounterSession.stepFrame` now also projects `memberAttacks` for ordinary and local event `attack-ready` results. Re-read active actor identity, actual owning territory/access, canonical attack pattern and radius, and existing family action catalogue. Preserve the locked aim; use existing base damage scaling, elite multiplier, damage type and optional status metadata, including legacy leap poison. Direct impact is only a geometric hit witness, not actual hero damage or status application. A bolt launch captures detached start/aim/target identity, canonical hit metadata and certified territory. `advanceRegionBolt` is a pure bounded step (560 units/s, 2.5 s lifetime, collision radius 3), with exact swept collision and final splash/territory/clearance test; cancellation on absent/dead/foreign target. No implicit retarget, HP changes, RNG, shield/block/dodge resolution, status delivery, active projectile collection, projectile IDs, replay/persistence or boss-effect integration. The future authoritative coordinator must own each bolt exactly once, maintain required pins, cancel at zone/sanctuary transitions and use the actual damage/status pipeline. Existing GameSimulation is untouched. Regressions cover direct hit/miss, catalogue identity and status metadata, bolt movement, thin obstacle, expiry, sanctuary, and one frame-generated bolt.
+
+### WG6k — transient member bolts in the encounter frame
+
+The candidate encounter session owns each ordinary or event member bolt from launch until impact, blockage, timeout or target loss. Existing bolts advance once over the frame's elapsed time using the owning region's swept collision geometry. New bolts enter at the frame boundary and begin moving on the next step. The frame reports stable session-local projectile IDs, active positions and one terminal result per removed bolt. The hit result remains a request for future damage resolution.
+
+Bolts are transient. A successful encounter snapshot restore drops in-flight bolts and preserves the session's ID counter.
+
+### WG6l — composed Act I region manifest
+
+`planActIRegionManifest` assembles an accepted site candidate, trade roads, optional landmarks, all three dungeon links and interiors, story services, field interactions, events and population. Each stage uses the owning geography and the existing IDs. A required failure returns its stage and reason as a rejection. Optional omissions stay in their planners' evidence.
+
+### WG6m — bounded settlement search
+
+The explicit `settlementSearch: 'bounded-wider'` option can recover a terrain attempt whose missing placements are all settlements. It tests the existing 1280-unit limit for settlements with the selected terrain and pad rules. The first successful recovery is held until the authored attempts finish, so a valid authored placement takes precedence. The chosen attempt records the missing settlements from its authored search, and the dungeon, story and population audits apply that attempt's displacement policy.

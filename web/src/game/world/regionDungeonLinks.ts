@@ -1,7 +1,7 @@
 // MIT — #208 WG5e: bind accepted region reservations to validated interior
 // candidates. This manifest is not a transition authorization or live install.
 import type { Point } from '../core/types';
-import { ACT_I_REGION_SITE_SPECS,type ActIRegionSiteCandidate } from './actIRegionSites';
+import { ACT_I_REGION_SITE_SPECS,actIRegionSiteDisplacementLimit,type ActIRegionSiteCandidate } from './actIRegionSites';
 import { ACT_I_DUNGEON_IDS,buildActIDungeonInteriorCandidate,dungeonInteriorSeed,
   type ActIDungeonId,type ActIDungeonEntrance } from './actIDungeonEntrances';
 import { REGION_GENERATOR_VERSION } from './macroGeography';
@@ -69,7 +69,7 @@ export function planActIRegionDungeonLinks(c:ActIRegionSiteCandidate):RegionDung
     const requested={x:spec.anchor.x*bounds.width,y:spec.anchor.y*bounds.height};
     if(p.x!==x+Math.min(SAMPLE,bounds.width-x)/2||p.y!==y+Math.min(SAMPLE,bounds.height-y)/2||
       !same(a.requestedPoint,requested)||a.displacement!==Math.hypot(p.x-requested.x,p.y-requested.y)||
-      a.displacement>spec.maxDisplacement||f.x!==p.x-spec.halfWidth||f.y!==p.y-spec.halfHeight||
+      a.displacement>actIRegionSiteDisplacementLimit(c,spec)||f.x!==p.x-spec.halfWidth||f.y!==p.y-spec.halfHeight||
       f.width!==2*spec.halfWidth||f.height!==2*spec.halfHeight||
       f.x<0||f.y<0||f.x+f.width>bounds.width||f.y+f.height>bounds.height)
       return reject('detached-site-plan');
