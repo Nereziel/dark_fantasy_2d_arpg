@@ -3,6 +3,7 @@
 import {ACT_I_DUNGEON_IDS,buildActIDungeonInterior,dungeonInteriorSeed,type ActIDungeonId} from './actIDungeonEntrances';
 import {buildCryptWorld,CRYPT_RUNTIME_BOSS_POSITIONS} from './dungeonRuntime';
 import type {WorldLayout} from './generator';
+import {validateProceduralDungeon,type ProceduralDungeonResult} from './proceduralDungeon';
 import {ACTOR_RADIUS,createZoneNavigation,type ZoneBounds} from './navigation';
 import {createCryptPack,type EnemyUnit} from '../enemies/enemies';
 import {validatedPopulationUnits} from './populationSnapshot';
@@ -25,17 +26,33 @@ export function planDungeonPopulation(seed:number,id:ActIDungeonId,level:number)
   if(!Number.isSafeInteger(level)||level<1||level>100)throw new RangeError('Invalid dungeon population level');
   const crypt=id==='crypt'?buildCryptWorld(seed):null;
   const interior=crypt?.dungeon??buildActIDungeonInterior(seed,id);
-  const navigation=createZoneNavigation(interior);
+  return populationOnInterior(seed,id,level,interior,crypt?.layout);
+}
+
+/** Candidate-only entry point: use the supplied geometry, never regenerate
+ * a legacy interior or accept a mismatched semantic seed/profile. */
+export function planCandidateDungeonPopulation(seed:number,id:ActIDungeonId,level:number,
+  interior:ProceduralDungeonResult):DungeonPopulationPlan{
+  const interiorSeed=dungeonInteriorSeed(seed,id);
+  if(!Number.isSafeInteger(level)||level<1||level>100)throw new RangeError('Invalid dungeon population level');
+  if(interior.seed!==interiorSeed||(interior.profile??'crypt')!==id||!validateProceduralDungeon(interior).valid)
+    throw new RangeError('Invalid candidate dungeon population geometry');
+  return populationOnInterior(seed,id,level,interior);
+}
+
+function populationOnInterior(seed:number,id:ActIDungeonId,level:number,
+  interior:ProceduralDungeonResult,cryptLayout?:WorldLayout):DungeonPopulationPlan{
+  const interiorSeed=dungeonInteriorSeed(seed,id),navigation=createZoneNavigation(interior);
   const combat=interior.encounterSpawns.find(s=>s.kind==='combat');
   const elite=interior.encounterSpawns.find(s=>s.kind==='elite');
   const event=interior.rooms.find(r=>r.type==='event');
   if(!combat||!elite||!event)throw new RangeError('Incomplete dungeon encounter geometry');
-  const layout:WorldLayout=crypt?.layout??{
+  const layout:WorldLayout=cryptLayout??{
     seed,camp:{...interior.playerSpawn},obstacles:interior.obstacles.map(o=>({...o})),
     encounterPositions:[combat.position,elite.position,event.center].map(p=>({...p}))
   };
   // The story boss still uses the existing Hollow King arena contract.
-  const bossPositions=(crypt?CRYPT_RUNTIME_BOSS_POSITIONS:
+  const bossPositions=(id==='crypt'?CRYPT_RUNTIME_BOSS_POSITIONS:
     [interior.bossSpawn,...interior.bossGuardSpawns]).map(p=>({...p}));
   if(layout.encounterPositions.length!==3||bossPositions.length!==3)throw new RangeError('Incomplete dungeon roster');
   const guards=id==='crypt'?createCryptPack(0,level,layout.encounterPositions)
