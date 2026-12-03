@@ -14,6 +14,52 @@ export const OBSTACLES: readonly Obstacle[] = [
 export interface ZoneBounds { readonly width: number; readonly height: number }
 const MAX_NAVIGATION_CELLS = 100_000;
 const MAX_ZONE_AXIS = 20_000;
+const OBSTACLE_BIN_SIZE = 160;
+const MIN_INDEXED_OBSTACLES = 32;
+
+function createObstacleIndex(bounds: ZoneBounds, obstacles: readonly Obstacle[]) {
+  if (obstacles.length < MIN_INDEXED_OBSTACLES || !Object.isFrozen(obstacles)) return undefined;
+  const columns = Math.ceil(bounds.width / OBSTACLE_BIN_SIZE);
+  const rows = Math.ceil(bounds.height / OBSTACLE_BIN_SIZE);
+  const bins: Obstacle[][] = [];
+  const broad: Obstacle[] = [];
+  for (const wall of obstacles) {
+    if (!wall || !Object.isFrozen(wall) || !['x', 'y', 'width', 'height'].every(key =>
+      Number.isFinite(Object.getOwnPropertyDescriptor(wall, key)?.value)) ||
+      wall.width < 0 || wall.height < 0 ||
+      !Number.isFinite(wall.x + wall.width) || !Number.isFinite(wall.y + wall.height)) return undefined;
+
+    const firstX = Math.max(0, Math.floor(wall.x / OBSTACLE_BIN_SIZE));
+    const firstY = Math.max(0, Math.floor(wall.y / OBSTACLE_BIN_SIZE));
+    const lastX = Math.min(columns - 1, Math.floor((wall.x + wall.width) / OBSTACLE_BIN_SIZE));
+    const lastY = Math.min(rows - 1, Math.floor((wall.y + wall.height) / OBSTACLE_BIN_SIZE));
+    if (firstX > lastX || firstY > lastY) continue;
+    if ((lastX - firstX + 1) * (lastY - firstY + 1) > columns + rows) {
+      broad.push(wall);
+      continue;
+    }
+    for (let y = firstY; y <= lastY; y++) {
+      for (let x = firstX; x <= lastX; x++) {
+        (bins[y * columns + x] ??= []).push(wall);
+      }
+    }
+  }
+  return (left: number, top: number, right: number, bottom: number,
+    intersects: (wall: Obstacle) => boolean): boolean => {
+    const firstX = Math.min(columns - 1, Math.max(0, Math.floor(left / OBSTACLE_BIN_SIZE)));
+    const firstY = Math.min(rows - 1, Math.max(0, Math.floor(top / OBSTACLE_BIN_SIZE)));
+    const lastX = Math.min(columns - 1, Math.floor(right / OBSTACLE_BIN_SIZE));
+    const lastY = Math.min(rows - 1, Math.floor(bottom / OBSTACLE_BIN_SIZE));
+    if ((lastX - firstX + 1) * (lastY - firstY + 1) >= obstacles.length) return obstacles.some(intersects);
+    if (broad.some(intersects)) return true;
+    for (let y = firstY; y <= lastY; y++) {
+      for (let x = firstX; x <= lastX; x++) {
+        if (bins[y * columns + x]?.some(intersects)) return true;
+      }
+    }
+    return false;
+  };
+}
 
 /** The original navigation algorithms scoped to one area, without changing
  * the existing legacy wrappers. Independent region and dungeon instances
@@ -33,15 +79,21 @@ export function createZoneNavigation(dimensions: ZoneBounds,
   const COLS = Math.ceil(width / CELL);
   const ROWS = Math.ceil(height / CELL);
   const KEY = (x: number, y: number): number => y * COLS + x;
+  const indexedObstacles = createObstacleIndex(bounds, defaultObstacles);
 
   function canOccupy(point: Point, radius = ACTOR_RADIUS, obstacles: readonly Obstacle[] = defaultObstacles): boolean {
     if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
     if (point.x < radius || point.y < radius
         || point.x > width - radius || point.y > height - radius) return false;
-    return !obstacles.some(wall => point.x + radius > wall.x
+    const intersects = (wall: Obstacle): boolean => point.x + radius > wall.x
       && point.x - radius < wall.x + wall.width
       && point.y + radius > wall.y
-      && point.y - radius < wall.y + wall.height);
+      && point.y - radius < wall.y + wall.height;
+    if (indexedObstacles && obstacles === defaultObstacles && Number.isFinite(radius) && radius >= 0) {
+      return !indexedObstacles(point.x - radius, point.y - radius,
+        point.x + radius, point.y + radius, intersects);
+    }
+    return !obstacles.some(intersects);
   }
 
   /** Collision-aware sliding, stepped so fast moves cannot tunnel through walls. */
@@ -191,7 +243,7 @@ export function createZoneNavigation(dimensions: ZoneBounds,
   function movementSegmentClear(from:Point,to:Point,obstacles:readonly Obstacle[],radius=ACTOR_RADIUS):boolean{
     if(!canOccupy(from,radius,obstacles)||!canOccupy(to,radius,obstacles))return false;
     const start=[from.x,from.y],delta=[to.x-from.x,to.y-from.y];
-    for(const wall of obstacles){
+    const intersects=(wall:Obstacle):boolean=>{
       const lower=[wall.x-radius,wall.y-radius];
       const upper=[wall.x+wall.width+radius,wall.y+wall.height+radius];
       let enter=0,exit=1;
@@ -206,9 +258,13 @@ export function createZoneNavigation(dimensions: ZoneBounds,
           if(enter>=exit)break;
         }
       }
-      if(enter<exit)return false;
+      return enter<exit;
+    };
+    if(indexedObstacles&&obstacles===defaultObstacles&&Number.isFinite(radius)&&radius>=0){
+      return !indexedObstacles(Math.min(from.x,to.x)-radius,Math.min(from.y,to.y)-radius,
+        Math.max(from.x,to.x)+radius,Math.max(from.y,to.y)+radius,intersects);
     }
-    return true;
+    return !obstacles.some(intersects);
   }
 
   /** Runtime route: the generation grid is deliberately unchanged. Validate every

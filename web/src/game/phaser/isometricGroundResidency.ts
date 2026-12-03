@@ -6,6 +6,7 @@ export const GROUND_PREFETCH_MARGIN = 96;
 export const GROUND_RETENTION_MARGIN = 224;
 
 type GroundExtent = { readonly id: string; readonly projected: Readonly<IsometricRect> };
+const GROUND_BIN_SIZE = 512;
 
 function validate(view: Readonly<IsometricRect>): void {
   if (![view.x, view.y, view.width, view.height].every(Number.isFinite)
@@ -45,4 +46,61 @@ export function planGroundResidency<T extends GroundExtent>(chunks: readonly T[]
     } else if (near(chunk.projected, view, GROUND_PREFETCH_MARGIN)) load.push(chunk);
   }
   return { load, unload: [...resident].filter(id => !keep.has(id)) };
+}
+
+function binRange(rect: Readonly<IsometricRect>, margin = 0) {
+  const firstX = Math.floor((rect.x - margin) / GROUND_BIN_SIZE);
+  const lastX = Math.floor((rect.x + rect.width + margin) / GROUND_BIN_SIZE);
+  const firstY = Math.floor((rect.y - margin) / GROUND_BIN_SIZE);
+  const lastY = Math.floor((rect.y + rect.height + margin) / GROUND_BIN_SIZE);
+  if (![firstX, lastX, firstY, lastY].every(Number.isSafeInteger) ||
+      lastX < firstX || lastY < firstY) return null;
+  const count = (lastX - firstX + 1) * (lastY - firstY + 1);
+  return { firstX, lastX, firstY, lastY, count };
+}
+
+/** Rebuild with the ground plan. The inclusive retention envelope supplies
+ * candidates for both bands. The existing exact test decides residency.
+ */
+export function createGroundResidencyIndex<T extends GroundExtent>(chunks: readonly T[]) {
+  const bins = new Map<string, number[]>();
+  const ranges = chunks.map(chunk => binRange(chunk.projected));
+  const canIndex = ranges.every(range => range !== null && range.count <= 64);
+  if (canIndex) {
+    for (const [index, bounds] of ranges.entries()) {
+      const range = bounds!;
+      for (let y = range.firstY; y <= range.lastY; y++) {
+        for (let x = range.firstX; x <= range.lastX; x++) {
+          const key = x + ',' + y;
+          const bin = bins.get(key);
+          if (bin) bin.push(index);
+          else bins.set(key, [index]);
+        }
+      }
+    }
+  }
+  let cachedKey = '';
+  let cachedChunks: T[] = [];
+  return {
+    size: chunks.length,
+    plan(resident: ReadonlySet<string>, view: Readonly<IsometricRect>) {
+      validate(view);
+      const range = binRange(view, GROUND_RETENTION_MARGIN);
+      if (!canIndex || !range || range.count >= chunks.length) {
+        return planGroundResidency(chunks, resident, view);
+      }
+      const key = [range.firstX, range.lastX, range.firstY, range.lastY].join(',');
+      if (key !== cachedKey) {
+        const candidates = new Set<number>();
+        for (let y = range.firstY; y <= range.lastY; y++) {
+          for (let x = range.firstX; x <= range.lastX; x++) {
+            for (const index of bins.get(x + ',' + y) ?? []) candidates.add(index);
+          }
+        }
+        cachedChunks = [...candidates].sort((a, b) => a - b).map(index => chunks[index]!);
+        cachedKey = key;
+      }
+      return planGroundResidency(cachedChunks, resident, view);
+    }
+  };
 }

@@ -63,6 +63,27 @@ test('renders the accepted real worker result, switches layers without a retry a
   await info.attach('desktop-metrics',{body:await page.locator('#metrics').innerText(),contentType:'text/plain'});
 });
 
+test('switches to the elevated isometric view and inspects the owning surface',async({page})=>{
+  await page.goto(preview);
+  await waitAccepted(page);
+  const firstGeneration=await generation(page);
+  await page.getByLabel('Map view').selectOption('isometric',{timeout:3000});
+  const map=page.locator('#map');
+  await expect(map).toHaveAttribute('data-projection','isometric');
+  const stats=await canvasStats(page);
+  expect(stats.opaque).toBeGreaterThan(0);
+  expect(stats.opaque).toBeLessThan(stats.width*stats.height);
+  await selectLayer(page,'collision');
+  await expect(map).toHaveAttribute('data-projection','isometric');
+  await map.click();
+  await expect(page.locator('#point')).toContainText('walkingElevation:');
+  await map.click({position:{x:4,y:4}});
+  await expect(page.locator('#point')).toHaveText('Outside owning surface.');
+  await page.getByLabel('Map view').selectOption('flat');
+  await expect(map).toHaveAttribute('data-projection','flat');
+  expect(await generation(page)).toBe(firstGeneration);
+});
+
 test('rejects exhausted exact anchors, clears the canvas and restarts without stale worker state',async({page},info)=>{
   const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(preview);await waitAccepted(page);
@@ -106,6 +127,11 @@ test('renders on a narrow touch-size viewport without horizontal overflow',async
   await expect(page.locator('#map')).toHaveAttribute('data-generation',beforeResize!);
   await info.attach('narrow-viewport',{body:await page.screenshot({fullPage:true}),contentType:'image/png'});
   await info.attach('narrow-metrics',{body:await page.locator('#metrics').innerText(),contentType:'text/plain'});
+  await page.getByLabel('Map view').selectOption('isometric');
+  await expect(page.locator('#map')).toHaveAttribute('data-projection','isometric');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(extent.viewport+1);
+  await page.locator('#map').click();
+  await expect(page.locator('#point')).toContainText('walkingElevation:');
   expect(errors).toEqual([]);
 });
 

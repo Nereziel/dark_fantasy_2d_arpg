@@ -174,3 +174,37 @@ Bolts are transient. A successful encounter snapshot restore drops in-flight bol
 ### WG6m — bounded settlement search
 
 The explicit `settlementSearch: 'bounded-wider'` option can recover a terrain attempt whose missing placements are all settlements. It tests the existing 1280-unit limit for settlements with the selected terrain and pad rules. The first successful recovery is held until the authored attempts finish, so a valid authored placement takes precedence. The chosen attempt records the missing settlements from its authored search, and the dungeon, story and population audits apply that attempt's displacement policy.
+
+### WG7a — projected ground chunk index
+
+The ground layer indexes chunk bounds in projected coordinates when the area changes. The camera's retention envelope selects candidate bins and the existing prefetch and retention checks decide which chunk textures to load or evict. Chunk ordering and inclusive edge contact follow the existing ground planner. Wide camera envelopes can use the full scan. This index serves the renderer's texture residency only.
+
+### WG7b — navigation obstacle index
+
+Zone navigation indexes immutable obstacle rectangles at construction. Occupancy and swept movement query the bins touched by the actor's expanded bounds, then run the existing collision predicates. Mutable or call-specific obstacle lists use the direct scan. The path search uses the same grid and route ordering.
+
+### WG7c — isometric surface projection and picking
+
+The projection samples the owning ground or bridge patch and applies the existing 2:1 transform. Picking intersects the same elevation field along the inverse viewing ray, splitting the ray at terrain cell boundaries. A frontmost intersection carries its original world point, deck identity and blocked flag. Camera bounds include the range of terrain and deck elevations.
+
+### WG7d — elevated region development preview
+
+The development preview can show the accepted terrain from the isometric camera. The worker projects the owning terrain and bridge cells, and the canvas paints them in ground-depth order with the selected layer's colors. Clicking the view inspects the frontmost surface through the elevation-aware picker. The top-down view carries the road, site and navigation overlays.
+
+### WG7e — map road clipping index
+
+World map and minimap road projection indexes the cells each view can paint. Each road segment checks nearby cells before exact clipping. The projection preserves edge contact and segment order, and clips world map roads to discovered cells.
+
+### WG7f — map and fog from the Act I manifest
+
+The candidate map takes its extent, biome samples, roads, story locations and both waypoints from the same regional manifest. The world map clips terrain and roads to discovered cells. The minimap paints the local viewport while discovery still governs its markers. The map and terrain preview share the region biome colors.
+
+### WG7g — long-distance travel on the regional road graph
+
+The travel planner tests an exact direct segment first. For longer obstructed trips, it can connect both endpoints to nearby trade road nodes and use the owning graph's length metric and stable tie order. Each returned segment passes swept collision on the actual terrain and settlement obstacles. Off-road trips can use the existing area navigation search.
+
+### WG7h — candidate session bootstrap
+
+The candidate session initializes encounters, map discovery, elevation projection and travel routing from one composed Act I manifest. Encounter initialization reuses the already validated population plan with the manifest's level. The initial map observation uses the proposed camp and the caller's reveal radius.
+
+The explicit candidate sweep runs `tests/unit/Issue208ActIRegionSweep.test.ts` with `ACT_I_CANDIDATE_SWEEP_COUNT=250` and start offsets 0, 250, 500 and 750 in `ACT_I_CANDIDATE_SWEEP_START`. Each shard reports failed seeds and their manifest stages. Acceptance requires every shard to pass.

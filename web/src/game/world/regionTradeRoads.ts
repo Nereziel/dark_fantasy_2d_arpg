@@ -140,6 +140,30 @@ function recoverPath(graph:readonly Neighbor[][],start:number,goal:number,parent
   return {nodeIds,edges,length:edges.reduce((n,e)=>n+e.length,0),cost:edges.reduce((n,e)=>n+e.cost,0)};
 }
 
+/** Reuse the road graph's length metric and stable tie order for travel. */
+export function createTradeRoadPathfinder(plan:PlannedRegionTradeRoads){
+  const nodes=[...plan.nodes,...(plan.secondary?.nodes??[])].sort((a,b)=>a.id-b.id);
+  const index=new Map(nodes.map((node,id)=>[node.id,id]));
+  const graph:Neighbor[][]=nodes.map(()=>[]);
+  for(const edge of [...plan.edges,...(plan.secondary?.edges??[])]){
+    const from=index.get(edge.from),to=index.get(edge.to);
+    if(from===undefined||to===undefined)throw Error('Missing regional route endpoint');
+    graph[from]!.push({id:to,edge});
+    graph[to]!.push({id:from,edge});
+  }
+  return (startId:number,targetIds:readonly number[])=>{
+    const start=index.get(startId);
+    if(start===undefined)return [];
+    const targets=targetIds.map(id=>index.get(id)).filter(id=>id!==undefined);
+    if(!targets.length)return [];
+    const {parent}=shortestPaths(graph,start,targets,'length');
+    return targets.flatMap(target=>{
+      const path=recoverPath(graph,start,target,parent);
+      return path?[{id:nodes[target]!.id,length:path.length,points:path.nodeIds.map(id=>nodes[id]!.point)}]:[];
+    });
+  };
+}
+
 /** Exact axis-aligned swept actor footprint, including virtual road policy
  * exclusions. These exclusions are NOT installed as gameplay obstacles.
  * Protect off-road site reservations and the four non-lane quadrants

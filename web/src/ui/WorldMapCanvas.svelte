@@ -2,8 +2,8 @@
   import { onMount } from 'svelte';
   import { _ as t } from 'svelte-i18n';
   import { navigationArrow } from '../game/ui/questTracking';
-  import { mapCellPainted, type MapProjection, type MapMarkerKind } from '../game/world/mapDiscovery';
-  import type { TerrainId } from '../game/world/wildernessTerrain';
+  import { mapCellPainted, type MapProjection, type MapMarkerKind, type MapTerrainId } from '../game/world/mapDiscovery';
+  import { REGION_BIOME_COLORS } from '../game/world/regionBiomePalette';
 
   let { projection, compact = false, onPan, onZoom }: {
     projection: MapProjection;
@@ -24,7 +24,7 @@
   let direction = $derived(navigationArrow(projection.viewport,projection.markers.find(m=>m.kind==='player')?.position??null,projection.navigationRoute?.find(p=>p.x<projection.viewport.x||p.y<projection.viewport.y||p.x>=projection.viewport.x+projection.viewport.width||p.y>=projection.viewport.y+projection.viewport.height)??null));
   let clipId = $derived(compact ? 'ar-discovered-mini' : 'ar-discovered-world');
 
-  function terrainColor(id?: TerrainId): string {
+  function terrainColor(id?: MapTerrainId): string {
     switch (id) {
       case 'town_clearing': return '#65766a';
       case 'dark_grass': return '#40574b';
@@ -32,6 +32,13 @@
       case 'corrupted_soil': return '#60424b';
       case 'broken_stone': return '#64666b';
       case 'dirt_road': return '#6c5946';
+      case 'dry-scrub':
+      case 'meadow':
+      case 'woodland':
+      case 'deep-forest':
+      case 'wetland':
+      case 'highland':
+      case 'water-reservation': return 'rgb(' + REGION_BIOME_COLORS[id].join(',') + ')';
       default: return '#35463e';
     }
   }

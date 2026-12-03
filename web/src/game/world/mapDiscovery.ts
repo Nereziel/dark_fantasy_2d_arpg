@@ -5,7 +5,8 @@
  */
 import type { Point } from '../core/types';
 import type { WildernessFeature } from './wildernessFeatures';
-import type { WildernessTerrainResult, TerrainId } from './wildernessTerrain';
+import type { TerrainId } from './wildernessTerrain';
+import type { RegionBiome } from './regionBiomes';
 import { CAMP } from './generator';
 import { WORLD_HEIGHT, WORLD_WIDTH, createZoneNavigation, type ZoneBounds } from './navigation';
 
@@ -24,7 +25,7 @@ const MAX_WAYPOINTS = 64;
 const MAX_QUEST_HINTS = 128;
 const WORLD_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/;
 const FEATURE_ID = /^(?:act1\.[a-z][a-z0-9_]{0,63}|wild\.(?:poi|treasure|event|encounter)\.[1-9][0-9]{0,3})$/;
-const WAYPOINT_ID = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){1,3}$/;
+const WAYPOINT_ID = /^(?:shrine\.soul-shrine|[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*){1,3})$/;
 const HINT_ID = /^[a-z][a-z0-9_.:-]{0,63}$/;
 const TRANSLATION_KEY = /^[a-z][a-zA-Z0-9_.]{0,95}$/;
 const FOG_ID = /^fog\/(0|[1-9][0-9]*)\/(0|[1-9][0-9]*)$/;
@@ -104,7 +105,13 @@ export interface MapFogCell extends MapViewport {
   readonly id: FogCellId;
   readonly visibility: FogVisibility;
   /** World map: discovered terrain only. Local minimap: all viewport terrain. */
-  readonly terrainId?: TerrainId;
+  readonly terrainId?: MapTerrainId;
+}
+
+export type MapTerrainId = TerrainId | RegionBiome;
+export interface MapTerrainInput {
+  readonly tiles: readonly (Readonly<MapViewport> & { readonly terrainId: MapTerrainId })[];
+  readonly roads: readonly { readonly id: string; readonly width: number; readonly points: readonly Readonly<Point>[] }[];
 }
 
 export interface MapMarker {
@@ -756,9 +763,40 @@ function clipRoadSegment(a: Readonly<Point>, b: Readonly<Point>,
 export function mapCellPainted(mode:MapProjection['mode'],cell:MapFogCell):boolean{
   return mode==='minimap'||cell.visibility==='discovered';
 }
+
+function indexPaintedCells(cells: readonly MapFogCell[]) {
+  const index = new Map<string, number>();
+  for (const [order, cell] of cells.entries()) {
+    const column = cell.x / MAP_CELL_SIZE, row = cell.y / MAP_CELL_SIZE;
+    if (!Number.isSafeInteger(column) || !Number.isSafeInteger(row) ||
+      !(cell.width > 0 && cell.width <= MAP_CELL_SIZE && cell.height > 0 && cell.height <= MAP_CELL_SIZE)) return undefined;
+    const key = column + '/' + row;
+    if (index.has(key)) return undefined;
+    index.set(key, order);
+  }
+  return (left: number, top: number, right: number, bottom: number): readonly MapFogCell[] => {
+    // Closed clipping retains roads on the shared edges of painted cells.
+    const firstColumn = Math.ceil(left / MAP_CELL_SIZE) - 1;
+    const firstRow = Math.ceil(top / MAP_CELL_SIZE) - 1;
+    const lastColumn = Math.floor(right / MAP_CELL_SIZE);
+    const lastRow = Math.floor(bottom / MAP_CELL_SIZE);
+    if (![firstColumn, firstRow, lastColumn, lastRow].every(Number.isSafeInteger) ||
+      (lastColumn - firstColumn + 1) * (lastRow - firstRow + 1) >= cells.length) return cells;
+
+    const nearby: number[] = [];
+    for (let row = firstRow; row <= lastRow; row++) {
+      for (let column = firstColumn; column <= lastColumn; column++) {
+        const order = index.get(column + '/' + row);
+        if (order !== undefined) nearby.push(order);
+      }
+    }
+    return nearby.sort((a, b) => a - b).map(order => cells[order]!);
+  };
+}
+
 /** Geometry is clipped to painted cells without changing discovery or save data. */
 export function projectVisibleTerrain(
-  projection: Readonly<MapProjection>, terrain: Readonly<WildernessTerrainResult>
+  projection: Readonly<MapProjection>, terrain: MapTerrainInput
 ): MapProjection {
   const visible = projection.cells.filter(cell => mapCellPainted(projection.mode,cell));
   if (!visible.length) return Object.freeze({
@@ -771,17 +809,18 @@ export function projectVisibleTerrain(
     if (!tile || tile.width !== cell.width || tile.height !== cell.height) return cell;
     return Object.freeze({ ...cell, terrainId: tile.terrainId });
   });
+  const paintedCells = indexPaintedCells(visible);
   const roads: MapVisibleRoad[] = [];
   for (const road of terrain.roads) {
     if (!Array.isArray(road.points) || road.points.length > 4096
       || !Number.isFinite(road.width) || road.width <= 0) continue;
     for (let i = 1; i < road.points.length; i++) {
       const start = road.points[i - 1]!, end = road.points[i]!;
-      for (const cell of visible) {
-        if (Math.max(start.x, end.x) < cell.x
-          || Math.min(start.x, end.x) > cell.x + cell.width
-          || Math.max(start.y, end.y) < cell.y
-          || Math.min(start.y, end.y) > cell.y + cell.height) continue;
+      const left = Math.min(start.x, end.x), right = Math.max(start.x, end.x);
+      const top = Math.min(start.y, end.y), bottom = Math.max(start.y, end.y);
+      for (const cell of paintedCells?.(left, top, right, bottom) ?? visible) {
+        if (right < cell.x || left > cell.x + cell.width ||
+          bottom < cell.y || top > cell.y + cell.height) continue;
         const clipped = clipRoadSegment(start, end, cell);
         if (!clipped) continue;
         roads.push(Object.freeze({
