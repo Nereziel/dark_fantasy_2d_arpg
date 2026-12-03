@@ -196,6 +196,14 @@ function makeFeature(spec: FeatureSpec, position: Point): WildernessFeature {
   };
 }
 
+/** Candidate projection of the canonical metadata, not a placement or event
+ * authorization. Callers must validate the supplied resolved geometry. */
+export function mandatoryWildernessFeatureAt(id:MandatoryFeatureId,position:Point):WildernessFeature {
+  const spec=id===CRYPT.id?CRYPT:SPECS.find(s=>s.id===id);
+  if(!spec||!point(position))throw new RangeError('Invalid mandatory feature projection');
+  return makeFeature(spec,position);
+}
+
 /** Valid for an actor to reach; features do not place new obstacles. */
 function validPosition(
   position: Point, radius: number, layout: Readonly<WorldLayout>,
