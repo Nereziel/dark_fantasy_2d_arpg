@@ -1,6 +1,6 @@
 // GPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { groundCameraEnvelope, planGroundResidency } from '../../src/game/phaser/isometricGroundResidency';
+import { createGroundResidencyIndex, groundCameraEnvelope, planGroundResidency } from '../../src/game/phaser/isometricGroundResidency';
 import { planTerrainChunks } from '../../src/game/phaser/isometricTerrain';
 
 const chunks = planTerrainChunks({ width: 2200, height: 1400, tiles: [], roads: [] }, { x: 1400, y: 100 });
@@ -54,5 +54,27 @@ describe('D5.1 camera-driven ground residency', () => {
   it('rejects invalid viewport data rather than silently evicting visible chunks', () => {
     expect(() => groundCameraEnvelope({ ...view, width: 0 }, { x: 0, y: 0 })).toThrow(RangeError);
     expect(() => planGroundResidency(chunks, new Set(), { ...view, x: NaN })).toThrow(RangeError);
+  });
+  it('matches ordered camera residency on a large index with negative bins and boundary contact', () => {
+    const region = planTerrainChunks({ width: 7200, height: 3840, tiles: [], roads: [] }, { x: 0, y: 0 }).reverse();
+    const index = createGroundResidencyIndex(region);
+    let resident = new Set(['obsolete-chunk']);
+    const views = [
+      { x: -3300, y: 1550, width: 600, height: 400 },
+      { x: -1560, y: 2500, width: 800, height: 540 },
+      { x: 3600, y: 2200, width: 1600, height: 900 },
+      groundCameraEnvelope({ x: -3300, y: 1550, width: 600, height: 400 }, { x: 6000, y: 5000 }),
+      { x: 524000, y: 524000, width: 800, height: 540 }
+    ];
+    for (const viewport of views) {
+      const expected = planGroundResidency(region, resident, viewport);
+      expect(index.plan(resident, viewport)).toEqual(expected);
+      resident = new Set([...resident, ...ids(expected.load)].filter(id => !expected.unload.includes(id)));
+    }
+
+    const boundary = { id: 'boundary', projected: { x: -640, y: -50, width: 128, height: 100 } };
+    const edge = createGroundResidencyIndex([...region, boundary]);
+    expect(ids(edge.plan(new Set(), { x: -416, y: 0, width: 20, height: 20 }).load)).toContain(boundary.id);
+    expect(() => edge.plan(new Set(), { ...view, width: NaN })).toThrow(RangeError);
   });
 });
