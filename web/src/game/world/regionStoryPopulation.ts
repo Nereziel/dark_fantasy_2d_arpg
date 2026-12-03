@@ -53,6 +53,8 @@ export type RegionStoryPopulationPlan=
   | {readonly status:'rejected';readonly reason:Rejection}
   | {readonly status:'planned';readonly seed:number;readonly terrainSeed:number;
       readonly ordinaryGroups:readonly RegionOrdinaryGroup[];readonly ordinaryShortfall:number;
+      readonly density:Extract<RegionOrdinaryPopulationPlan,{status:'planned'}>['density'];
+      readonly corruptionSources:Extract<RegionOrdinaryPopulationPlan,{status:'planned'}>['corruptionSources'];
       readonly starter:RegionStarterEncounter;readonly hunt:RegionHuntEncounter;
       readonly morrow:RegionMorrowEncounter;readonly manifest:PopulationRoster};
 const reject=(reason:Rejection):RegionStoryPopulationPlan=>Object.freeze({status:'rejected',reason});
@@ -154,5 +156,6 @@ export function planRegionStoryPopulation(c:ActIRegionSiteCandidate,roads:Region
   if(new Set(all.map(m=>m.id)).size!==all.length||all.some((m,i)=>all.slice(i+1).some(n=>dist(m.spawn,n.spawn)<REGION_POPULATION_MEMBER_GAP)))
     return reject('encounter-separation');
   return Object.freeze({status:'planned',seed:c.worldSeed,terrainSeed:c.terrainSeed,ordinaryGroups,
-    ordinaryShortfall:ordinary.shortfall+1,starter,hunt,morrow,manifest});
+    ordinaryShortfall:ordinary.shortfall+1,density:ordinary.density,corruptionSources:ordinary.corruptionSources,
+    starter,hunt,morrow,manifest});
 }
