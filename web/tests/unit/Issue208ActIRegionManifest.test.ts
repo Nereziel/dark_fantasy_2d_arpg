@@ -36,4 +36,23 @@ describe('#208 composed Act I region', () => {
     });
     expect(() => planActIRegionManifest(candidate, 0)).toThrow(RangeError);
   }, 30000);
+
+  it('recovers a required settlement within the existing tolerance cap and validates the whole manifest', () => {
+    const root = 397355436;
+    const recovered = buildActIRegionSiteCandidate(root, { ...options, settlementSearch: 'bounded-wider' });
+    if (recovered.status !== 'accepted') throw Error(recovered.reason);
+    const attempt = recovered.attempts[recovered.selectedAttempt]!;
+    expect(attempt.widerSettlements).toEqual({ authoredMissing: ['north-village'] });
+    expect(recovered.worldSeed).toBe(root);
+    expect(recovered.sitePlan.sites.find(s => s.id === 'north-village')?.displacement).toBeGreaterThan(960);
+    expect(recovered.sitePlan.sites.find(s => s.id === 'north-village')?.displacement).toBeLessThanOrEqual(1280);
+    expect(planActIRegionManifest(recovered, 3)).toMatchObject({ status: 'planned' });
+  }, 30000);
+
+  it('keeps already successful authored site placement when the wider search is allowed', () => {
+    const root = 2445500225;
+    const baseline = buildActIRegionSiteCandidate(root, options);
+    expect(baseline.status).toBe('accepted');
+    expect(buildActIRegionSiteCandidate(root, { ...options, settlementSearch: 'bounded-wider' })).toEqual(baseline);
+  }, 30000);
 });
