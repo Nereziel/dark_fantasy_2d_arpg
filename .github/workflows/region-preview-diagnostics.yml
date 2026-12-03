@@ -1,0 +1,33 @@
+name: Region encounter frame diagnostics
+
+on:
+  push:
+    branches: [feat/wg6h-region-encounter-frame-diagnostics]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: region-encounter-frame-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm run check
+      - run: npm run test -- tests/unit/Issue208RegionPreviewGeometry.test.ts tests/unit/Issue208RegionBiomes.test.ts tests/unit/Issue208RegionSuitability.test.ts tests/unit/Issue208RegionCorruption.test.ts tests/unit/Issue208RegionSiteReservations.test.ts tests/unit/Issue208RegionSettlementPads.test.ts tests/unit/Issue208RegionSettlementGrading.test.ts tests/unit/Issue208RegionSettlementEcology.test.ts tests/unit/Issue208RegionTradeRoads.test.ts tests/unit/Issue208RegionTradeRoadQuality.test.ts tests/unit/Issue208RegionSecondaryTrails.test.ts tests/unit/Issue208RegionContextPois.test.ts tests/unit/Issue208RegionDungeonRockContext.test.ts tests/unit/Issue208RegionGraveyardContext.test.ts tests/unit/Issue208RegionDungeonModuleProfiles.test.ts tests/unit/Issue208RegionDungeonLinks.test.ts tests/unit/Issue208RegionDungeonContent.test.ts tests/unit/Issue208RegionStoryServices.test.ts tests/unit/Issue208RegionFieldObjects.test.ts tests/unit/Issue208RegionWorldEvents.test.ts tests/unit/Issue208RegionPopulationDensity.test.ts tests/unit/Issue208RegionOrdinaryPopulation.test.ts tests/unit/Issue208RegionStoryPopulation.test.ts tests/unit/Issue208RegionOptionalBosses.test.ts tests/unit/Issue208RegionPopulationSession.test.ts tests/unit/Issue208RegionPopulationCombat.test.ts tests/unit/Issue208RegionSpecialEncounters.test.ts tests/unit/Issue208RegionEncounterSnapshot.test.ts tests/unit/Issue208RegionEncounterFrame.test.ts tests/unit/RegionEncounterSnapshotDiagnosticPilot.test.ts tests/unit/Agent32MiniBossRules.test.ts tests/unit/Issue128MiniBossEventProjection.test.ts tests/unit/Issue210MiniBossWarnings.test.ts tests/unit/WaveGMiniBossRuntime.test.ts tests/unit/Issue207PopulationLifecycle.test.ts tests/unit/Issue207PopulationRestore.test.ts tests/unit/Issue207PopulationCombat.test.ts tests/unit/Issue207EnemyHome.test.ts tests/unit/Issue207PopulationViewport.test.ts tests/unit/Issue208EventSpawnReachability.test.ts tests/unit/Prompt37WorldEvents.test.ts tests/unit/Agent22TownManifest.test.ts tests/unit/Agent25ActIQuestChain.test.ts tests/unit/Agent27WildernessFeatures.test.ts tests/unit/Issue208VillagePopulation.test.ts tests/unit/Issue208VillageQuests.test.ts tests/unit/Issue208VillageQuestRuntime.test.ts tests/unit/Prompt36Waypoints.test.ts tests/unit/WaveDTownRuntime.test.ts tests/unit/Agent30ProceduralDungeon.test.ts tests/unit/Agent31CryptTheme.test.ts tests/unit/Issue208DungeonEntrances.test.ts tests/unit/Issue208OptionalDungeonRuntime.test.ts tests/unit/Issue208DungeonPopulationBounds.test.ts tests/unit/Issue208DungeonDecorations.test.ts tests/unit/Issue208DungeonHazards.test.ts tests/unit/Issue208DungeonEncounters.test.ts tests/unit/Issue208OptionalDungeonVisit.test.ts tests/unit/WaveFDungeonRuntime.test.ts
+      - run: npm run build
+      - run: node tests/region-preview-production.mjs
