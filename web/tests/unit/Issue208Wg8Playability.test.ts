@@ -3,7 +3,9 @@
 import { expect, it } from 'vitest';
 import { GameSimulation } from '../../src/game/core/GameSimulation';
 import type { GameSnapshot, Point } from '../../src/game/core/types';
-import { buildWg8Wilderness } from '../../src/game/world/wg8Wilderness';
+import { buildWg8Wilderness, installWg8Wilderness } from '../../src/game/world/wg8Wilderness';
+import { refineActIRegionRouteCoverage } from '../../src/game/world/actIRegionManifest';
+import type { RegionOrdinaryGroup } from '../../src/game/world/regionOrdinaryPopulation';
 import { createWorldRecord, readWorldRecord } from '../../src/persistence/WorldProgressRepository';
 import { RegionPopulationSession } from '../../src/game/world/regionPopulationSession';
 import { ACTOR_RADIUS, createZoneNavigation } from '../../src/game/world/navigation';
@@ -12,6 +14,7 @@ import { villageSanctuaries, inVillageSanctuary } from '../../src/game/world/vil
 import { ENEMY_DEFINITIONS } from '../../src/game/enemies/enemies';
 
 const mode=process.env.ACT_I_WG8_PLAYABILITY_MODE;
+const variant=process.env.ACT_I_WG8_PLAYABILITY_VARIANT??'baseline';
 const seed=Number(process.env.ACT_I_WG8_PLAYABILITY_SEED ?? 2246822507);
 const characterId='char-'+'b'.repeat(32);
 const distance=(a:Readonly<Point>,b:Readonly<Point>)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -32,7 +35,46 @@ function segmentGap(p:Readonly<Point>,a:Readonly<Point>,b:Readonly<Point>){
 const point=(p:Readonly<Point>):Point=>({x:Math.round(p.x),y:Math.round(p.y)});
 
 function harness(seed:number,mode:string){
-  const world=buildWg8Wilderness(seed),region=world.regionManifest!;
+  const original=buildWg8Wilderness(seed);
+  let world=original;
+  if(variant==='route-coverage'){
+    const base=original.regionManifest!,pilot=refineActIRegionRouteCoverage(base),p=pilot.manifest.population,
+      evidence=pilot.evidence;
+    const composition=(groups:readonly RegionOrdinaryGroup[])=>groups.map(g=>[
+      g.biome,g.affinity,g.threat,g.members.map(m=>m.type).sort().join(',')
+    ].join('|')).sort();
+    expect(pilot.manifest.sites).toBe(base.sites);
+    expect(pilot.manifest.roads).toBe(base.roads);
+    expect(pilot.manifest.story).toBe(base.story);
+    expect(pilot.manifest.context).toBe(base.context);
+    expect(pilot.manifest.dungeons).toBe(base.dungeons);
+    expect(pilot.manifest.field).toBe(base.field);
+    expect(pilot.manifest.events).toBe(base.events);
+    expect(p.starter).toBe(base.population.starter);
+    expect(p.hunt).toBe(base.population.hunt);
+    expect(p.morrow).toBe(base.population.morrow);
+    expect(p.bosses).toBe(base.population.bosses);
+    expect(p.ordinaryShortfall).toBe(base.population.ordinaryShortfall);
+    expect(composition(p.ordinaryGroups)).toEqual(composition(base.population.ordinaryGroups));
+    expect(evidence.moves.length).toBeLessThanOrEqual(evidence.budget);
+    expect(evidence.coveredAfter).toBeGreaterThanOrEqual(evidence.coveredBefore);
+    expect(evidence.coveredAfter-evidence.coveredBefore).toBe(evidence.moves.reduce((n,m)=>n+m.gain,0));
+    const retained=new Map(p.ordinaryGroups.map(g=>[g.id,g]));
+    const moved=new Set(evidence.moves.map(m=>m.fromId));
+    for(const g of base.population.ordinaryGroups){
+      if(!moved.has(g.id))expect(retained.get(g.id)).toEqual(g);
+    }
+    console.log('WG8_ROUTE_PILOT '+JSON.stringify({seed,status:evidence.status,budget:evidence.budget,
+      samples:evidence.routeSamples,coveredBefore:evidence.coveredBefore,coveredAfter:evidence.coveredAfter,
+      moves:evidence.moves,ordinaryGroups:p.ordinaryGroups.length}));
+    expect(evidence.status).toBe('measured');
+    world=installWg8Wilderness(pilot.manifest);
+    expect(world.terrain).toEqual(original.terrain);
+    expect(world.dungeonEntrances).toEqual(original.dungeonEntrances);
+    // Reproduce the candidate on the reference root; no random global state.
+    if(seed===2246822507)expect(refineActIRegionRouteCoverage(base).evidence).toEqual(evidence);
+  }else expect(variant).toBe('baseline');
+  const region=world.regionManifest!;
   let game=new GameSimulation(seed,()=>world);
   game.command({type:'createCharacter',seed,classId:'PALADIN',characterId});
   expect(game.startFinitePopulation('wg8-pacing')).toBe(true);
@@ -318,11 +360,11 @@ function harness(seed:number,mode:string){
     // Reasons are geometric evidence, not proof of AI failure. The near-road
     // distance is an 80-unit centerline diagnostic, not a balance threshold.
     expect(Object.values(quietTotals).reduce((a,b)=>a+b,0)).toBeCloseTo(quietSeconds);
-    console.log('WG8_QUIET_ROUTE '+JSON.stringify({seed,mode,quietSeconds,quietNearRoad,quietTotals,
+    console.log('WG8_QUIET_ROUTE '+JSON.stringify({seed,mode,variant,quietSeconds,quietNearRoad,quietTotals,
       longest:quietStretches.sort((a,b)=>b.seconds-a.seconds||a.startSeconds-b.startSeconds).slice(0,5)
         .map(q=>({...q,distance:Math.round(q.distance),
           maxLivingLeashGap:q.maxLivingLeashGap===null?null:Math.round(q.maxLivingLeashGap)}))}));
-    console.log('WG8_PLAYABILITY '+JSON.stringify({seed,mode,result,stage,simSeconds:ticks/4,
+    console.log('WG8_PLAYABILITY '+JSON.stringify({seed,mode,variant,result,stage,simSeconds:ticks/4,
       firstAccepted,firstHostileSeconds,firstHostileDistance,terrainSeed:region.sites.terrainSeed,
       attempts:region.sites.attempts.length,selectedAttempt:region.sites.selectedAttempt+1,roster:region.population.manifest.groups.reduce((n,g)=>n+g.members.length,0),
       distance:Math.round(travel),quietTravel:Math.round(quietTravel),quietSeconds,
