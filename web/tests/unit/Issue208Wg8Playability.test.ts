@@ -1,0 +1,266 @@
+// MIT — WG8 playability evidence using the installed production simulation.
+// No actor/quest mutation, teleport, fabricated damage or renderer timing claim.
+import { expect, it } from 'vitest';
+import { GameSimulation } from '../../src/game/core/GameSimulation';
+import type { GameSnapshot, Point } from '../../src/game/core/types';
+import { buildWg8Wilderness } from '../../src/game/world/wg8Wilderness';
+import { createWorldRecord, readWorldRecord } from '../../src/persistence/WorldProgressRepository';
+
+const mode=process.env.ACT_I_WG8_PLAYABILITY_MODE;
+const seed=Number(process.env.ACT_I_WG8_PLAYABILITY_SEED ?? 2246822507);
+const characterId='char-'+'b'.repeat(32);
+const distance=(a:Readonly<Point>,b:Readonly<Point>)=>Math.hypot(a.x-b.x,a.y-b.y);
+const QUARTERS=4800; // 4 samples/s × 1200 simulated seconds = 20 minutes.
+class TimeBudget extends Error {}
+
+function harness(seed:number,mode:string){
+  const world=buildWg8Wilderness(seed),region=world.regionManifest!;
+  let game=new GameSimulation(seed,()=>world);
+  game.command({type:'createCharacter',seed,classId:'PALADIN',characterId});
+  expect(game.startFinitePopulation('wg8-pacing')).toBe(true);
+  const owners=new Map<string,string>();
+  for(const g of region.population.manifest.groups)for(const m of g.members)owners.set(m.id,g.id);
+  const stages:{label:string;seconds:number;distance:number;result:string}[]=[];
+  const dungeonResults:{id:string;gold:number;xpBefore:number;xpAfter:number;levelBefore:number;level:number;claims:string[];loot:number}[]=[];
+  const seenGroups=new Set<string>(),seenEnemies=new Set<string>(),recent=new Map<string,number>();
+  let ticks=0,stage='launch',travel=0,quietTravel=0,quietSeconds=0,quietRun=0,quietRunDistance=0,
+    longestQuiet=0,longestQuietDistance=0,maxGroups5s=0,maxEnemies5s=0,maxWindupGroups=0,
+    firstHostileSeconds:number|null=null,firstHostileDistance:number|null=null,lowestHealth=1,
+    deaths=0,loot=0,pickups=0,damage=0,firstAccepted:number|null=null;
+  let previous=game.snapshot(false);
+  const read=()=>game.snapshot(false);
+  const story=(id:string)=>game.character().questLedger?.quests.find(q=>q.questId===id);
+  const warden=world.campResidents!.find(r=>r.id==='warden_vesna')!;
+  const site=(id:string)=>world.features.find(f=>f.id==='act1.'+id)!.position;
+  function tick(){
+    if(mode==='route'&&ticks>=QUARTERS)throw new TimeBudget('20 simulated minutes reached');
+    // Keep the same 60 Hz simulation inputs as the established WG8 campaign.
+    for(let i=0;i<15;i++)game.advance(1000/60);
+    ticks++;
+    const now=read(),events=game.drainEvents(),time=ticks/4;
+    for(const e of events){
+      if(e.type==='playerDeath')deaths++;
+      if(e.type==='loot')loot++;
+      if(e.type==='pickup')pickups++;
+      if(e.type==='damageResolved'&&e.targetId===now.player.id)damage+=e.damage;
+      // Hostile cues, not all active/resident enemies. Scope group metrics to wilderness.
+      const id=e.type==='enemyWindup'||e.type==='enemyAttack'?e.enemyId:
+        e.type==='projectileLaunch'?e.sourceId:
+        e.type==='damageResolved'&&e.targetId===now.player.id?e.sourceId:null;
+      if(now.zone==='wilderness'&&id&&owners.has(id)){
+        recent.set(id,time);
+        seenEnemies.add(id);seenGroups.add(owners.get(id)!);
+        if(firstHostileSeconds===null){
+          firstHostileSeconds=time;
+          const actor=now.enemies.find(u=>u.actor.id===id)?.actor;
+          if(actor)firstHostileDistance=distance(actor,now.player);
+        }
+      }
+    }
+    for(const [id,t] of recent)if(time-t>=5||now.zone!=='wilderness')recent.delete(id);
+    const windup=now.zone==='wilderness'?now.enemies.filter(u=>u.actor.alive&&u.intent&&owners.has(u.actor.id)):[];
+    const groups=new Set([...recent.keys()].map(id=>owners.get(id)!));
+    for(const u of windup)groups.add(owners.get(u.actor.id)!);
+    maxGroups5s=Math.max(maxGroups5s,groups.size);
+    maxEnemies5s=Math.max(maxEnemies5s,new Set([...recent.keys(),...windup.map(u=>u.actor.id)]).size);
+    maxWindupGroups=Math.max(maxWindupGroups,new Set(windup.map(u=>owners.get(u.actor.id)!)).size);
+    if(now.zone==='wilderness'&&previous.zone==='wilderness'){
+      const d=distance(now.player,previous.player);
+      travel+=d;
+      if(d>.1&&groups.size===0){
+        quietTravel+=d;quietSeconds+=.25;quietRun+=.25;quietRunDistance+=d;
+        longestQuiet=Math.max(longestQuiet,quietRun);
+        longestQuietDistance=Math.max(longestQuietDistance,quietRunDistance);
+      }else{quietRun=0;quietRunDistance=0;}
+    }else{quietRun=0;quietRunDistance=0;}
+    lowestHealth=Math.min(lowestHealth,now.player.health/now.player.maxHealth);
+    previous=now;
+    return now;
+  }
+  function until(label:string,done:(s:GameSnapshot)=>boolean,update?:(s:GameSnapshot)=>void,limit=120){
+    stage=label;
+    const start=ticks,dist=travel;
+    let result='failed';
+    try{
+      for(let q=0;q<limit*4;q++){
+        const s=read();
+        expect(s.player.alive,label).toBe(true);
+        if(done(s)){result='done';return;}
+        update?.(s);
+        tick();
+      }
+      const s=read();
+      expect(s.player.alive,label).toBe(true);
+      if(done(s)){result='done';return;}
+      throw Error(label+' stalled at '+s.player.x+', '+s.player.y);
+    }catch(error){if(error instanceof TimeBudget)result='budget';throw error;}
+    finally{stages.push({label,seconds:(ticks-start)/4,distance:Math.round(travel-dist),result});}
+  }
+  function defend(s:GameSnapshot){
+    const hp=s.player.health/s.player.maxHealth;
+    if(hp<.7&&(s.potions?.charges.healing??0)>0)game.command({type:'usePotion'});
+    if(hp>=.8||(s.paladinCooldowns?.healingLight??0)>0)return false;
+    game.command({type:'paladinAbility',id:'healingLight'});return true;
+  }
+  function walk(label:string,to:Readonly<Point>){
+    let target:string|null=null,issued=false;
+    until(label,s=>distance(s.player,to)<20,s=>{
+      // Respond only to nearby living enemies with an observed windup or recent
+      // attack, not the full unseen manifest roster.
+      const current=s.enemies.find(u=>u.actor.id===target&&u.actor.alive&&distance(u.actor,s.player)<=350);
+      const threat=current??s.enemies.filter(u=>u.actor.alive&&distance(u.actor,s.player)<=300&&
+        (u.intent!==null||recent.has(u.actor.id))).sort((a,b)=>distance(a.actor,s.player)-distance(b.actor,s.player)||
+          a.actor.id.localeCompare(b.actor.id))[0];
+      if(defend(s)){issued=false;return;}
+      if(threat){
+        target=threat.actor.id;issued=false;
+        game.command({type:'attack',targetId:target});return;
+      }
+      target=null;
+      if(!issued||s.status==='ready'){game.command({type:'move',destination:{...to}});issued=true;}
+    },180);
+  }
+  function fight(id:string){
+    expect(read().enemies.some(u=>u.actor.id===id),id).toBe(true);
+    until('fight '+id,s=>s.enemies.some(u=>u.actor.id===id&&!u.actor.alive),s=>{
+      if(!defend(s))game.command({type:'attack',targetId:id});
+    });
+  }
+  function collectOne(){
+    const s=read(),item=s.groundLoot.filter(l=>distance(l,s.player)<150)
+      .sort((a,b)=>distance(a,s.player)-distance(b,s.player))[0];
+    if(!item||!s.inventory.some(v=>v===null))return;
+    game.command({type:'pickup',id:item.id});
+    until('pickup '+item.id,s=>!s.groundLoot.some(l=>l.id===item.id),s=>{defend(s);},15);
+  }
+  function talk(){
+    game.command({type:'interactNpc',npcId:'warden_vesna'});
+    until('approach Vesna',s=>distance(s.player,warden.position)<=warden.interactionRange,undefined,180);
+  }
+  function starter(){
+    talk();game.command({type:'questAccept'});
+    expect(story('ashes_at_gate')?.status).toBe('active');firstAccepted=ticks/4;
+    walk('starter pack',region.population.starter.anchor);
+    for(const m of region.population.starter.members)fight(m.id);
+    collectOne();talk();game.command({type:'questTurnIn'});
+    expect(story('trail_of_black_ash')?.status).toBe('active');
+  }
+  function campaign(){
+    starter();
+    walk('corruption site',site('corruption_site'));
+    expect(story('blighted_pack')?.status).toBe('active');
+    walk('blighted pack',region.population.hunt.anchor);
+    for(const m of region.population.hunt.members)fight(m.id);
+    expect(story('forgotten_graves')?.status).toBe('active');
+    walk('graveyard',site('abandoned_graveyard'));
+    expect(story('morrow_gravebound')?.status).toBe('active');
+    walk('Morrow arena',region.population.morrow.spawn);fight('morrow_gravebound');
+    walk('crypt evidence',site('evidence_lead'));game.command({type:'inspectStoryEvidence'});
+    expect(story('crypt_descent')?.status).toBe('active');
+    const crypt=world.dungeonEntrances!.find(e=>e.id==='crypt')!;
+    walk('crypt entrance',crypt.position);game.command({type:'usePortal'});
+    until('enter crypt',s=>s.zone==='crypt');
+    const roster=read().enemies;
+    expect(roster).toHaveLength(6);
+    for(const u of roster)fight(u.actor.id);
+    expect(story('crypt_lord_fallen')?.status).toBe('completed');
+    game.command({type:'usePortal'});until('return from crypt',s=>s.zone==='wilderness',undefined,180);
+    expect(read().player).toMatchObject(crypt.returnPosition);
+    talk();until('report ready',()=>story('vesnas_report')?.status==='ready');
+    game.command({type:'questTurnIn',questId:'vesnas_report'});
+    expect(story('vesnas_report')).toMatchObject({status:'completed',rewardClaimed:true});
+  }
+  function enter(id:'mine'|'cave'){
+    const entry=world.dungeonEntrances!.find(e=>e.id===id)!;
+    expect(entry,id).toBeDefined();
+    walk('approach '+id,entry.position);game.command({type:'usePortal',dungeonId:id});
+    until('enter '+id,s=>s.zone==='crypt'&&s.dungeonId===id);
+    return entry;
+  }
+  function clear(id:'mine'|'cave',replay=false){
+    const initial=read(),claimsBefore=new Set(initial.optionalDungeonRewardIds??[]),beforeLoot=loot;
+    expect(initial.enemies).toHaveLength(6);
+    for(const u of initial.enemies)fight(u.actor.id);
+    until('clear '+id,s=>s.dungeonCleared);
+    const chest=read().cryptInteractables?.find(p=>p.capability==='lootContainer');
+    if(!replay){
+      expect(chest,id+' treasure').toBeDefined();
+      game.command({type:'interactCrypt',id:chest!.id});
+      until('treasure '+id,s=>(s.optionalDungeonRewardIds??[]).some(k=>k===id+':treasure'));
+      collectOne();
+    }else expect(chest).toBeUndefined();
+    const after=read(),claims=(after.optionalDungeonRewardIds??[]).filter(k=>k.startsWith(id+':'));
+    for(const slot of ['skeleton-1','wolf-2','wraith-3','crypt_lord-4','skeleton-5','wraith-6','clear','treasure'])
+      expect(claims).toContain(id+':'+slot);
+    expect(new Set(claims).size).toBe(claims.length);
+    if(replay){
+      expect(after.gold).toBe(initial.gold);expect(after.xp).toBe(initial.xp);expect(after.level).toBe(initial.level);
+      expect(after.kills).toBe(initial.kills);expect(loot).toBe(beforeLoot);
+      expect([...claimsBefore].filter(k=>k.startsWith(id+':')).every(k=>claims.includes(k))).toBe(true);
+      // A trap not encountered on the original visit can legitimately be used now.
+      expect(claims.filter(k=>!k.endsWith(':trap')).every(k=>claimsBefore.has(k))).toBe(true);
+    }else{
+      expect(after.gold).toBeGreaterThan(initial.gold);expect(loot).toBeGreaterThan(beforeLoot);
+    }
+    dungeonResults.push({id:replay?id+' replay':id,gold:after.gold-initial.gold,xpBefore:initial.xp,xpAfter:after.xp,levelBefore:initial.level,
+      level:after.level,claims,loot:loot-beforeLoot});
+  }
+  function leave(id:'mine'|'cave',returnPosition:Readonly<Point>){
+    game.command({type:'usePortal'});until('leave '+id,s=>s.zone==='wilderness',undefined,180);
+    expect(read().player).toMatchObject(returnPosition);
+    expect(read().worldSeed).toBe(seed);
+  }
+  function dungeons(){
+    starter();
+    for(const id of ['mine','cave'] as const){
+      const entry=enter(id);const beforeStory=read().questLedger;
+      clear(id);
+      expect(read().questLedger).toEqual(beforeStory);
+      leave(id,entry.returnPosition);
+      // Re-entry in the same live instance must retain the six canonical deaths.
+      enter(id);expect(read().dungeonCleared).toBe(true);
+      expect(read().enemies.every(u=>!u.actor.alive)).toBe(true);
+      leave(id,entry.returnPosition);
+    }
+    const progress=JSON.parse(JSON.stringify(game.character())) as ReturnType<GameSimulation['character']>;
+    const facts=game.worldProgress()!;
+    const record=readWorldRecord(JSON.parse(JSON.stringify(createWorldRecord(facts,characterId))),characterId);
+    expect(record).not.toBeNull();
+    // Explicit same-seed world-record restoration, distinct from a normal
+    // fresh application launch (which intentionally chooses a new world seed).
+    const loaded=new GameSimulation(seed,()=>world);
+    expect(loaded.restoreCharacter(progress,seed)).toBe(true);
+    expect(loaded.startFinitePopulation('wg8-pacing-reload')).toBe(true);
+    expect(loaded.restoreWorldProgress(record!)).toBe(true);
+    expect(loaded.character()).toEqual(progress);
+    expect(loaded.worldProgress()?.optionalDungeonRewardIds).toEqual(facts.optionalDungeonRewardIds);
+    game=loaded;previous=read();recent.clear();
+    for(const id of ['mine','cave'] as const){
+      const entry=enter(id);
+      clear(id,true);leave(id,entry.returnPosition);
+    }
+  }
+  function summary(result:string){
+    const s=read();
+    console.log('WG8_PLAYABILITY '+JSON.stringify({seed,mode,result,stage,simSeconds:ticks/4,
+      firstAccepted,firstHostileSeconds,firstHostileDistance,terrainSeed:region.sites.terrainSeed,
+      attempts:region.sites.attempts.length,selectedAttempt:region.sites.selectedAttempt+1,roster:region.population.manifest.groups.reduce((n,g)=>n+g.members.length,0),
+      distance:Math.round(travel),quietTravel:Math.round(quietTravel),quietSeconds,
+      longestQuiet,longestQuietDistance:Math.round(longestQuietDistance),maxGroups5s,maxEnemies5s,maxWindupGroups,
+      groupsSeen:seenGroups.size,enemiesSeen:seenEnemies.size,lowestHealth,deaths,damage,loot,pickups,
+      level:s.level,kills:s.kills,gold:s.gold,quests:s.questLedger?.quests.map(q=>({id:q.questId,status:q.status})),
+      dungeonResults,stages}));
+  }
+  return {campaign,dungeons,summary};
+}
+it.runIf(mode==='route'||mode==='dungeons')('records the actual installed WG8 player-command route and dungeon rewards',()=>{
+  const h=harness(seed,mode!);
+  let result='failed';
+  try{
+    if(mode==='route')h.campaign();else h.dungeons();
+    result='route-complete';
+  }catch(error){
+    if(mode==='route'&&error instanceof TimeBudget)result='20-minute-budget';
+    else throw error;
+  }finally{h.summary(result);}
+},900_000);
