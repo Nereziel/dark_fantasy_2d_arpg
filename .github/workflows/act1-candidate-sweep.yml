@@ -37,7 +37,7 @@ jobs:
           ACT_I_CANDIDATE_SWEEP_COUNT: '250'
         run: |
           set -o pipefail
-          npm test -- tests/unit/Issue208ActIRegionSweep.test.ts 2>&1 | tee candidate-sweep.log
+          npm test -- tests/unit/Issue208ActIRegionSweep.test.ts --reporter=dot 2>&1 | tee candidate-sweep.log
       - name: Save diagnostic log
         if: failure()
         uses: actions/upload-artifact@v7.0.2

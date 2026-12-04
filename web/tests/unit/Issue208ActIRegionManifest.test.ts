@@ -1,7 +1,7 @@
 // MIT — #208 composed candidate manifest.
 import { describe, expect, it } from 'vitest';
 import { buildActIRegionSiteCandidate } from '../../src/game/world/actIRegionSites';
-import { planActIRegionManifest } from '../../src/game/world/actIRegionManifest';
+import { generateActIRegionManifest, ownsActIRegionManifest, planActIRegionManifest } from '../../src/game/world/actIRegionManifest';
 
 const options = { cellSize: 20, bedCellSize: 20, settlementMode: 'native-pads' } as const;
 
@@ -57,5 +57,48 @@ describe('#208 composed Act I region', () => {
     const baseline = buildActIRegionSiteCandidate(root, options);
     expect(baseline.status).toBe('accepted');
     expect(buildActIRegionSiteCandidate(root, { ...options, settlementSearch: 'bounded-wider' })).toEqual(baseline);
+  }, 30000);
+});
+
+describe('#208 complete region generation', () => {
+  const sweepOptions = {
+    ...options, settlementMode: 'mixed-dry-pads', settlementSearch: 'bounded-wider', maxAttempts: 4
+  } as const;
+
+  it('tries another terrain when the first site plan cannot connect the road network', () => {
+    const root = 3590773815;
+    const first = buildActIRegionSiteCandidate(root, sweepOptions);
+    if (first.status !== 'accepted') throw Error('Expected sites on the first terrain');
+    expect(planActIRegionManifest(first, 3)).toMatchObject({ status: 'rejected', stage: 'roads' });
+
+    const generated = generateActIRegionManifest(root, 3, sweepOptions);
+    expect(ownsActIRegionManifest(generated)).toBe(true);
+    expect(generated).toMatchObject({ status: 'planned', sites: { worldSeed: root } });
+    if (generated.status !== 'planned') throw Error(generated.reason);
+    expect(generated.sites.terrainSeed).not.toBe(first.terrainSeed);
+  }, 30000);
+
+  it('reports both exhausted search and rejected content without a partial manifest', () => {
+    const root = 3590773815;
+    const first = buildActIRegionSiteCandidate(root, sweepOptions);
+    if (first.status !== 'accepted') throw Error('Expected sites on the first terrain');
+    const failure = generateActIRegionManifest(root, 3, { ...sweepOptions, maxAttempts: first.selectedAttempt + 1 });
+    expect(failure).toMatchObject({
+      status: 'rejected', stage: 'roads', reason: 'disconnected',
+      manifestAttempts: [{ terrainSeed: first.terrainSeed, stage: 'roads', reason: 'disconnected' }]
+    });
+    expect(ownsActIRegionManifest(failure)).toBe(false);
+    expect(failure).not.toHaveProperty('sites');
+    if (failure.status !== 'rejected') throw Error('Expected rejected manifest');
+    expect(failure.siteAttempts).toHaveLength(first.selectedAttempt + 1);
+
+    const missingSites = generateActIRegionManifest(root, 3, {
+      ...sweepOptions, maxAttempts: 1, bounds: { width: 480, height: 240 }
+    });
+    expect(missingSites).toMatchObject({
+      status: 'rejected', stage: 'sites', reason: 'site-attempt-budget-exhausted',
+      siteAttempts: [{ terrainSeed: root, failure: 'no-local-candidate' }],
+      manifestAttempts: []
+    });
   }, 30000);
 });

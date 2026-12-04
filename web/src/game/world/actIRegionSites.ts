@@ -105,6 +105,14 @@ export function actIRegionSiteDisplacementLimit(candidate:AcceptedActIRegionSite
  * final buildings, entries/returns, routes, service and quest validation
  * must rerun on the installed geometry in later packages. */
 export function buildActIRegionSiteCandidate(worldSeed: number,options:ActIRegionSiteOptions={}):ActIRegionSiteCandidate {
+  return iterateActIRegionSiteCandidates(worldSeed,options,false).next().value;
+}
+
+/** Yield authored placements first, then eligible wider settlement placements.
+ * The manifest planner can continue past a placement rejected by a later stage.
+ */
+export function* iterateActIRegionSiteCandidates(worldSeed: number,options:ActIRegionSiteOptions={},
+  includeAllRecoveries=true):Generator<AcceptedActIRegionSites,RejectedActIRegionSites,void>{
   regionCandidateTerrainSeed(worldSeed,0);
   const {bounds:dimensions=REGION_PREVIEW_BOUNDS,maxAttempts=REGION_CANDIDATE_DEFAULT_ATTEMPTS,
     maxSiteSearchSteps=MAX_SITE_SEARCH_STEPS,settlementMode='strict',settlementSearch='authored',
@@ -126,10 +134,10 @@ export function buildActIRegionSiteCandidate(worldSeed: number,options:ActIRegio
   const settlementIds=new Set(requests.filter(r=>r.kind==='settlement').map(r=>r.id));
   const bounds=createZoneNavigation(dimensions).bounds,attempts:ActIRegionSiteAttempt[]=[];
   const base={version:REGION_GENERATOR_VERSION,worldSeed,bounds};
-  let recovery: {
+  const recoveries: {
     readonly plan: Pick<AcceptedActIRegionSites,'terrainSeed'|'selectedAttempt'|'terrain'|'biomes'|'sitePlan'>;
     readonly attempt: ActIRegionSiteAttempt;
-  }|undefined;
+  }[]=[];
   const place=(field:RegionBiomeField,requests:readonly RegionSiteRequest[])=>{
     const graded=settlementMode==='graded-pads'?
       planGradedRegionSiteReservations(field,requests,maxSiteSearchSteps):undefined;
@@ -145,28 +153,31 @@ export function buildActIRegionSiteCandidate(worldSeed: number,options:ActIRegio
     const {biomes,sitePlan,grading}=place(nativeBiomes,requests);
     attempts.push(Object.freeze({index,terrainSeed,evidence:sitePlan.evidence,searchSteps:sitePlan.searchSteps,
       failure:sitePlan.status==='rejected'?sitePlan.reason:null,...(grading?{grading}:{})}));
-    if(sitePlan.status==='placed')
-      return Object.freeze({...base,status:'accepted',terrainSeed,selectedAttempt:index,terrain:biomes.surface===terrain.surface?terrain:Object.freeze({...terrain,surface:biomes.surface}),biomes,sitePlan,
-        attempts:Object.freeze(attempts)});
+    if(sitePlan.status==='placed'){
+      yield Object.freeze({...base,status:'accepted',terrainSeed,selectedAttempt:index,terrain:biomes.surface===terrain.surface?terrain:Object.freeze({...terrain,surface:biomes.surface}),biomes,sitePlan,
+        attempts:Object.freeze([...attempts])});
+      continue;
+    }
 
-    if(!widened||recovery||sitePlan.reason!=='no-local-candidate')continue;
+    if(!widened||(!includeAllRecoveries&&recoveries.length)||sitePlan.reason!=='no-local-candidate')continue;
     const missing=sitePlan.evidence.filter(row=>row.localCount===0).map(row=>row.id);
     if(missing.length===0||missing.some(id=>!settlementIds.has(id)))continue;
     const alternative=place(nativeBiomes,widened);
     if(alternative.sitePlan.status!=='placed')continue;
     const surface=alternative.biomes.surface;
-    recovery={
+    recoveries.push({
       plan:{terrainSeed,selectedAttempt:index,terrain:surface===terrain.surface?terrain:Object.freeze({...terrain,surface}),
         biomes:alternative.biomes,sitePlan:alternative.sitePlan},
       attempt:Object.freeze({index,terrainSeed,evidence:alternative.sitePlan.evidence,
         searchSteps:alternative.sitePlan.searchSteps,failure:null,
         ...(alternative.grading?{grading:alternative.grading}:{}),
         widerSettlements:Object.freeze({authoredMissing:Object.freeze(missing)})})
-    };
+    });
   }
-  if(recovery){
-    attempts[recovery.plan.selectedAttempt]=recovery.attempt;
-    return Object.freeze({...base,status:'accepted',...recovery.plan,attempts:Object.freeze(attempts)});
+  for(const {plan,attempt} of recoveries){
+    const recoveredAttempts=[...attempts];
+    recoveredAttempts[plan.selectedAttempt]=attempt;
+    yield Object.freeze({...base,status:'accepted',...plan,attempts:Object.freeze(recoveredAttempts)});
   }
   return Object.freeze({...base,status:'rejected',reason:'site-attempt-budget-exhausted',attempts:Object.freeze(attempts)});
 }

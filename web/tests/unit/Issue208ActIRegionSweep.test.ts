@@ -1,7 +1,6 @@
 // MIT — explicit strict acceptance sweep for the composed candidate region.
 import { expect, it } from 'vitest';
-import { buildActIRegionSiteCandidate } from '../../src/game/world/actIRegionSites';
-import { planActIRegionManifest } from '../../src/game/world/actIRegionManifest';
+import { generateActIRegionManifest } from '../../src/game/world/actIRegionManifest';
 
 const start = Number(process.env.ACT_I_CANDIDATE_SWEEP_START ?? 0);
 const count = Number(process.env.ACT_I_CANDIDATE_SWEEP_COUNT ?? 0);
@@ -16,29 +15,27 @@ it.runIf(count > 0)('requires a complete manifest for every selected Act I root'
     stage: string;
     reason: string;
     objectId?: string;
-    terrainSeed?: number;
-    attempts?: { terrainSeed: number; reason: string | null; missing: string[] }[];
+    siteAttempts: { terrainSeed: number; reason: string | null; missing: string[] }[];
+    manifestAttempts: readonly { terrainSeed: number; stage: string; reason: string; objectId?: string }[];
   }[] = [];
   for (let offset = 0; offset < count; offset++) {
     const seed = Math.imul(start + offset + 1, 0x85ebca6b) >>> 0;
-    const sites = buildActIRegionSiteCandidate(seed, {
+    const manifest = generateActIRegionManifest(seed, 3, {
       cellSize: 20, bedCellSize: 20, settlementMode: 'mixed-dry-pads',
       settlementSearch: 'bounded-wider', maxAttempts: 4
     });
-    const manifest = planActIRegionManifest(sites, 3);
     if (manifest.status === 'rejected') {
       failures.push({
         seed,
         stage: manifest.stage,
         reason: manifest.reason,
         ...(manifest.objectId ? { objectId: manifest.objectId } : {}),
-        ...(sites.status === 'accepted' ? { terrainSeed: sites.terrainSeed } : {
-          attempts: sites.attempts.map(attempt => ({
-            terrainSeed: attempt.terrainSeed,
-            reason: attempt.failure,
-            missing: attempt.evidence.filter(site => site.localCount === 0).map(site => site.id)
-          }))
-        })
+        siteAttempts: manifest.siteAttempts.map(attempt => ({
+          terrainSeed: attempt.terrainSeed,
+          reason: attempt.failure,
+          missing: attempt.evidence.filter(site => site.localCount === 0).map(site => site.id)
+        })),
+        manifestAttempts: manifest.manifestAttempts
       });
     }
   }
