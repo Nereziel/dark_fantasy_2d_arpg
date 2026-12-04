@@ -5,7 +5,7 @@ import {ACT_I_EVENT_CONTRACTS,type ActIEventContract,type ActIStoryQuestId} from
 import {VILLAGE_QUESTS} from '../quests/villageQuests';
 import {WARDEN_ID} from '../quests/firstQuest';
 import {CAMP} from './generator';
-import {ACT_I_REGION_SITE_SPECS,actIRegionSiteDisplacementLimit,type ActIRegionSiteCandidate} from './actIRegionSites';
+import {ACT_I_REGION_SITE_SPECS,actIRegionSiteDisplacementLimit,hasActIRegionTerrainAttempt,type ActIRegionSiteCandidate} from './actIRegionSites';
 import {type RegionDungeonLinkPlan} from './regionDungeonLinks';
 import {dungeonInteriorSeed} from './actIDungeonEntrances';
 import {validateProceduralDungeon} from './proceduralDungeon';
@@ -16,7 +16,6 @@ import {MANDATORY_FEATURE_IDS,mandatoryWildernessFeatureAt,type WildernessFeatur
 import {ACTOR_RADIUS,createZoneNavigation} from './navigation';
 import {SETTLEMENT_LANE_HALF_WIDTH,type AdaptedSettlementId} from './regionSettlementPads';
 import {regionSiteFootprintsSeparated,type RegionReservedSite} from './regionSiteReservations';
-import {regionCandidateTerrainSeed,REGION_CANDIDATE_MAX_ATTEMPTS} from './regionCandidateAcceptance';
 
 type ServiceRole=TownEntry['role']|VillageResident['role'];
 interface ServiceBase {
@@ -69,10 +68,7 @@ const ring=(p:Point,r:number)=>Array.from({length:8},(_,i)=>({x:p.x+r*Math.cos(i
 export function planRegionStoryServices(c:ActIRegionSiteCandidate,links:RegionDungeonLinkPlan):RegionStoryServicePlan{
   if(c.status!=='accepted')return reject('site-rejected');
   const s=c.terrain.surface,{bounds}=s,cols=Math.ceil(bounds.width/40),rows=Math.ceil(bounds.height/40);
-  if(!Number.isSafeInteger(c.selectedAttempt)||c.selectedAttempt<0||c.selectedAttempt>=REGION_CANDIDATE_MAX_ATTEMPTS||
-    !Number.isSafeInteger(c.worldSeed)||c.worldSeed<0||c.worldSeed>0xffffffff||
-    c.terrainSeed!==regionCandidateTerrainSeed(c.worldSeed,c.selectedAttempt)||
-    c.attempts[c.selectedAttempt]?.failure!==null||c.attempts[c.selectedAttempt]?.terrainSeed!==c.terrainSeed||
+  if(!hasActIRegionTerrainAttempt(c)||
     c.biomes.surface!==s||c.biomes.worldSeed!==c.worldSeed||s.seed!==c.terrainSeed||
     bounds.width!==c.bounds.width||bounds.height!==c.bounds.height||
     !Number.isSafeInteger(cols*rows)||cols*rows<1||cols*rows>30000)return reject('detached-site-plan');

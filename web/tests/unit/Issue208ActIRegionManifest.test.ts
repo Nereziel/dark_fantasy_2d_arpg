@@ -1,7 +1,8 @@
 // MIT — #208 composed candidate manifest.
 import { describe, expect, it } from 'vitest';
 import { buildActIRegionSiteCandidate } from '../../src/game/world/actIRegionSites';
-import { generateActIRegionManifest, ownsActIRegionManifest, planActIRegionManifest } from '../../src/game/world/actIRegionManifest';
+import { ACT_I_WG8_CANDIDATE_OPTIONS, generateActIRegionManifest, ownsActIRegionManifest,
+  planActIRegionManifest } from '../../src/game/world/actIRegionManifest';
 
 const options = { cellSize: 20, bedCellSize: 20, settlementMode: 'native-pads' } as const;
 
@@ -101,4 +102,32 @@ describe('#208 complete region generation', () => {
       manifestAttempts: []
     });
   }, 30000);
+});
+
+describe('#208 larger region acceptance budget', () => {
+  const fullOptions = ACT_I_WG8_CANDIDATE_OPTIONS;
+
+  it('can accept a complete larger region after the first four terrain attempts', () => {
+    const root = 2322765007;
+    expect(() => generateActIRegionManifest(root, 3, { ...fullOptions, maxAttempts: 13 })).toThrow(RangeError);
+    expect(generateActIRegionManifest(root, 3, { ...fullOptions, maxAttempts: 4 }))
+      .toMatchObject({ status: 'rejected', stage: 'sites' });
+
+    const generated = generateActIRegionManifest(root, 3, fullOptions);
+    if (!ownsActIRegionManifest(generated)) throw Error('Expected a complete region');
+    expect(generated.sites.bounds).toEqual(fullOptions.bounds);
+    expect(generated.sites.worldSeed).toBe(root);
+    expect(generated.sites.selectedAttempt).toBeGreaterThanOrEqual(4);
+    expect(generated.sites.attempts.length).toBeLessThanOrEqual(12);
+    expect(generated.population.terrainSeed).toBe(generated.sites.terrainSeed);
+  }, 60000);
+
+  it('preserves a wider settlement placement accepted in the initial four attempts', () => {
+    const root = 534665545;
+    const first = generateActIRegionManifest(root, 3, { ...fullOptions, maxAttempts: 4 });
+    if (!ownsActIRegionManifest(first)) throw Error('Expected the original region');
+    expect(first.sites.attempts[first.sites.selectedAttempt]?.widerSettlements).toBeDefined();
+    const extended = generateActIRegionManifest(root, 3, fullOptions);
+    expect(extended).toEqual(first);
+  }, 60000);
 });

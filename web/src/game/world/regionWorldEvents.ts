@@ -1,8 +1,7 @@
 // MIT — #208 WG5i: finite world-event candidates on actual region geometry.
 // No event activation, enemy lifecycle, reward delivery or save mutation.
 import type {Point} from '../core/types';
-import type {ActIRegionSiteCandidate} from './actIRegionSites';
-import {regionCandidateTerrainSeed,REGION_CANDIDATE_MAX_ATTEMPTS} from './regionCandidateAcceptance';
+import {hasActIRegionTerrainAttempt,type ActIRegionSiteCandidate} from './actIRegionSites';
 import type {RegionTradeRoadPlan} from './regionTradeRoads';
 import {planRegionEventReservations,DEFAULT_CONTEXT_POI_AUDIT_ATTEMPTS,MAX_CONTEXT_POI_AUDIT_ATTEMPTS,
   type ContextPoiOptions,type ContextPoiPlan,type ContextPoiReservation,type ContextPoiAttempt} from './regionContextPois';
@@ -52,10 +51,7 @@ export function planRegionWorldEvents(c:ActIRegionSiteCandidate,roads:RegionTrad
   if(context.status!=='planned')return reject('context-skipped');
   if(field.status!=='planned')return reject('field-rejected');
   const surface=c.terrain.surface,{bounds}=surface;
-  if(!Number.isSafeInteger(c.worldSeed)||c.worldSeed<0||c.worldSeed>0xffffffff||
-    !Number.isSafeInteger(c.selectedAttempt)||c.selectedAttempt<0||c.selectedAttempt>=REGION_CANDIDATE_MAX_ATTEMPTS||
-    c.terrainSeed!==regionCandidateTerrainSeed(c.worldSeed,c.selectedAttempt)||
-    c.attempts[c.selectedAttempt]?.terrainSeed!==c.terrainSeed||c.attempts[c.selectedAttempt]?.failure!==null||
+  if(!hasActIRegionTerrainAttempt(c)||
     c.biomes.surface!==surface||c.biomes.worldSeed!==c.worldSeed||c.biomes.terrainSeed!==c.terrainSeed||
     surface.seed!==c.terrainSeed||c.bounds.width!==bounds.width||c.bounds.height!==bounds.height||
     field.worldSeed!==c.worldSeed||field.terrainSeed!==c.terrainSeed||field.objects.length!==WORLD_OBJECTS.length)

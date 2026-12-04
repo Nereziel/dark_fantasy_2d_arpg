@@ -9,6 +9,16 @@ import { planActIRegionDungeonLinks, type RegionDungeonLink } from './regionDung
 import { planRegionDungeonContent, type RegionDungeonContentPlan } from './regionDungeonContent';
 import { planRegionStoryServices, type RegionStoryServicePlan } from './regionStoryServices';
 import { planRegionOptionalBosses, type RegionOptionalBossPlan } from './regionOptionalBosses';
+import { ACT_I_REGION_MAX_ATTEMPTS } from './regionCandidateAcceptance';
+
+export const ACT_I_WG8_CANDIDATE_OPTIONS = Object.freeze({
+  bounds: Object.freeze({ width: 8580, height: 5460 }),
+  cellSize: 20,
+  bedCellSize: 20,
+  settlementMode: 'mixed-dry-pads',
+  settlementSearch: 'bounded-wider',
+  maxAttempts: ACT_I_REGION_MAX_ATTEMPTS
+} satisfies ActIRegionSiteOptions);
 
 type Planned<T> = Extract<T, { status: 'planned' }>;
 interface PlannedDungeon {
