@@ -21,7 +21,7 @@ function harness(seed:number,mode:string){
   const owners=new Map<string,string>();
   for(const g of region.population.manifest.groups)for(const m of g.members)owners.set(m.id,g.id);
   const stages:{label:string;seconds:number;distance:number;result:string}[]=[];
-  const dungeonResults:{id:string;gold:number;xp:number;level:number;claims:string[];loot:number}[]=[];
+  const dungeonResults:{id:string;gold:number;xpBefore:number;xpAfter:number;levelBefore:number;level:number;claims:string[];loot:number}[]=[];
   const seenGroups=new Set<string>(),seenEnemies=new Set<string>(),recent=new Map<string,number>();
   let ticks=0,stage='launch',travel=0,quietTravel=0,quietSeconds=0,quietRun=0,quietRunDistance=0,
     longestQuiet=0,longestQuietDistance=0,maxGroups5s=0,maxEnemies5s=0,maxWindupGroups=0,
@@ -84,14 +84,17 @@ function harness(seed:number,mode:string){
     try{
       for(let q=0;q<limit*4;q++){
         const s=read();
-        if(done(s)){result='done';return;}
         expect(s.player.alive,label).toBe(true);
+        if(done(s)){result='done';return;}
         update?.(s);
         tick();
       }
       const s=read();
+      expect(s.player.alive,label).toBe(true);
+      if(done(s)){result='done';return;}
       throw Error(label+' stalled at '+s.player.x+', '+s.player.y);
-    }finally{stages.push({label,seconds:(ticks-start)/4,distance:Math.round(travel-dist),result});}
+    }catch(error){if(error instanceof TimeBudget)result='budget';throw error;}
+    finally{stages.push({label,seconds:(ticks-start)/4,distance:Math.round(travel-dist),result});}
   }
   function defend(s:GameSnapshot){
     const hp=s.player.health/s.player.maxHealth;
@@ -193,11 +196,13 @@ function harness(seed:number,mode:string){
     if(replay){
       expect(after.gold).toBe(initial.gold);expect(after.xp).toBe(initial.xp);expect(after.level).toBe(initial.level);
       expect(after.kills).toBe(initial.kills);expect(loot).toBe(beforeLoot);
-      expect(claims.every(k=>claimsBefore.has(k))).toBe(true);
+      expect([...claimsBefore].filter(k=>k.startsWith(id+':')).every(k=>claims.includes(k))).toBe(true);
+      // A trap not encountered on the original visit can legitimately be used now.
+      expect(claims.filter(k=>!k.endsWith(':trap')).every(k=>claimsBefore.has(k))).toBe(true);
     }else{
       expect(after.gold).toBeGreaterThan(initial.gold);expect(loot).toBeGreaterThan(beforeLoot);
     }
-    dungeonResults.push({id:replay?id+' replay':id,gold:after.gold-initial.gold,xp:after.xp-initial.xp,
+    dungeonResults.push({id:replay?id+' replay':id,gold:after.gold-initial.gold,xpBefore:initial.xp,xpAfter:after.xp,levelBefore:initial.level,
       level:after.level,claims,loot:loot-beforeLoot});
   }
   function leave(id:'mine'|'cave',returnPosition:Readonly<Point>){
@@ -239,7 +244,7 @@ function harness(seed:number,mode:string){
     const s=read();
     console.log('WG8_PLAYABILITY '+JSON.stringify({seed,mode,result,stage,simSeconds:ticks/4,
       firstAccepted,firstHostileSeconds,firstHostileDistance,terrainSeed:region.sites.terrainSeed,
-      attempts:region.sites.attempts.length,roster:region.population.manifest.groups.reduce((n,g)=>n+g.members.length,0),
+      attempts:region.sites.attempts.length,selectedAttempt:region.sites.selectedAttempt+1,roster:region.population.manifest.groups.reduce((n,g)=>n+g.members.length,0),
       distance:Math.round(travel),quietTravel:Math.round(quietTravel),quietSeconds,
       longestQuiet,longestQuietDistance:Math.round(longestQuietDistance),maxGroups5s,maxEnemies5s,maxWindupGroups,
       groupsSeen:seenGroups.size,enemiesSeen:seenEnemies.size,lowestHealth,deaths,damage,loot,pickups,
