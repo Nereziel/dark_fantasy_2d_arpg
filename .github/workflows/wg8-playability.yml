@@ -1,0 +1,62 @@
+name: WG8 gameplay pacing and dungeon evidence
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'web/tests/unit/Issue208Wg8Playability.test.ts'
+      - '.github/workflows/wg8-playability.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wg8-playability-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  playability:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    name: WG8 ${{ matrix.mode }} / ${{ matrix.seed }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - mode: route
+            seed: '2246822507'
+          - mode: route
+            seed: '2226111526'
+          - mode: route
+            seed: '2322765007'
+          - mode: dungeons
+            seed: '2246822507'
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Record command-driven gameplay evidence
+        env:
+          ACT_I_WG8_PLAYABILITY_MODE: ${{ matrix.mode }}
+          ACT_I_WG8_PLAYABILITY_SEED: ${{ matrix.seed }}
+        run: |
+          set -o pipefail
+          npm test -- tests/unit/Issue208Wg8Playability.test.ts --reporter=verbose 2>&1 | tee wg8-playability.log
+      - name: Retain evidence including incomplete routes
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: wg8-${{ matrix.mode }}-${{ matrix.seed }}
+          path: web/wg8-playability.log
+          if-no-files-found: warn
+          retention-days: 14
