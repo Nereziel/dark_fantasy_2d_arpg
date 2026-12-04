@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="cs">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Aether &amp; Ruin — zkouška regionu WG8</title>
+  <style>
+    :root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;background:#141a19;color:#eff1e9}
+    *{box-sizing:border-box}body{max-width:1120px;margin:auto;padding:clamp(12px,3vw,32px)}
+    h1{font-size:clamp(1.35rem,4vw,2rem);margin:0 0 .35rem}p{margin:.5rem 0}
+    form,nav{display:flex;align-items:end;gap:8px;flex-wrap:wrap;margin:1rem 0}
+    label{display:grid;gap:3px}input,button{font:inherit;color:inherit;min-height:44px;background:#283330;border:1px solid #6f806f;border-radius:4px;padding:.4rem .65rem}
+    input{width:12ch}button{cursor:pointer}button:disabled{opacity:.55;cursor:default}
+    button[type=submit]{background:#e2c482;color:#211b16;border-color:#e2c482;font-weight:650}
+    button:focus-visible,input:focus-visible{outline:2px solid #ffdb8d;outline-offset:3px}
+    #map{width:100%;height:auto;display:block;background:#101411;border:1px solid #647360;touch-action:manipulation}
+    #map[data-active=true]{cursor:crosshair}#status{min-height:1.5em;color:#f5d894}
+    .muted,#metrics{color:#bdcbbf}#metrics{font-variant-numeric:tabular-nums}
+    #map[hidden],#quest-actions[hidden]{display:none}
+    .map-option{display:flex;align-items:center;gap:8px}.map-option input{width:auto;min-height:44px}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Aether &amp; Ruin · zkouška regionu WG8</h1>
+    <p class="muted">Zahraj si úvod Aktu I v novém regionu. Uložit lze průzkum před přijetím úkolu nebo zahájením střetu.</p>
+    <form id="start">
+      <label>Seed světa <input id="seed" type="number" min="0" max="4294967295" step="1" value="2246822507" required></label>
+      <button type="submit">Spustit výpravu</button>
+      <button id="load" type="button" disabled>Načíst výpravu</button>
+      <button id="save" type="button" disabled>Uložit výpravu</button>
+    </form>
+    <p id="status" role="status" data-state="idle">Zadej seed a spusť výpravu.</p>
+    <p id="metrics"></p>
+    <label class="map-option"><input id="follow" type="checkbox" checked> Sledovat postavu</label>
+    <canvas id="map" width="1000" height="640" aria-label="Mapa WG8. Klepnutím určíš cíl pohybu." hidden></canvas>
+    <nav id="destinations" aria-label="Testovací cíle"></nav>
+    <section id="quest" aria-labelledby="quest-title" hidden>
+      <h2 id="quest-title">Popel u bran</h2>
+      <p id="quest-text" aria-live="polite"></p>
+      <nav id="quest-actions" aria-label="Strážkyně Vesna">
+        <button id="visit-vesna" type="button">Jít za Vesnou</button>
+        <button id="talk-to-vesna" type="button">Přijmout úkol</button>
+      </nav>
+    </section>
+    <section id="trail" aria-labelledby="trail-title" hidden>
+      <h2 id="trail-title">Stopa černého popela</h2>
+      <p id="trail-text" aria-live="polite"></p>
+      <button id="visit-corruption" type="button">Jít k ohnisku korupce</button>
+    </section>
+    <nav id="combat-controls" aria-label="Zkouška boje">
+      <button id="fight" type="button" disabled>Zkusit první střet</button>
+      <button id="attack" type="button" disabled>Zaútočit</button>
+    </nav>
+    <p id="combat" hidden></p>
+    <p id="position" class="muted"></p>
+  </main>
+  <script type="module" src="/src/dev/regionPlaytest.ts"></script>
+</body>
+</html>

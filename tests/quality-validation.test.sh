@@ -91,9 +91,16 @@ grep -Fq 'max-parallel: 4' "$candidate_sweep"
 grep -Fq 'fail-fast: false' "$candidate_sweep"
 grep -Fq 'ACT_I_CANDIDATE_SWEEP_START: ${{ matrix.start }}' "$candidate_sweep"
 grep -Fq "ACT_I_CANDIDATE_SWEEP_COUNT: '250'" "$candidate_sweep"
+grep -Fq "ACT_I_LIVE_SWEEP: '1'" "$candidate_sweep"
 grep -Fq 'tests/unit/Issue208ActIRegionSweep.test.ts' "$candidate_sweep"
 grep -Fq 'set -o pipefail' "$candidate_sweep"
-if grep -Eq 'pull_request:|continue-on-error:' "$candidate_sweep"; then
-  echo 'ERROR: candidate sweep must be manual and strict' >&2; exit 1
+grep -Fq 'branches: [main]' "$candidate_sweep"
+candidate_seeds=$(sed -n '/^  candidate-sweep:/,/^  wg8-browser:/p' "$candidate_sweep")
+candidate_browser=$(sed -n '/^  wg8-browser:/,$p' "$candidate_sweep")
+grep -Fxq "    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.draft == false && github.head_ref == 'feat/wg8-region-playtest' && github.event.pull_request.head.repo.full_name == github.repository)" <<< "$candidate_seeds"
+grep -Fxq "    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false" <<< "$candidate_browser"
+if grep -Eq 'continue-on-error:|--passWithNoTests' "$candidate_sweep"; then
+  echo 'ERROR: masked WG8 acceptance failure' >&2; exit 1
 fi
-echo 'PASS: 1000 candidate manifests in four manual batches'
+grep -Fq "ACT_I_WG8_CAMPAIGN: '1'" <<< "$candidate_browser"
+echo 'PASS: strict WG8 world installation, campaign and desktop starter quest'

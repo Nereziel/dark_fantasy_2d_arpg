@@ -70,10 +70,10 @@ import { copyBuildPresets, emptyBuildPresets, isBuildPresetIndex, validateBuildP
   type BuildPresetSlots } from '../progression/buildPresets';
 import { ACTOR_RADIUS, WORLD_WIDTH, WORLD_HEIGHT, type Obstacle } from '../world/navigation';
 import {
-  CAMP, CAMP_RADIUS, CRYPT_GATE, CRYPT_EXIT, CRYPT_BOSS_POSITIONS,
+  CAMP, CAMP_RADIUS, CRYPT_EXIT, CRYPT_BOSS_POSITIONS,
   type WorldLayout
 } from '../world/generator';
-import { buildWilderness, type WildernessRuntimeWorld } from '../world/wildernessRuntime';
+import { buildWilderness, type WildernessCampResident, type WildernessRuntimeWorld } from '../world/wildernessRuntime';
 import { villageSanctuaries, inVillageSanctuary, type VillageSanctuary } from '../world/villageSanctuary';
 import { buildCryptWorld, CRYPT_RUNTIME_BOSS_POSITIONS } from '../world/dungeonRuntime';
 import { planOptionalDungeonEntry, planOptionalDungeonExit, type OptionalDungeonVisit } from '../world/optionalDungeonVisit';
@@ -110,7 +110,7 @@ import {
   type MapProjection, type MapQuestHint, type MapProjectionOptions, type MapViewport
 } from '../world/mapDiscovery';
 import {
-  nearNpc, nearWarden, isNpcId, NPC_POSITIONS, NPC_INTERACT_RANGE,
+  isNpcId,
   MERCHANT_ID, BLACKSMITH_ID, type NpcId
 } from '../world/npcs';
 import { getOffer, createShopItem, temperItem } from '../trade/commerce';
@@ -127,8 +127,8 @@ import {
 } from '../consumables/potionRules';
 import { quotePurchase, quoteSale, quoteTempering, planPurchase, planSale, planService,
   selectVendorStock, type EconomyFailure } from '../trade/economyRules';
-import { townEntry, canInteractTownEntry, getTownManifest, type TownEntry } from '../world/townManifest';
-import { villageTownEntries, resolveRegionalTownEntry, canReachRegionalTownEntry } from '../world/villageDialogue';
+import { getTownManifest, type TownEntry } from '../world/townManifest';
+import { villageTownEntries } from '../world/villageDialogue';
 import { activatedWaypoints, planWaypointTravel, waypointDefinition } from '../world/waypointTravel';
 import { planWorldEvents, projectWorldEventViews, worldEventReward,
   type WorldEventPlan, type WorldEventId } from '../world/worldEvents';
@@ -340,7 +340,12 @@ export class GameSimulation {
     kind: 'pulse' | 'teleport'; position: Point; radius: number;
     multiplier: number; damageType: 'fire' | 'poison' }> = [];
   private effects: ActiveEffects = emptyEffects();
-  private world: WorldLayout = buildWilderness(0).layout;
+  private world!: WorldLayout;
+  private wilderness!: WildernessRuntimeWorld;
+  private exterior!: Readonly<Pick<WildernessRuntimeWorld, 'layout' | 'terrain' | 'structures' | 'villages'> & {
+    dungeonEntrances: readonly ActIDungeonEntrance[];
+    campResidents: readonly WildernessCampResident[];
+  }>;
   private zone: ZoneId = 'wilderness';
   private dungeonStage: 0 | 1 = 0;
   private dungeonCleared = false;
@@ -399,10 +404,20 @@ export class GameSimulation {
   private dungeonMap: {layout:WorldLayout;input:MapWorldInput;state:MapDiscoveryState}|null=null;
   private dungeonLocalWalls:readonly MapViewport[]|undefined;
   private dungeonSecretBounds:readonly MapViewport[]=[];
+  private dungeonExit: Readonly<Point> = CRYPT_EXIT;
+  private dungeonInterior?: Parameters<typeof publicDungeonMinimapWalls>[0];
+  private interiorPresentation: Readonly<{
+    interior: Parameters<typeof publicDungeonMinimapWalls>[0];
+    layout: WorldLayout;
+    theme: CryptThemePlan | null;
+  }> | null = null;
   private dungeonSecretSeen=false;
   private prepareDungeonMinimap(dungeon:Parameters<typeof publicDungeonMinimapWalls>[0]|undefined):void{
+    this.dungeonInterior=dungeon;
+    this.interiorPresentation=dungeon?{interior:dungeon,layout:this.world,theme:this.cryptTheme}:null;
     this.interiorSpatial=createInteriorSpatialContext(dungeon??{width:WORLD_WIDTH,height:WORLD_HEIGHT});
     this.dungeonLocalWalls=dungeon?publicDungeonMinimapWalls(dungeon):undefined;
+    this.dungeonExit=dungeon?.exitPosition??CRYPT_EXIT;
     this.dungeonSecretBounds=dungeon?.rooms.filter(r=>r.type==='secret').map(r=>r.bounds)??[];
     this.dungeonSecretSeen=false;
   }
@@ -420,10 +435,21 @@ export class GameSimulation {
   private inSettlementSafety(): boolean {
     return (this.zone === 'wilderness' && distance(this.player,this.world.camp) <= CAMP_RADIUS) || this.inVillageSafety();
   }
-  private dialogueEntry(id: string): TownEntry | null { return resolveRegionalTownEntry(id,this.regionalTownEntries); }
-  private canReachDialogue(entry: TownEntry): boolean {
-    return townEntry(entry.id) ? canInteractTownEntry(this.player,entry.id)
-      : canReachRegionalTownEntry(this.player,entry,this.world.obstacles);
+  townDialogueEntry(id: string): WildernessCampResident | null {
+    return this.exterior.campResidents.find(entry => entry.id === id)
+      ?? this.regionalTownEntries.find(entry => entry.id === id) ?? null;
+  }
+  private dialogueSight(entry: WildernessCampResident): boolean {
+    return (!entry.approach && this.exterior.campResidents.includes(entry))
+      || this.areaNavigation.hasLineOfSight(this.player, entry.position, this.world.obstacles);
+  }
+  private canReachDialogue(entry: WildernessCampResident | null): boolean {
+    return !!entry && distance(this.player, entry.position) <= entry.interactionRange && this.dialogueSight(entry);
+  }
+  private followDialogue(entry: WildernessCampResident, speed: number, dt: number): void {
+    const clear = this.dialogueSight(entry);
+    const target = clear ? entry.position : entry.approach ?? entry.position;
+    this.follow(this.player, target, speed, dt, clear ? Math.max(1, entry.interactionRange - 10) : 1, true);
   }
   private pendingSkill: SkillSlot | null = null;
   private pendingAim: SkillAim | null = null;
@@ -471,7 +497,12 @@ export class GameSimulation {
   private accumulator = 0;
   private readonly events: GameEvent[] = [];
 
-  constructor(seed = 0) { this.reset('WARRIOR', seed); }
+  constructor(seed = 0, private readonly worldFactory = buildWilderness) { this.reset('WARRIOR', seed); }
+
+  private worldForSeed(seed: number): WildernessRuntimeWorld {
+    return this.wilderness?.layout.seed === seed && this.wilderness.regionManifest
+      ? this.wilderness : this.worldFactory(seed);
+  }
 
   /** Initialize the finite population once after fresh character setup.
    * The live bridge uses this by default; standalone legacy fixtures may
@@ -485,8 +516,8 @@ export class GameSimulation {
     let session:ActIWildernessSession;
     let dungeons:ActIDungeonPopulation;
     try{
-      session=new ActIWildernessSession(buildWilderness(this.world.seed),this.level,sessionId);
-      dungeons=new ActIDungeonPopulation(this.world.seed,this.level);
+      session=new ActIWildernessSession(this.wilderness,this.level,sessionId);
+      dungeons=new ActIDungeonPopulation(this.world.seed,this.level,this.wilderness.dungeonInteriors);
     }catch{return false;}
     this.finiteDungeons=dungeons;
     this.dungeonCombat.clear();
@@ -536,7 +567,7 @@ export class GameSimulation {
       const king=this.units.find(u=>u.actor.id==='crypt_lord-4')!;
       // A new arena is initialized only once. Temporary summoned adds are
       // explicitly retired when leaving the area, not recreated as guardians.
-      this.hollowKing=saved?.hollowKing??buildHollowKingRuntime(this.world.seed,king.actor.maxHealth).initial;
+      this.hollowKing=saved?.hollowKing??buildHollowKingRuntime(this.world.seed,king.actor.maxHealth,this.dungeonInterior).initial;
       for(const req of this.hollowKing.addRequests)this.hollowKingAddActors.set(req.id,'');
     }
   }
@@ -597,7 +628,7 @@ export class GameSimulation {
 
   /** Rebuild a deterministic world-scoped index without putting world data in character saves. */
   private mapInput(world: WildernessRuntimeWorld): MapWorldInput {
-    const waypoint = getTownManifest().find(entry => entry.role === 'waypoint');
+    const waypoint = (world.campResidents ?? getTownManifest()).find(entry => entry.id === 'waypoint_camp');
     return {
       seed: world.layout.seed, worldInstanceId: 'world-' + world.layout.seed + '-hero',
       features: world.features,
@@ -609,10 +640,16 @@ export class GameSimulation {
   }
 
   private initWorldSystems(world: WildernessRuntimeWorld): void {
+    this.wilderness = world;
     this.dungeonEntrances = planActIDungeonEntrances(world);
+    this.exterior = Object.freeze({
+      layout: world.layout, terrain: world.terrain, structures: world.structures, villages: world.villages,
+      dungeonEntrances: this.dungeonEntrances, campResidents: world.campResidents ?? getTownManifest()
+    });
     this.regionalTownEntries = villageTownEntries(world.villages);
     this.villageSafeZones = villageSanctuaries(world);
-    const spatial = createRegionSpatialContext(world.terrain, world.layout.camp);
+    const spatial = createRegionSpatialContext(world.terrain, world.layout.camp,
+      world.regionManifest?.sites.version, world.layout.obstacles);
     const index = spatial.chunks.createChunkIndex(world);
     const input = this.mapInput(world);
     const initial = spatial.map.createMapDiscovery(input, world.layout.camp, WILDERNESS_REVEAL_RADIUS);
@@ -623,10 +660,49 @@ export class GameSimulation {
     this.mapWorld = input;
     this.mapDiscovery = initial.value;
     this.mapTerrain = world.terrain;
-    this.worldEventPlans = planWorldEvents(world.layout.seed,world.layout,world.features);
-    this.environmentPlan = planEnvironmentObjects(world.layout.seed,world.layout,world.features);
+    this.worldEventPlans = this.worldEventsFor(world);
+    this.environmentPlan = this.environmentFor(world);
     this.pendingEnvironmentId = null;
     this.activeWorldEventId = null;
+  }
+
+  private worldEventsFor(world: WildernessRuntimeWorld): WorldEventPlan[] {
+    return world.regionManifest?.events.events.map(item=>item.event)
+      ?? planWorldEvents(world.layout.seed,world.layout,world.features);
+  }
+
+  private environmentFor(world: WildernessRuntimeWorld): EnvironmentObject[] {
+    return world.environmentObjects ? [...world.environmentObjects] : planEnvironmentObjects(world.layout.seed,world.layout,world.features);
+  }
+
+  private canReachEnvironment(object:EnvironmentObject): boolean {
+    return distance(this.player,object.position)<=object.reach
+      &&(!this.wilderness.regionManifest||this.areaNavigation.hasLineOfSight(this.player,object.position,this.world.obstacles));
+  }
+
+  private installedObjects(world=this.wilderness) {
+    return world.regionManifest?.field.objects.map(field=>field.object);
+  }
+
+  private installedCheckpoints(world=this.wilderness) {
+    const region=world.regionManifest;
+    return region?{bounds:region.sites.bounds,town:region.story.campWaypoint.position,shrine:region.field.fieldWaypoint.position}:undefined;
+  }
+
+  private regionalActor(id: unknown) {
+    const regional=this.finiteZone?this.finiteWilderness?.regional:null;
+    return typeof id==='string'&&regional?.policyFor(id)?regional:null;
+  }
+
+  /** Stable for the installed world, including while its hero is underground. */
+  wildernessPresentation() {
+    return this.exterior;
+  }
+
+  dungeonExitPosition(): Readonly<Point> { return this.dungeonExit; }
+
+  dungeonPresentation() {
+    return this.interiorPresentation;
   }
 
   /** World facts are idempotent historical observations, not a second reward executor. */
@@ -734,6 +810,7 @@ export class GameSimulation {
       crypt_descent: 'act1.crypt_entrance',
       crypt_lord_fallen: 'act1.crypt_entrance'
     };
+    const warden = this.townDialogueEntry(WARDEN_ID);
     const hints: MapQuestHint[] = ACT_I_MILESTONES.flatMap(beat => {
       const state = this.actILedger.quests.find(entry => entry.questId === beat.questId);
       if (!state || (state.status !== 'active' && state.status !== 'ready')) return [];
@@ -741,7 +818,7 @@ export class GameSimulation {
       return [{
         id: beat.questId, status: 'active' as const,
         ...(featureId ? { featureId } : {}),
-        ...(beat.questId === 'vesnas_report' ? { position: NPC_POSITIONS[WARDEN_ID] } : {}),
+        ...(beat.questId === 'vesnas_report' && warden ? { position: warden.position } : {}),
         presentationKey: 'quest.actI.'+beat.questId+'.title'
       }];
     });
@@ -752,8 +829,8 @@ export class GameSimulation {
         .sort((a,b)=>distance(a.actor,this.player)-distance(b.actor,this.player))[0];
       if(enemy)hints.push({id:FIRST_QUEST_ID,status:'active',position:{x:enemy.actor.x,y:enemy.actor.y},presentationKey:'quest.ashes.title'});
     }
-    if (this.quest.status === 'available' || this.quest.status === 'ready') hints.push({
-      id:FIRST_QUEST_ID,status:'active',position:{...NPC_POSITIONS[WARDEN_ID]},presentationKey:'quest.ashes.title'
+    if (warden && (this.quest.status === 'available' || this.quest.status === 'ready')) hints.push({
+      id:FIRST_QUEST_ID,status:'active',position:{...warden.position},presentationKey:'quest.ashes.title'
     });
     for (const quest of VILLAGE_QUESTS) {
       const state = this.questStatus(quest.id);
@@ -778,7 +855,7 @@ export class GameSimulation {
     // Derive this marker from the existing seed-scoped checkpoint fact; do not
     // expand mapWorld.waypoints (that would invalidate legacy map fingerprints).
     const shrine = this.activatedCheckpointIds.has('shrine.soul-shrine')
-      ? waypointDefinition('shrine.soul-shrine') : null;
+      ? this.wilderness.regionManifest?.field.fieldWaypoint ?? waypointDefinition('shrine.soul-shrine') : null;
     const box = projection.viewport;
     if (!shrine || shrine.position.x < box.x || shrine.position.y < box.y
       || shrine.position.x > box.x + box.width
@@ -792,7 +869,7 @@ export class GameSimulation {
   /** Town activation requires a real physical visit, never a map click. */
   private activateTownWaypoint(): void {
     if (!this.mapDiscovery || !this.mapWorld
-      || !canInteractTownEntry(this.player, 'waypoint_camp')) return;
+      || !this.canReachDialogue(this.townDialogueEntry('waypoint_camp'))) return;
     this.observeExploration();
     const already = this.mapDiscovery.activatedWaypointIds.includes('town.waypoint');
     const result = this.regionSpatial.map.activateMapWaypoint(this.mapDiscovery, 'town.waypoint', this.mapWorld);
@@ -908,7 +985,7 @@ export class GameSimulation {
     }
     const object=planEnvironmentInteraction(id,this.environmentPlan,[...this.environmentUsed]);
     if(!object){this.pendingEnvironmentId=null;return;}
-    if(distance(this.player,object.position)>object.reach)return;
+    if(!this.canReachEnvironment(object))return;
     const lootId='env-loot-'+object.id;
     if(object.kind==='chest'&&this.groundLoot.length>=100
       &&this.inventory.every(slot=>slot!==null)){
@@ -972,7 +1049,7 @@ export class GameSimulation {
       || !this.regionSpatial.map.validateMapDiscovery(progress.mapDiscovery, this.mapWorld)
       || !this.regionSpatial.chunks.validateWorldFactLedger(this.worldIndex, progress.worldFacts)) return false;
     if (!validOptionalDungeonRewardIds(progress.optionalDungeonRewardIds ?? [])) return false;
-    const theme = buildCryptWorld(progress.seed).theme;
+    const theme = buildCryptWorld(progress.seed,this.wilderness.dungeonInteriors?.crypt).theme;
     const allowedProps = new Set(theme.interactables.map(prop => prop.id));
     const allowedTraps = new Set(theme.traps.map(trap => trap.id));
     const used = progress.cryptUsedPropIds ?? [];
@@ -1012,7 +1089,7 @@ export class GameSimulation {
     for (const id of triggered) this.cryptTriggeredTrapIds.add(id);
     // Already-consumed seeded chest rewards cannot reappear after a reload.
     for (const fact of this.worldFacts.entries) {
-      if (fact.kind === 'chestOpened' && getWorldObject(fact.entityId as WorldObjectId, 'wilderness')) {
+      if (fact.kind === 'chestOpened' && getWorldObject(fact.entityId as WorldObjectId, 'wilderness',this.installedObjects())) {
         this.usedObjects.add(fact.entityId as WorldObjectId);
       }
     }
@@ -1108,6 +1185,13 @@ export class GameSimulation {
   private follow(actor: Point, target: Point, speed: number, dt: number,
     stop = 0, autoRoute = false): void {
     if (actor !== this.player) {
+      const id='id' in actor&&typeof actor.id==='string'?actor.id:undefined;
+      const regional=this.regionalActor(id);
+      if(regional&&id!==undefined){
+        const amount=Math.min(speed*dt, distance(actor,target)-stop);
+        if(amount>0)regional.tryStep(id,target,amount);
+        return;
+      }
       moveToward(actor, target, speed, dt, stop, this.world.obstacles, false, this.areaNavigation);
       return;
     }
@@ -1493,7 +1577,7 @@ export class GameSimulation {
     if (!unit.actor.alive || !this.player.alive || this.zone !== 'crypt'
       || this.dungeonStage !== 1) return;
     if (!this.hollowKing) {
-      this.hollowKing = buildHollowKingRuntime(this.world.seed, unit.actor.maxHealth).initial;
+      this.hollowKing = buildHollowKingRuntime(this.world.seed, unit.actor.maxHealth,this.dungeonInterior).initial;
     }
     const state = this.hollowKing;
     const arena = state.arena;
@@ -1649,12 +1733,13 @@ export class GameSimulation {
       }
     }
     if (!this.finiteZone && this.wildernessExtraSlots > 2) return;
-    const marker = this.storyFeatures.find(feature => feature.id === 'act1.grave_warden');
-    if (!marker) return;
+    const spawn = this.wilderness.regionManifest?.population.morrow.spawn
+      ?? this.storyFeatures.find(feature => feature.id === 'act1.grave_warden')?.position;
+    if (!spawn) return;
     const health = 270 + Math.max(0, this.level - 1) * 24;
     this.units.push({
       actor: { id: 'morrow_gravebound', type: 'wraith', level:this.level,
-        x: marker.position.x, y: marker.position.y,
+        x: spawn.x, y: spawn.y,
         health, maxHealth: health, alive: true },
       intent: null, cooldown: 0.85, effects: [], abilityCooldowns: {}
     });
@@ -1670,9 +1755,9 @@ export class GameSimulation {
     this.archiveDungeonCombat();
     this.archiveWildernessCombat();
     const seed = this.world.seed;
-    const wilderness = buildWilderness(seed);
+    const wilderness = this.wilderness;
     const checkpoint = this.respawnAt ?? chooseRespawnDestination(
-      this.zone, this.player, [...this.activatedCheckpointIds], wilderness.layout
+      this.zone, this.player, [...this.activatedCheckpointIds], wilderness.layout,this.installedCheckpoints()
     );
     this.zone = 'wilderness';
     this.optionalVisit = null;
@@ -1747,7 +1832,7 @@ export class GameSimulation {
     }
     for (const fact of this.worldFacts?.entries ?? []) {
       if (fact.kind === 'chestOpened'
-        && getWorldObject(fact.entityId as WorldObjectId, 'wilderness')) {
+        && getWorldObject(fact.entityId as WorldObjectId, 'wilderness',this.installedObjects())) {
         this.usedObjects.add(fact.entityId as WorldObjectId);
       }
     }
@@ -1832,8 +1917,11 @@ export class GameSimulation {
       // Both source proximity and destination clearance are simulation-owned.
       const activated = activatedWaypoints(this.mapDiscovery?.activatedWaypointIds ?? [],
         [...this.activatedCheckpointIds]);
+      const waypoint = this.townDialogueEntry('waypoint_camp');
       const plan = planWaypointTravel({
-        world: this.world, zone: this.zone, player: this.player, activated
+        world: this.world, zone: this.zone, player: this.player, activated,
+        campWaypoint: waypoint,bounds:this.wilderness.regionManifest?.sites.bounds,
+        fieldWaypoint:this.wilderness.regionManifest?.field.fieldWaypoint
       }, command.destinationId);
       if (!plan) return;
       this.player.x = plan.position.x;
@@ -1975,7 +2063,7 @@ export class GameSimulation {
       if (local) {
         const giver = this.regionalTownEntries.find(entry => entry.id === local.giverId);
         if (!giver || !this.canReachDialogue(giver)) return;
-      } else if (!nearWarden(this.player)) return;
+      } else if (!this.canReachDialogue(this.townDialogueEntry(WARDEN_ID))) return;
       const result = command.type === 'questAccept'
         ? acceptQuest(CAMPAIGN_QUEST_CATALOG, this.actILedger, id)
         : turnInQuest(CAMPAIGN_QUEST_CATALOG, this.actILedger, id);
@@ -1983,10 +2071,10 @@ export class GameSimulation {
       return;
     }
     if (command.type === 'refillPotion') {
-      const entry = townEntry(command.entryId);
+      const entry = this.townDialogueEntry(command.entryId);
       if (!entry || entry.id !== 'potion_vendor_lena' || entry.role !== 'potionVendor'
         || this.zone !== 'wilderness'
-        || !canInteractTownEntry(this.player, entry.id)) return;
+        || !this.canReachDialogue(entry)) return;
       const plan = planPotionRefill(this.potions, command.potionId, this.gold);
       if (!plan) return;
       this.potions = plan.state;
@@ -1997,7 +2085,7 @@ export class GameSimulation {
     }
     if (command.type === 'useTownService') {
       // Town services must work while the modal pauses the combat simulation.
-      const entry = this.dialogueEntry(command.entryId);
+      const entry = this.townDialogueEntry(command.entryId);
       if (!entry || !this.player.alive || this.zone !== 'wilderness'
         || !this.canReachDialogue(entry)) return;
       const healer = entry.role === 'healer';
@@ -2017,7 +2105,7 @@ export class GameSimulation {
       || command.type === 'stashMove' || command.type === 'stashSort') {
       // Authoritative proximity; a paused stash dialog can still transact.
       if (this.zone !== 'wilderness' || !this.player.alive
-        || !canInteractTownEntry(this.player, 'stash_camp')) return;
+        || !this.canReachDialogue(this.townDialogueEntry('stash_camp'))) return;
       const state = {
         inventory: this.inventory, equipment: this.equipment, stash: this.stash,
         stashTabs: this.stashTabs, flags: this.itemFlags
@@ -2079,9 +2167,10 @@ export class GameSimulation {
       this.warriorAction=null;
       this.classAction=null;
       this.warriorPending=null;
-      const route=distance(this.player,object.position)>object.reach
+      const reachable=this.canReachEnvironment(object);
+      const route=!reachable
         ? this.areaNavigation.findPath(this.player,object.position,ACTOR_RADIUS,this.world.obstacles):[];
-      if(distance(this.player,object.position)>object.reach&&!route.length)return;
+      if(!reachable&&!route.length)return;
       this.movePath=route;
       this.attackTarget=null;
       this.pickupTarget=null;
@@ -2100,7 +2189,7 @@ export class GameSimulation {
       this.warriorAction = null;
       this.classAction = null;
       this.warriorPending = null;
-      const object = getWorldObject(command.id, this.zone);
+      const object = getWorldObject(command.id, this.zone,this.installedObjects());
       if (!object || this.usedObjects.has(object.id)) return;
       this.movePath = [];
       this.attackTarget = null;
@@ -2136,7 +2225,7 @@ export class GameSimulation {
       return;
     }
     if (command.type === 'interactTown') {
-      const entry = this.dialogueEntry(command.entryId);
+      const entry = this.townDialogueEntry(command.entryId);
       if (!entry || entry.capability === 'existing' || this.zone !== 'wilderness' || !this.player.alive || this.paused) return;
       this.warriorAction = null;
       this.classAction = null;
@@ -2166,6 +2255,8 @@ export class GameSimulation {
       this.classAction = null;
       this.warriorPending = null;
       if (this.zone !== 'wilderness' || !isNpcId(command.npcId)) return;
+      const entry = this.townDialogueEntry(command.npcId);
+      if (!entry || entry.capability !== 'existing') return;
       this.movePath = [];
       this.attackTarget = null;
       this.pickupTarget = null;
@@ -2173,7 +2264,8 @@ export class GameSimulation {
       this.pendingAim = null;
       this.pendingObject = null;
       this.pendingPortal = false; this.pendingDungeonEntrance = null;
-      if (nearNpc(this.player, command.npcId)) {
+      if (this.canReachDialogue(entry)) {
+        this.pendingNpc = null;
         if (command.npcId === WARDEN_ID) this.recordVesnaReport();
         this.events.push({ type: 'npcDialogue', npcId: command.npcId });
       } else {
@@ -2288,7 +2380,7 @@ export class GameSimulation {
 
   /** Resolve world interactions in the authoritative fixed-step model. */
   private tryInteractObject(): void {
-    const object = getWorldObject(this.pendingObject, this.zone);
+    const object = getWorldObject(this.pendingObject, this.zone,this.installedObjects());
     if (!object || this.usedObjects.has(object.id)) {
       this.pendingObject = null;
       return;
@@ -2326,7 +2418,7 @@ export class GameSimulation {
 
   private shopAllowed(npcId: NpcId): boolean {
     if (this.zone !== 'wilderness' || !this.player.alive) return false;
-    if (nearNpc(this.player,npcId)) return true;
+    if (this.canReachDialogue(this.townDialogueEntry(npcId))) return true;
     return npcId===BLACKSMITH_ID && this.regionalTownEntries.some(entry=>
       entry.role==='blacksmith' && this.canReachDialogue(entry));
   }
@@ -3971,7 +4063,7 @@ export class GameSimulation {
     if (this.player.health === 0) {
       this.player.alive = false;
       this.respawnAt = chooseRespawnDestination(this.zone, this.player,
-        [...this.activatedCheckpointIds], buildWilderness(this.world.seed).layout);
+        [...this.activatedCheckpointIds], this.wilderness.layout,this.installedCheckpoints());
       this.respawnProtectionSeconds = 0;
       this.paused = false;
       this.warriorPending = null;
@@ -4088,7 +4180,10 @@ export class GameSimulation {
     const role = enemyArchetype(actor.type);
     const sanctuary = this.inSettlementSafety();
     const territory=this.finiteZone?this.finiteWilderness!.combatIndex.get(actor.id):undefined;
-    const target = sanctuary||(territory&&!canEngagePopulationTarget(territory,actor,this.player))?null:this.player;
+    const regional=this.regionalActor(actor.id);
+    const outsideTerritory=regional?!regional.canEngage(actor.id,this.player):
+      territory&&!canEngagePopulationTarget(territory,actor,this.player);
+    const target = sanctuary||outsideTerritory?null:this.player;
     const aggro=territory?Math.min(def.aggro,territory.leashRadius):def.aggro;
     const sameGroup=(other:EnemyUnit)=>!territory||this.finiteWilderness!.combatIndex.get(other.actor.id)===territory;
     const toPlayer = distance(actor, this.player);
@@ -4263,7 +4358,11 @@ export class GameSimulation {
       if (intent.pattern === 'leap') {
         // The optional boss charge requires the entire swept segment to be clear.
         // Other monsters retain their existing landing behavior.
-        if (this.areaNavigation.canOccupy(intent, ACTOR_RADIUS, this.world.obstacles)) {
+        const regional=this.regionalActor(actor.id);
+        if(regional){
+          const result=regional.tryStep(actor.id,intent,Math.max(1,distance(actor,intent)));
+          if(result!=='moved'&&result!=='unchanged')return;
+        }else if (this.areaNavigation.canOccupy(intent, ACTOR_RADIUS, this.world.obstacles)) {
           actor.x = intent.x;
           actor.y = intent.y;
         }
@@ -4348,30 +4447,38 @@ export class GameSimulation {
     return interior ? [interior.bossSpawn, ...interior.bossGuardSpawns] : CRYPT_RUNTIME_BOSS_POSITIONS;
   }
 
-  private get portalPosition(): Point {
-    return this.zone === 'wilderness' ? (this.pendingDungeonEntrance?.position ?? CRYPT_GATE) : this.optionalVisit?.interior.exitPosition ?? CRYPT_EXIT;
+  private get cryptEntrance(): ActIDungeonEntrance {
+    // Both the legacy planner and installed worlds require exactly one crypt.
+    return this.dungeonEntrances.find(entry=>entry.id==='crypt')!;
+  }
+
+  private get portalPosition(): Readonly<Point> {
+    return this.zone === 'wilderness' ? (this.pendingDungeonEntrance ?? this.cryptEntrance).position : this.dungeonExit;
   }
 
   private tryPendingPortal(): boolean {
     const optional = this.pendingDungeonEntrance;
     if (distance(this.player,this.portalPosition) > (optional || this.optionalVisit ? 72 : 78)) return false;
+    if (this.portalNeedsSight && !this.areaNavigation.hasLineOfSight(this.player,this.portalPosition,this.world.obstacles)) return false;
     if (optional) {
-      if (!this.areaNavigation.hasLineOfSight(this.player,optional.position,this.world.obstacles)) return false;
-      const visit = planOptionalDungeonEntry(buildWilderness(this.world.seed),optional.id,this.player);
+      const visit = planOptionalDungeonEntry(this.wilderness,optional.id,this.player);
       if (!visit) { this.pendingPortal=false; this.pendingDungeonEntrance=null; return false; }
       this.changeZone(visit);
     } else {
-      if (this.optionalVisit && !this.areaNavigation.hasLineOfSight(this.player,this.portalPosition,this.world.obstacles)) return false;
       this.changeZone();
     }
     return true;
+  }
+
+  private get portalNeedsSight(): boolean {
+    return !!(this.pendingDungeonEntrance || this.optionalVisit || this.wilderness.dungeonEntrances);
   }
 
   /** Switch areas without persisting any dungeon, enemy or world state. */
   private changeZone(visit: OptionalDungeonVisit | null = null): void {
     const destination: ZoneId = this.zone === 'wilderness' ? 'crypt' : 'wilderness';
     const seed = this.world.seed;
-    const wilderness = destination === 'wilderness' ? buildWilderness(seed) : null;
+    const wilderness = destination === 'wilderness' ? this.wilderness : null;
     const returnPosition = wilderness && this.optionalVisit
       ? planOptionalDungeonExit(wilderness, this.optionalVisit.identity, this.player) : null;
     if (wilderness && this.optionalVisit && !returnPosition) { this.pendingPortal = false; this.pendingDungeonEntrance = null; return; }
@@ -4383,13 +4490,14 @@ export class GameSimulation {
     this.shrineBlessings=[];
     this.pendingEnvironmentId=null;
     this.activeWorldEventId = null;
-    const crypt = destination === 'crypt' && !visit ? buildCryptWorld(seed) : null;
+    const crypt = destination === 'crypt' && !visit ? buildCryptWorld(seed,this.wilderness.dungeonInteriors?.crypt) : null;
     this.world = wilderness?.layout ?? visit?.layout ?? crypt!.layout;
     // Optional prop/trap rewards remain disabled until their separate persistence contract.
     this.cryptTheme = crypt?.theme ?? null;
     this.prepareDungeonMinimap(visit?.interior??crypt?.dungeon);
     this.storyFeatures = wilderness?.features ?? [];
-    const spawn = destination === 'crypt' ? (visit?.interior.playerSpawn ?? CRYPT_EXIT) : (returnPosition ?? CAMP);
+    const spawn = destination === 'crypt' ? this.world.camp
+      : (returnPosition ?? (wilderness!.dungeonEntrances ? this.cryptEntrance.returnPosition : wilderness!.layout.camp));
     this.player.x = spawn.x;
     this.player.y = spawn.y;
     this.dungeonStage = 0;
@@ -4571,7 +4679,7 @@ export class GameSimulation {
           this.seedElitePack();
           const king = this.units.find(unit => unit.actor.id === 'crypt_lord-4');
           if (king && !this.optionalVisit) {
-            this.hollowKing = buildHollowKingRuntime(this.world.seed, king.actor.maxHealth).initial;
+            this.hollowKing = buildHollowKingRuntime(this.world.seed, king.actor.maxHealth,this.dungeonInterior).initial;
           }
           this.hollowKingAddActors.clear();
           this.hollowKingHazardDelays.clear();
@@ -4597,9 +4705,9 @@ export class GameSimulation {
     if (this.pendingPortal) {
       if (this.tryPendingPortal()) return;
       if (this.pendingPortal) this.follow(this.player, this.portalPosition, speed, dt,
-        this.pendingDungeonEntrance || this.optionalVisit ? 0 : 70, true);
+        this.portalNeedsSight ? 0 : 70, true);
     } else if (this.pendingTown) {
-      const entry = this.dialogueEntry(this.pendingTown);
+      const entry = this.townDialogueEntry(this.pendingTown);
       if (!entry || this.zone !== 'wilderness') this.pendingTown = null;
       else if (this.canReachDialogue(entry)) {
         this.pendingTown = null;
@@ -4607,20 +4715,19 @@ export class GameSimulation {
         this.recordVillageVisit(entry);
         this.events.push({ type: 'townInteraction', entryId: entry.id, role: entry.role });
       } else {
-        // A resident behind a wall may be within nominal range but not reachable.
-        const reach = townEntry(entry.id) || this.areaNavigation.hasLineOfSight(this.player,entry.position,this.world.obstacles)
-          ? Math.max(1, entry.interactionRange - 10) : 1;
-        this.follow(this.player, entry.position, speed, dt, reach, true);
+        this.followDialogue(entry, speed, dt);
       }
     } else if (this.pendingNpc) {
-      if (nearNpc(this.player, this.pendingNpc)) {
+      const entry = this.townDialogueEntry(this.pendingNpc);
+      if (!entry || this.zone !== 'wilderness') this.pendingNpc = null;
+      else if (this.canReachDialogue(entry)) {
         const id = this.pendingNpc;
         this.pendingNpc = null;
         this.pendingTown = null;
         if (id === WARDEN_ID) this.recordVesnaReport();
         this.events.push({ type: 'npcDialogue', npcId: id });
       } else {
-        this.follow(this.player, NPC_POSITIONS[this.pendingNpc], speed, dt, NPC_INTERACT_RANGE - 10, true);
+        this.followDialogue(entry, speed, dt);
       }
     } else if (this.pendingCryptPropId) {
       const prop = this.cryptInteractables().find(p => p.id === this.pendingCryptPropId);
@@ -4632,14 +4739,14 @@ export class GameSimulation {
       const object=planEnvironmentInteraction(this.pendingEnvironmentId,
         this.environmentPlan,[...this.environmentUsed]);
       if(!object||this.zone!=='wilderness')this.pendingEnvironmentId=null;
-      else if(distance(this.player,object.position)<=object.reach)this.tryInteractEnvironment();
+      else if(this.canReachEnvironment(object))this.tryInteractEnvironment();
       else {
         const waypoint=this.movePath[0]??object.position;
         if(distance(this.player,waypoint)<9)this.movePath.shift();
         else this.follow(this.player,waypoint,speed,dt,0);
       }
     } else if (this.pendingObject) {
-      const object = getWorldObject(this.pendingObject, this.zone);
+      const object = getWorldObject(this.pendingObject, this.zone,this.installedObjects());
       if (!object) this.pendingObject = null;
       else if (distance(this.player, object.position) <= object.reach) this.tryInteractObject();
       else this.follow(this.player, object.position, speed, dt, object.reach - 10, true);
@@ -4802,7 +4909,9 @@ export class GameSimulation {
         const angle = this.rng.next() * 2 * Math.PI;
         const target = { x: source.actor.x + Math.cos(angle) * entry.radius,
           y: source.actor.y + Math.sin(angle) * entry.radius };
-        if (this.areaNavigation.canOccupy(target, ACTOR_RADIUS, this.world.obstacles)) {
+        const regional=this.regionalActor(source.actor.id);
+        if(regional)regional.tryStep(source.actor.id,target,entry.radius);
+        else if (this.areaNavigation.canOccupy(target, ACTOR_RADIUS, this.world.obstacles)) {
           source.actor.x = target.x;
           source.actor.y = target.y;
         }
@@ -5207,7 +5316,7 @@ export class GameSimulation {
       shield: this.shield,
       projectiles: this.projectiles.map(p => ({ ...p, target: { ...p.target } })),
       usedInteractables: [...this.usedObjects],
-      interactables: worldObjectsFor(this.zone).filter(o => !this.usedObjects.has(o.id)),
+      interactables: worldObjectsFor(this.zone,this.installedObjects()).filter(o => !this.usedObjects.has(o.id)),
       environmentObjects:this.environmentView(),
       environmentUsedIds:[...this.environmentUsed],
       environmentBlessings:this.shrineBlessings.map(b=>({...b})),
@@ -5301,8 +5410,11 @@ export class GameSimulation {
     if (!s || !Number.isSafeInteger(s.worldSeed) || s.worldSeed < 0 || s.worldSeed > 0xffffffff
       || (s.zone !== 'wilderness' && s.zone !== 'crypt')
       || (s.dungeonId !== undefined && (s.zone !== 'crypt' || (s.dungeonId !== 'mine' && s.dungeonId !== 'cave')))) return false;
-    const restoredWilderness = buildWilderness(s.worldSeed);
-    const restoredSpatial = createRegionSpatialContext(restoredWilderness.terrain, restoredWilderness.layout.camp);
+    let restoredWilderness: WildernessRuntimeWorld;
+    try { restoredWilderness = this.worldForSeed(s.worldSeed); }
+    catch(error) { if(error instanceof RangeError)return false; throw error; }
+    const restoredSpatial = createRegionSpatialContext(restoredWilderness.terrain, restoredWilderness.layout.camp,
+      restoredWilderness.regionManifest?.sites.version, restoredWilderness.layout.obstacles);
     let restoredPopulation:ActIWildernessSession|null=null;
     if(s.wildernessPopulation!==undefined){
       if(!s.wildernessPopulation||typeof s.wildernessPopulation.sessionId!=='string'
@@ -5322,7 +5434,7 @@ export class GameSimulation {
     if(restoredPopulation){
       if(!s.dungeonPopulation||Object.keys(s.dungeonPopulation).length!==3)return false;
       try{
-        restoredDungeons=new ActIDungeonPopulation(s.worldSeed,s.level);
+        restoredDungeons=new ActIDungeonPopulation(s.worldSeed,s.level,restoredWilderness.dungeonInteriors);
         for(const id of ACT_I_DUNGEON_IDS){
           const a=s.dungeonPopulation[id];
           if(!a||typeof a.cleared!=='boolean'||!restoredDungeons.restore(id,a.enemies)
@@ -5391,7 +5503,8 @@ export class GameSimulation {
     const restoredVisit = entry ? planOptionalDungeonEntry(restoredWilderness, s.dungeonId, {...entry.position,alive:true}) : null;
     if (s.dungeonId && !restoredVisit) return false;
     if (!validOptionalDungeonRewardIds(s.optionalDungeonRewardIds ?? [])) return false;
-    const restoredCrypt=s.zone==='crypt'&&!restoredVisit?buildCryptWorld(s.worldSeed):null;
+    const installedCrypt=restoredWilderness.dungeonInteriors?.crypt;
+    const restoredCrypt=s.zone==='crypt'&&!restoredVisit?buildCryptWorld(s.worldSeed,installedCrypt):null;
     const layout = s.zone === 'crypt' ? (restoredVisit?.layout ?? restoredCrypt!.layout) : restoredWilderness.layout;
     const incomingNavigation = s.zone === 'wilderness' ? restoredSpatial.navigation
       : createInteriorSpatialContext(restoredVisit?.interior ?? restoredCrypt!.dungeon).navigation;
@@ -5399,7 +5512,7 @@ export class GameSimulation {
     const restoredMapWorld = restoredWilderness ? this.mapInput(restoredWilderness) : null;
     const cryptManifest = layout && (s.zone === 'crypt'
       || !!s.cryptUsedPropIds?.length || !!s.cryptTriggeredTrapIds?.length)
-      ? buildCryptWorld(s.worldSeed).theme : null;
+      ? restoredCrypt?.theme ?? buildCryptWorld(s.worldSeed,installedCrypt).theme : null;
     const validHollowKing = (state: unknown): boolean => {
       if (state === undefined || state === null) return true;
       if (restoredVisit || !validateHollowKingState(state) || s.zone !== 'crypt'
@@ -5424,7 +5537,7 @@ export class GameSimulation {
     const canonicalRespawn = layout && s && s.player && s.player.alive === false
       && validCheckpointIds(checkpointIds)
       ? chooseRespawnDestination(s.zone, s.player, checkpointIds,
-        restoredWilderness!.layout) : null;
+        restoredWilderness!.layout,this.installedCheckpoints(restoredWilderness)) : null;
     const validMiniStates = (states: unknown): boolean => {
       if (states === undefined) return true;
       if (!states || typeof states !== 'object' || Array.isArray(states)) return false;
@@ -5436,10 +5549,8 @@ export class GameSimulation {
         && Array.isArray(s.enemies) && s.enemies.some(unit => unit?.actor?.id === id
           && unit.actor.type === getMiniBossDefinition(id)?.enemyType));
     };
-    const eventPlans = restoredWilderness
-      ? planWorldEvents(s.worldSeed,restoredWilderness.layout,restoredWilderness.features) : [];
-    const environmentPlan=restoredWilderness
-      ? planEnvironmentObjects(s.worldSeed,restoredWilderness.layout,restoredWilderness.features) : [];
+    const eventPlans = this.worldEventsFor(restoredWilderness);
+    const environmentPlan = this.environmentFor(restoredWilderness);
     const environmentUsed=s?.environmentUsedIds??[];
     const projectedEnvironment=s?.zone==='wilderness'
       ? visibleEnvironmentObjects(environmentPlan,environmentUsed) : [];
@@ -5635,9 +5746,9 @@ export class GameSimulation {
       || !s.usedInteractables.every(isWorldObjectId)
       || new Set(s.usedInteractables).size !== s.usedInteractables.length
       || !Array.isArray(s.interactables)
-      || s.interactables.some(o => !o || !getWorldObject(o.id, s.zone))
+      || s.interactables.some(o => !o || !getWorldObject(o.id, s.zone,this.installedObjects(restoredWilderness)))
       || JSON.stringify(s.interactables) !== JSON.stringify(
-        worldObjectsFor(s.zone).filter(o => !s.usedInteractables.includes(o.id)))
+        worldObjectsFor(s.zone,this.installedObjects(restoredWilderness)).filter(o => !s.usedInteractables.includes(o.id)))
       || (s.moveDestination !== null && (!s.moveDestination
         || !Number.isFinite(s.moveDestination.x) || !Number.isFinite(s.moveDestination.y)))
       || typeof s.holdPosition !== 'boolean'
@@ -5908,7 +6019,7 @@ export class GameSimulation {
     this.nextProjectileId = 0;
     this.movementSpeed = 0;
     this.healthRegenCarry = 0;
-    const wilderness = buildWilderness(seed);
+    const wilderness = this.worldForSeed(seed);
     this.world = wilderness.layout;
     this.storyFeatures = wilderness.features;
     this.initWorldSystems(wilderness);

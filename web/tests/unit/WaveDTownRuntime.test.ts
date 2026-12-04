@@ -1,9 +1,65 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { GameSimulation } from '../../src/game/core/GameSimulation';
 import { getTownManifest, townEntry } from '../../src/game/world/townManifest';
 import { createSaveRecord, readSaveRecord } from '../../src/persistence/SaveRepository';
+import { WARDEN_ID } from '../../src/game/quests/firstQuest';
+import { waypointPosition } from '../../src/game/world/waypointTravel';
+
+const warden = vi.hoisted(() => ({ position: { x: 550, y: 465 }, approach: { x: 520, y: 465 } }));
+const campWaypoint = vi.hoisted(() => ({ position: { x: 456, y: 463 }, approach: { x: 426, y: 463 } }));
+vi.mock('../../src/game/world/wildernessRuntime', async importOriginal => {
+  const runtime = await importOriginal<typeof import('../../src/game/world/wildernessRuntime')>();
+  const { getTownManifest } = await import('../../src/game/world/townManifest');
+  return {
+    ...runtime,
+    buildWilderness(seed: number) {
+      const world = runtime.buildWilderness(seed);
+      if (seed !== 55) return world;
+      return { ...world, campResidents: getTownManifest().map(entry => {
+        if (entry.id === 'warden_vesna') return { ...entry, ...warden, interactionRange: 60 };
+        if (entry.id === 'waypoint_camp') return { ...entry, ...campWaypoint };
+        return entry;
+      }) };
+    }
+  };
+});
 
 describe('Wave D town runtime adapter', () => {
+  it('uses the installed Warden for presentation, auto-approach and quest authorization', () => {
+    const sim = new GameSimulation(55);
+    const snapshot = sim.snapshot();
+    expect(sim.restore({ ...snapshot,
+      player: { ...snapshot.player, ...townEntry(WARDEN_ID)!.position }
+    })).toBe(true);
+
+    sim.command({ type: 'questAccept' });
+    expect(sim.snapshot().quest.status).toBe('available');
+    expect(sim.wildernessPresentation().campResidents.find(entry => entry.id === WARDEN_ID)?.position)
+      .toEqual(warden.position);
+    sim.command({ type: 'interactNpc', npcId: WARDEN_ID });
+    expect(sim.drainEvents().some(event => event.type === 'npcDialogue')).toBe(false);
+    for (let tick = 0; tick < 220; tick++) sim.advance(16.667);
+    expect(sim.drainEvents().filter(event => event.type === 'npcDialogue'))
+      .toEqual([{ type: 'npcDialogue', npcId: WARDEN_ID }]);
+    sim.command({ type: 'questAccept' });
+    expect(sim.snapshot().quest.status).toBe('active');
+  });
+
+  it('activates and travels to the camp waypoint at its installed position', () => {
+    const sim = new GameSimulation(55);
+    const move = (position: { x: number; y: number }) => {
+      const current = sim.snapshot();
+      expect(sim.restore({ ...current, player: { ...current.player, ...position } })).toBe(true);
+    };
+    move(campWaypoint.position);
+    sim.command({ type: 'interactTown', entryId: 'waypoint_camp' });
+    expect(sim.worldProgress()?.mapDiscovery.activatedWaypointIds).toContain('town.waypoint');
+
+    move(waypointPosition('shrine.soul-shrine')!);
+    sim.command({ type: 'interactObject', id: 'soul-shrine' });
+    sim.command({ type: 'travelWaypoint', destinationId: 'town.waypoint' });
+    expect(sim.snapshot().player).toMatchObject(campWaypoint.position);
+  });
   it('makes new camp services reachable through the simulation interaction command', () => {
     const sim = new GameSimulation(0);
     const manifest = getTownManifest();

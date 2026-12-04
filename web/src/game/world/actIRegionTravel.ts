@@ -60,5 +60,5 @@ export function createActIRegionTravelPlanner(manifest: Extract<ActIRegionManife
     return result(path.length ? 'area' : 'unreachable', path);
   }
 
-  return Object.freeze({ plan });
+  return Object.freeze({ plan, canMove: clear });
 }

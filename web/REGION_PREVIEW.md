@@ -39,3 +39,30 @@ Select **Act I sites + roads**, enter a seed, and generate. For a known pilot at
 After acceptance, toggle **Reserved sites + buildings** and **Trade roads + trails**. Rectangles are actual proposed site footprints and structure obstacles; gold centerlines are the unique primary/loop edges, pale dashed centerlines are unique secondary edges, rings mark exterior approaches. The unrendered pedestrian link is reported separately. Off-road POIs are not assigned arbitrary road endpoints. Both overlays and base raster layers reuse the existing worker result; no separate terrain generation or map coordinate transform. Point inspection adds half-open reservation/structure ownership. Actual mode deliberately uses no synthetic corruption sources; source installation is separate work. Candidate generation includes biome generation, and road planning has a separate timing metric.
 
 The preview remains development-only, not an installed world, rendering/physics contract, fog-of-war, final art or real-device performance acceptance. Browser tests exercise a known accepted world, overlay pixels and independent switches, narrow viewport, rejected seed 397355436, and stale-state clearing. The retained fixture tests continue to exercise geometry, synthetic sources and collision pixels.
+
+## WG8 exploration playtest
+
+From `web/`, run `npm run build:region-playtest` and serve
+`dist-region-playtest/` over HTTP. Open `region-playtest.html`. With
+`npm run dev`, the entry is also available under the configured Vite base path.
+The ordinary Pages build continues to use its original entry.
+
+The playtest starts the 8,580 × 5,460 candidate at the selected seed, measures
+generation and session startup, and uses the candidate's actual road routing,
+collision checks and fog. Tap the map to walk or use a settlement test target.
+Save and reload to verify the exact position and explored area for that seed.
+The checkpoint is separate from the game's character and world repositories.
+The playtest covers exploration and the first starter encounter.
+
+Seed `2246822507` is a first-attempt reference. Seed `2322765007` exercises
+a later terrain attempt. Record the displayed generation and startup times on
+each target device. The browser test is in
+`tests/region-preview/region-playtest.spec.ts`.
+
+The separate **Zkusit první střet** control routes to the candidate's finite
+starter group. In that trial, the test hero can attack the nearest reachable
+starter enemy once per cooldown. The encounter controller supplies AI,
+collision-checked attacks and projectile hits. The trial reports hero health
+and remaining starter enemies. It uses a fixed test hero and does not commit
+combat progress to exploration checkpoints. Start a new expedition or load a
+saved exploration checkpoint to leave the trial.

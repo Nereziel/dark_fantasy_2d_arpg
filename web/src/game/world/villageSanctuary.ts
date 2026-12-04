@@ -11,6 +11,11 @@ export interface VillageSanctuary {
 /** Empty or rejected settlements grant no protection. Geometry is derived
  * from the same runtime world as NPC placement, not persisted independently. */
 export function villageSanctuaries(world:WildernessRuntimeWorld):VillageSanctuary[]{
+  if(world.regionManifest)return world.regionManifest.sites.sitePlan.sites.flatMap(site=>{
+    const pads=site.settlementPads;
+    if(!pads||pads.id==='camp')return [];
+    return [{id:pads.id,center:pads.center,radius:Math.min(pads.halfWidth,pads.halfHeight)}];
+  });
   return (world.villages??[]).flatMap(village=>{
     const site=world.region?.settlements.find(s=>s.id===village.id);
     if(!site||!village.residents.length||!village.structures.length

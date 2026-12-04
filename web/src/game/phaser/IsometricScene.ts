@@ -13,10 +13,8 @@ import type { GameBridge } from '../bridge/GameBridge';
 import type { GameEvent, GameSnapshot, Point, ZoneId } from '../core/types';
 import { EnemyPresentation, snapshotEnemyWindup } from './isometricEnemyPresentation';
 import { miniBossWarnings } from './isometricMiniBossWarnings';
-import { planActIDungeonEntrances, type ActIDungeonEntrance } from '../world/actIDungeonEntrances';
+import type { ActIDungeonEntrance } from '../world/actIDungeonEntrances';
 import { dungeonPortalTargets, dungeonPortalCommand, dungeonRenderSeed } from '../world/dungeonPortalPresentation';
-import { buildWilderness } from '../world/wildernessRuntime';
-import { buildCryptWorld } from '../world/dungeonRuntime';
 import { planOptionalDungeonDecorations } from '../world/optionalDungeonDecorations';
 import { IsometricGroundLayer } from './isometricGroundLayer';
 import { groundCameraEnvelope } from './isometricGroundResidency';
@@ -24,7 +22,7 @@ import { actorResident, populationCameraContext } from './isometricPopulationVie
 import { staticPaintBounds, staticPaintVisible } from './isometricStaticCulling';
 import type { IsometricRect } from './isometricProjection';
 import { wildernessGroundLayout, cryptGroundLayout, type GroundLayout } from './isometricTerrain';
-import { getTownManifest, townEntry } from '../world/townManifest';
+import type { TownEntry } from '../world/townManifest';
 import { npcVisualPreset, renderNpcTexture, type NpcVisualPreset } from './npcVisuals';
 import { propPreset, propBody, renderPropTexture, decorativeCryptProps, type PropPreset } from './propVisuals';
 import type { CryptProp } from '../world/cryptTheme';
@@ -90,6 +88,9 @@ export class IsometricScene extends Phaser.Scene {
   private healthBars!: Phaser.GameObjects.Graphics;
   private anchor!: Phaser.GameObjects.Graphics;
   private villageResidents: readonly VillageResident[] = [];
+  private campResidents: readonly TownEntry[] = [];
+  private exterior?: ReturnType<GameBridge['wildernessPresentation']>;
+  private interior?: ReturnType<GameBridge['dungeonPresentation']>;
   private readonly npcPresets = new Map<string,NpcVisualPreset>();
   private decorativeProps:readonly CryptProp[]=[];
   private readonly walls: Phaser.GameObjects.Graphics[] = [];
@@ -108,7 +109,7 @@ export class IsometricScene extends Phaser.Scene {
   private seed: number | undefined;
   private zone: ZoneId | undefined;
   private dungeonId: GameSnapshot['dungeonId'];
-  private dungeonEntrances: ActIDungeonEntrance[] = [];
+  private dungeonEntrances: readonly ActIDungeonEntrance[] = [];
   private readonly held = new HeldPointerMovement();
 
   private mobilePortrait():boolean {
@@ -221,10 +222,13 @@ export class IsometricScene extends Phaser.Scene {
     this.cameras.main.setBounds(bounds.x, bounds.y, bounds.width, bounds.height);
   }
 
-  private rebuild(state: GameSnapshot): void {
+  private rebuild(state: GameSnapshot, exterior = this.bridge.wildernessPresentation(),
+    interior = this.bridge.dungeonPresentation()): void {
     this.seed = state.worldSeed;
     this.zone = state.zone;
     this.dungeonId = state.dungeonId;
+    this.exterior = exterior;
+    this.interior = interior;
     this.dungeonEntrances = [];
     this.dungeonDecor.clear();
     for (const label of this.worldLabels.values()) label.destroy();
@@ -247,23 +251,26 @@ export class IsometricScene extends Phaser.Scene {
     this.enemyPresentation.clear();
     this.facingMemory.clear();
     this.villageResidents = [];
+    this.campResidents = [];
     this.decorativeProps=[];
     this.npcPresets.clear();
     const buildings = new Map<string, SettlementStructure>();
     if (state.zone === 'wilderness') {
-      const world = buildWilderness(state.worldSeed);
-      this.dungeonEntrances=planActIDungeonEntrances(world);
+      const world = exterior;
+      this.dungeonEntrances=world.dungeonEntrances;
       for (const structure of world.structures ?? []) buildings.set(structure.obstacle.id, structure);
       this.villageResidents = (world.villages ?? []).flatMap(v=>v.residents);
-      for(const npc of [...getTownManifest(),...this.villageResidents])
+      this.campResidents = world.campResidents;
+      for(const npc of [...this.campResidents,...this.villageResidents])
         this.npcPresets.set(npc.id,npcVisualPreset(npc.id,npc.role));
       this.rebuildArea(wildernessGroundLayout(world.terrain), world.layout.obstacles);
     } else {
-      const world = buildCryptWorld(dungeonRenderSeed(state));
-      this.rebuildArea(cryptGroundLayout(world.dungeon,state.dungeonId), world.layout.obstacles);
-      if(!state.dungeonId)this.decorativeProps=decorativeCryptProps(world.theme);
+      const world = interior;
+      if (!world) throw new Error('Missing active dungeon presentation');
+      this.rebuildArea(cryptGroundLayout(world.interior,state.dungeonId), world.layout.obstacles);
+      if(world.theme)this.decorativeProps=decorativeCryptProps(world.theme);
       // Open passages only: never paint or announce a hidden secret entrance.
-      for(const door of world.dungeon.doors) {
+      for(const door of world.interior.doors) {
         if(door.kind!=='open') continue;
         for(const foot of [door.portalA,door.portalB]) {
           const p=project(foot);
@@ -272,7 +279,7 @@ export class IsometricScene extends Phaser.Scene {
           this.dungeonDecor.fillStyle(0xdac295,.9).fillRect(p.x-20,p.y-7,4,9).fillRect(p.x+16,p.y-7,4,9);
         }
       }
-      for(const decoration of planOptionalDungeonDecorations(world.dungeon,state.dungeonId)){
+      for(const decoration of planOptionalDungeonDecorations(world.interior,state.dungeonId)){
         this.polygon(this.dungeonDecor,decoration.points.map(p=>project(p)),decoration.color);
       }
     }
@@ -382,7 +389,8 @@ export class IsometricScene extends Phaser.Scene {
     const body=(id:string,eventKey?:string)=>{const preset=propPreset(id,eventKey);return preset?propBody(preset):ground;};
     const actor = { bodyHeight: 42, bodyHalfWidth: 18 };
     const targets: IsometricTarget[] = [
-      ...dungeonPortalTargets(state,this.dungeonEntrances).map(p=>({...p,bodyHeight:58,bodyHalfWidth:26})),
+      ...dungeonPortalTargets(state,this.dungeonEntrances,
+        state.zone==='crypt'?this.bridge.dungeonExitPosition():undefined).map(p=>({...p,bodyHeight:58,bodyHalfWidth:26})),
       ...(state.storyEvidence?[{kind:'INTERACTABLE' as const,id:'story-evidence',
         position:state.storyEvidence.position,hitRadius:state.storyEvidence.hitRadius,...body('story-evidence')}]:[]),
       ...(state.cryptInteractables ?? []).map(p => ({ kind: 'INTERACTABLE' as const,
@@ -397,7 +405,7 @@ export class IsometricScene extends Phaser.Scene {
         position: { x: e.x, y: e.y }, hitRadius: e.type === 'crypt_lord' ? 58 : 43,
         alive: e.alive, bodyHeight: 50, bodyHalfWidth: 24 }))
     ];
-    if (state.zone === 'wilderness') for (const npc of getTownManifest()) {
+    if (state.zone === 'wilderness') for (const npc of this.campResidents) {
       targets.push({ kind: 'NPC', id: npc.id, position: npc.position,
         hitRadius: Math.max(24, npc.collisionRadius + 12), ...actor });
     }
@@ -479,7 +487,7 @@ export class IsometricScene extends Phaser.Scene {
       return;
     }
     this.release();
-    if (context.kind === 'NPC' && townEntry(context.id)?.capability !== 'existing') {
+    if (context.kind === 'NPC' && this.campResidents.find(npc => npc.id === context.id)?.capability !== 'existing') {
       this.bridge.command({ type: 'interactTown', entryId: context.id });
     } else if(context.kind==='INTERACTABLE'&&context.id==='story-evidence'){
       const state=this.bridge.presentationSnapshot();
@@ -528,7 +536,7 @@ export class IsometricScene extends Phaser.Scene {
     const specs:{id:string;point:Readonly<Point>;elevation:number;text:string;color:string;marker?:string}[]=[];
     if(state.zone==='wilderness'){
       const story=presentedNpcQuest(ACT_I_QUEST_CATALOG,state.questLedger);
-      for(const npc of getTownManifest()) {
+      for(const npc of this.campResidents) {
         const marker=npc.role==='quest'?questOfferMarker(story?.state.status??state.quest.status):roleMarker(npc.role);
         specs.push({id:'npc/'+npc.id,point:npc.position,elevation:48,text:t(npc.nameKey),marker,color:npc.role==='quest'&&marker?'#f4d18d':'#e4d9c6'});
       }
@@ -540,7 +548,8 @@ export class IsometricScene extends Phaser.Scene {
         specs.push({id:'npc/'+npc.id,point:npc.position,elevation:56,text:t('village.'+npc.id+'.name'),marker,color:questMarker?'#f4d18d':'#e4d9c6'});
       }
     }
-    for(const portal of dungeonPortalTargets(state,this.dungeonEntrances)){
+    for(const portal of dungeonPortalTargets(state,this.dungeonEntrances,
+      state.zone==='crypt'?this.bridge.dungeonExitPosition():undefined)){
       const name=state.zone==='crypt'?t('worldLabels.portalExit'):t(portal.id.endsWith(':mine')?'dungeon.mineName':portal.id.endsWith(':cave')?'dungeon.caveName':'dungeon.name');
       specs.push({id:'object/'+portal.id,point:portal.position,elevation:64,text:'◇  '+name,color:'#b9dcff'});
     }
@@ -900,9 +909,13 @@ export class IsometricScene extends Phaser.Scene {
     this.syncPopulationCamera();
     this.bridge.tick(delta);
     const state = this.bridge.presentationSnapshot();
-    if (state.worldSeed !== this.seed || state.zone !== this.zone || state.dungeonId!==this.dungeonId) {
+    const exterior = this.bridge.wildernessPresentation();
+    const interior = this.bridge.dungeonPresentation();
+    if (state.worldSeed !== this.seed || state.zone !== this.zone || state.dungeonId!==this.dungeonId
+      || (state.zone === 'wilderness' && exterior !== this.exterior)
+      || (state.zone === 'crypt' && interior !== this.interior)) {
       this.release();
-      this.rebuild(state);
+      this.rebuild(state, exterior, interior);
       const p = project(state.player);
       this.anchor.setPosition(p.x, p.y);
       this.cameras.main.centerOn(p.x, p.y);

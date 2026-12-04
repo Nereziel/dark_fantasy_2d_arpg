@@ -5,6 +5,7 @@ import type { EquipmentSlot, GroundItem } from '../data/items';
 import { DEFAULT_GROUND_LOOT_FILTER, filterVisibleGroundLoot, normalizeGroundLootFilter,
   type GroundLootFilter } from '../items/groundLootVisibility';
 import { newSessionSeed } from '../world/generator';
+import { buildWg8Wilderness } from '../world/wg8Wilderness';
 import { resolveSkillAim, type SkillAim } from '../input/skillAiming';
 import { GAME_BINDINGS } from '../input/gameBindings';
 import type { InputBinding } from '../input/bindings';
@@ -16,12 +17,18 @@ import type { MapProjection, MapProjectionOptions } from '../world/mapDiscovery'
 export class GameBridge implements GameStateReader {
   private simulation = new GameSimulation();
   private readonly liveCharacters=new Map<string,GameSimulation>();
-  constructor(private readonly sessions:{finitePopulation?:boolean;nextSeed?:()=>number;nextSessionId?:()=>string}={}) {}
+  constructor(private readonly sessions:{finitePopulation?:boolean;nextSeed?:()=>number;nextSessionId?:()=>string;
+    region?:'wg8'}={}) {}
 
   private freshLiveWorld():GameSimulation|null {
     const seed=(this.sessions.nextSeed??newSessionSeed)();
     if(!Number.isSafeInteger(seed)||seed<0||seed>0xffffffff)return null;
-    return new GameSimulation(seed);
+    try {
+      return new GameSimulation(seed,this.sessions.region==='wg8'?buildWg8Wilderness:undefined);
+    } catch (error) {
+      if (this.sessions.region==='wg8'&&error instanceof RangeError) return null;
+      throw error;
+    }
   }
   private selectLiveWorld(id:string,simulation:GameSimulation):boolean {
     this.liveCharacters.set(id,simulation);
@@ -32,7 +39,7 @@ export class GameBridge implements GameStateReader {
     this.emit();return true;
   }
   private prepareFiniteWorld(simulation:GameSimulation):boolean {
-    return this.sessions.finitePopulation===false||simulation.startFinitePopulation(
+    return (this.sessions.region!=='wg8'&&this.sessions.finitePopulation===false)||simulation.startFinitePopulation(
       (this.sessions.nextSessionId??(()=>crypto.randomUUID()))());
   }
   /** New named hero, new instance. Existing live heroes remain frozen. */
@@ -99,6 +106,10 @@ export class GameBridge implements GameStateReader {
   snapshot(): GameSnapshot { return this.simulation.snapshot(); }
   /** Frame consumers need live-zone data, not detached off-zone save archives. */
   presentationSnapshot(): GameSnapshot { return this.simulation.snapshot(false); }
+  wildernessPresentation() { return this.simulation.wildernessPresentation(); }
+  dungeonExitPosition() { return this.simulation.dungeonExitPosition(); }
+  dungeonPresentation() { return this.simulation.dungeonPresentation(); }
+  townDialogueEntry(id: string) { return this.simulation.townDialogueEntry(id); }
   get finitePopulationEnabled():boolean{return this.simulation.finitePopulationEnabled;}
   setPopulationCamera(context:Parameters<GameSimulation['setPopulationCamera']>[0]):void {
     this.simulation.setPopulationCamera(context);

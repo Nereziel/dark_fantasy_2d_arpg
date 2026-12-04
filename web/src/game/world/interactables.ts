@@ -20,10 +20,10 @@ export const WORLD_OBJECTS: readonly WorldObject[] = [
 export function isWorldObjectId(id: unknown): id is WorldObjectId {
   return id === 'soul-shrine' || id === 'field-chest';
 }
-export function getWorldObject(id: unknown, zone: ZoneId): WorldObject | null {
-  return WORLD_OBJECTS.find(o => o.zone === zone && o.id === id) ?? null;
+export function getWorldObject(id: unknown, zone: ZoneId, installed = WORLD_OBJECTS): WorldObject | null {
+  return installed.find(o => o.zone === zone && o.id === id) ?? null;
 }
-export function worldObjectsFor(zone: ZoneId): WorldObject[] {
-  return WORLD_OBJECTS.filter(o => o.zone === zone)
+export function worldObjectsFor(zone: ZoneId, installed = WORLD_OBJECTS): WorldObject[] {
+  return installed.filter(o => o.zone === zone)
     .map(o => ({ ...o, position: { ...o.position } }));
 }

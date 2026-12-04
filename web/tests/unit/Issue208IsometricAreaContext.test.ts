@@ -106,35 +106,29 @@ vi.mock('../../src/game/phaser/isometricGroundLayer', () => ({
   }
 }));
 
-vi.mock('../../src/game/world/wildernessRuntime', () => ({
-  buildWilderness(seed: number) {
-    return {
-      layout: { seed, camp: { x: 310, y: 705 }, obstacles: [] },
-      terrain: { width: seed === 43 ? 5200 : 6600,
-        height: seed === 43 ? 3600 : 4200, tiles: [], roads: [] },
-      features: [], structures: [], villages: []
-    };
-  }
-}));
-
-vi.mock('../../src/game/world/dungeonRuntime', () => ({
-  buildCryptWorld(seed: number) {
-    const mine = seed === ((42 ^ 0x4d494e45) >>> 0);
-    const obstacles = [{ id: 'fixture-wall', x: 1100, y: 500, width: 60, height: 60 }];
-    return {
-      layout: { seed, camp: { x: 310, y: 705 }, obstacles },
-      dungeon: { seed, width: mine ? 2000 : 1800, height: mine ? 1600 : 1280,
-        tiles: [], doors: [], obstacles },
-      theme: { roomVisuals: [], props: [] }
-    };
-  }
-}));
+function makeInterior(seed: number, mine: boolean) {
+  const obstacles = [{ id: 'fixture-wall', x: 1100, y: 500, width: 60, height: 60 }];
+  return {
+    layout: { seed, camp: { x: 310, y: 705 }, obstacles },
+    interior: { seed, width: mine ? 2000 : 1800, height: mine ? 1600 : 1280,
+      tiles: [], doors: [], obstacles },
+    theme: { roomVisuals: [], props: [] }
+  };
+}
 
 const origin = { x: 1400, y: 100 };
 const exterior = [-2800, 10, 10800, 5530];
 const interior = [120, 10, 3080, 1670];
 const mine = [-200, 10, 3600, 1930];
 const nextSeed = [-2200, 10, 8800, 4530];
+
+function makeExterior(seed: number, width: number, height: number) {
+  return {
+    layout: { seed, camp: { x: 310, y: 705 }, obstacles: [] },
+    terrain: { width, height, tiles: [], roads: [] },
+    dungeonEntrances: [], campResidents: getTownManifest()
+  };
+}
 
 function setup(realNpc = false, realOverlays = false) {
   ground.rebuild.mockClear();
@@ -154,9 +148,14 @@ function setup(realNpc = false, realOverlays = false) {
     enemies: [], interactables: [], effects: { player: [] },
     evadeCooldown: 0, status: 'idle', moveDestination: null
   } as unknown as GameSnapshot;
+  let exteriorWorld = makeExterior(state.worldSeed, 6600, 4200);
+  let interiorWorld: ReturnType<typeof makeInterior> | null = null;
   let eventListener: ((event: GameEvent) => void) | undefined;
   const bridge = {
     presentationSnapshot: () => state,
+    wildernessPresentation: () => exteriorWorld,
+    dungeonPresentation: () => interiorWorld,
+    dungeonExitPosition: () => ({ x: 310, y: 705 }),
     onEvent: (listener: (event: GameEvent) => void) => {
       eventListener = listener; return () => { eventListener = undefined; };
     },
@@ -179,6 +178,10 @@ function setup(realNpc = false, realOverlays = false) {
   }
   function transition(zone: GameSnapshot['zone'], dungeonId?: GameSnapshot['dungeonId'],
     worldSeed = state.worldSeed) {
+    if (worldSeed !== state.worldSeed) exteriorWorld = worldSeed === 43
+      ? makeExterior(worldSeed, 5200, 3600)
+      : makeExterior(worldSeed, 6600, 4200);
+    interiorWorld = zone === 'crypt' ? makeInterior(worldSeed, dungeonId === 'mine') : null;
     state = { ...state, zone, dungeonId, worldSeed,
       player: { ...state.player, x: zone === 'crypt' ? 310 : 900, y: 705 } };
     scene.update(1, 16);
@@ -191,7 +194,11 @@ function setup(realNpc = false, realOverlays = false) {
     scene.update(time, 17);
   }
   const emit = (event: GameEvent) => eventListener!(event);
-  return { scene, camera, pick, transition, frame, emit };
+  function replaceExterior() {
+    exteriorWorld = makeExterior(state.worldSeed, 8580, 5460);
+    scene.update(1, 16);
+  }
+  return { scene, camera, pick, transition, frame, emit, replaceExterior };
 }
 afterEach(() => vi.unstubAllGlobals());
 
@@ -245,6 +252,15 @@ describe('#208 owning-area isometric scene lifecycle', () => {
     expect(ground.rebuild).toHaveBeenLastCalledWith(
       expect.objectContaining({ width: 5200, height: 3600 }), origin);
     expect(camera.setBounds).toHaveBeenLastCalledWith(...nextSeed);
+  });
+
+  it('takes the installed exterior from the bridge even when the seed stays the same', () => {
+    const { replaceExterior, pick } = setup();
+    expect(pick({ x: 7500, y: 500 }).context.kind).toBe('INVALID');
+    replaceExterior();
+    expect(ground.rebuild).toHaveBeenLastCalledWith(
+      expect.objectContaining({ width: 8580, height: 5460 }), origin);
+    expect(pick({ x: 7500, y: 500 }).context.kind).toBe('GROUND');
   });
 
   it('blocks interior walls, accepts clear ground and discards old walls on exit', () => {

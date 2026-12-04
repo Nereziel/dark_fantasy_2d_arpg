@@ -75,6 +75,9 @@ jobs:
         run: npm ci --prefer-offline --no-audit --no-fund
       - name: Build static game
         if: steps.scope.outputs.publish == 'true' || steps.scope.outputs.validate == 'true'
+        env:
+          # Keep the authored-map regression fixtures on their original world.
+          VITE_ACT_I_WG8: ${{ steps.scope.outputs.validate == 'true' && '0' || '1' }}
         working-directory: web
         run: npm run build
       - name: Verify development preview is absent from production

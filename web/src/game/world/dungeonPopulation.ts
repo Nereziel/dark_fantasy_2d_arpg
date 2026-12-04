@@ -8,6 +8,7 @@ import {ACTOR_RADIUS,createZoneNavigation,type ZoneBounds} from './navigation';
 import {createCryptPack,type EnemyUnit} from '../enemies/enemies';
 import {validatedPopulationUnits} from './populationSnapshot';
 import {createOptionalDungeonPack,optionalDungeonBossAction,canResolveOptionalDungeonBossAction} from '../enemies/optionalDungeonEncounters';
+import type {WildernessRuntimeWorld} from './wildernessRuntime';
 
 export interface DungeonPopulationPlan {
   readonly worldSeed:number;
@@ -73,8 +74,11 @@ function populationOnInterior(seed:number,id:ActIDungeonId,level:number,
  * The simulation will use spatial activation and explicit boss mechanics. */
 export class ActIDungeonPopulation {
   private readonly rosters:ReadonlyMap<ActIDungeonId,DungeonPopulationPlan>;
-  constructor(readonly seed:number,level:number){
-    this.rosters=new Map(ACT_I_DUNGEON_IDS.map(id=>[id,planDungeonPopulation(seed,id,level)]));
+  constructor(readonly seed:number,level:number,interiors?:WildernessRuntimeWorld['dungeonInteriors']){
+    this.rosters=new Map(ACT_I_DUNGEON_IDS.map(id=>{
+      const interior=interiors?.[id];
+      return [id,interior?planCandidateDungeonPopulation(seed,id,level,interior):planDungeonPopulation(seed,id,level)];
+    }));
   }
   units(id:ActIDungeonId):EnemyUnit[]{
     const plan=this.rosters.get(id);

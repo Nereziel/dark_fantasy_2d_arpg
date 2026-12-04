@@ -8,9 +8,13 @@ import type { WorldLayout } from './generator';
 import { ACTOR_RADIUS, canOccupy, findPath } from './navigation';
 import { planForestTrail } from './forestTrail';
 import { validateWildernessTerrain as validateRegionalProposal } from './wildernessTerrain';
-import { planEnvironmentObjects } from './environmentInteractions';
+import { planEnvironmentObjects, type EnvironmentObject } from './environmentInteractions';
 import { planWorldEvents } from './worldEvents';
-import { getTownManifest } from './townManifest';
+import { getTownManifest, type TownEntry } from './townManifest';
+import type { Point } from '../core/types';
+import type { ActIDungeonEntrance, ActIDungeonId } from './actIDungeonEntrances';
+import type { ProceduralDungeonResult } from './proceduralDungeon';
+import type { ActIRegionManifest } from './actIRegionManifest';
 import { WORLD_OBJECTS } from './interactables';
 import { planSettlementStructures, type SettlementStructure, type StructureSite } from './settlementStructures';
 import { planRegionalLandscape, type RegionalLandform } from './regionalLandscape';
@@ -66,6 +70,8 @@ function withStoryRoads(
     roads, tiles: makeWildernessTiles(seed, roads) };
 }
 
+export type WildernessCampResident = TownEntry & { readonly approach?: Readonly<Point> };
+
 export interface WildernessRuntimeWorld {
   layout: WorldLayout;
   terrain: WildernessTerrainResult;
@@ -74,6 +80,13 @@ export interface WildernessRuntimeWorld {
   /** Optional for compatibility with existing fixture world manifests. */
   structures?: readonly SettlementStructure[];
   villages?: readonly VillagePopulation[];
+  /** Installed coordinates and, where available, certified interaction positions. */
+  campResidents?: readonly WildernessCampResident[];
+  /** Validated exterior links belonging to this particular wilderness. */
+  dungeonEntrances?: readonly ActIDungeonEntrance[];
+  dungeonInteriors?: Readonly<Partial<Record<ActIDungeonId, ProceduralDungeonResult>>>;
+  regionManifest?: Extract<ActIRegionManifest,{status:'planned'}>;
+  environmentObjects?: readonly EnvironmentObject[];
   region?: Extract<RegionalTopology,{ok:true}> & {
     readonly forms: readonly RegionalLandform[];
     readonly usedLandscapeFallback: boolean;
@@ -291,7 +304,7 @@ export function buildWilderness(seed: number): WildernessRuntimeWorld {
   if (recentWorlds.size >= MAX_CACHED_WORLDS) {
     recentWorlds.delete(recentWorlds.keys().next().value!);
   }
-  const published=withRegionalRoadNetwork(world);
+  const published={...withRegionalRoadNetwork(world),campResidents:getTownManifest()};
   recentWorlds.set(seed, published);
   return structuredClone(published);
 }
