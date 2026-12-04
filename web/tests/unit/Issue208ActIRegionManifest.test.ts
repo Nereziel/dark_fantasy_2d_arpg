@@ -1,12 +1,30 @@
 // MIT — #208 composed candidate manifest.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildActIRegionSiteCandidate } from '../../src/game/world/actIRegionSites';
 import { ACT_I_WG8_CANDIDATE_OPTIONS, generateActIRegionManifest, ownsActIRegionManifest,
   planActIRegionManifest } from '../../src/game/world/actIRegionManifest';
+import * as navigation from '../../src/game/world/navigation';
+import { planActIRegionDungeonLinks } from '../../src/game/world/regionDungeonLinks';
+import { planRegionStoryServices } from '../../src/game/world/regionStoryServices';
 
 const options = { cellSize: 20, bedCellSize: 20, settlementMode: 'native-pads' } as const;
 
 describe('#208 composed Act I region', () => {
+  it('provides the immutable obstacles needed to index story movement checks', () => {
+    const sites = buildActIRegionSiteCandidate(2246822507, { ...ACT_I_WG8_CANDIDATE_OPTIONS, maxAttempts: 1 });
+    const links = planActIRegionDungeonLinks(sites);
+    expect(links.status).toBe('planned');
+    const createNavigation = vi.spyOn(navigation, 'createZoneNavigation');
+    try {
+      expect(planRegionStoryServices(sites, links).status).toBe('planned');
+      expect(createNavigation.mock.calls.some(([, walls]) =>
+        walls && walls.length >= 32 && Object.isFrozen(walls) && walls.every(Object.isFrozen)
+      )).toBe(true);
+    } finally {
+      createNavigation.mockRestore();
+    }
+  }, 30000);
+
   it('uses the owning terrain and preserves story, dungeon, event and population identities', () => {
     const candidate = buildActIRegionSiteCandidate(2246822507, options);
     if (candidate.status !== 'accepted') throw Error('Reference region rejected');

@@ -75,7 +75,7 @@ export function planRegionStoryPopulation(c:ActIRegionSiteCandidate,roads:Region
   if(c.status!=='accepted'||events.status!=='planned')return reject('detached-plan');
   const sites=c.sitePlan.sites,byId=new Map(sites.map(s=>[s.id,s])),camp=byId.get('camp')!.point,
     huntSite=byId.get('act1.tainted_beasts')!,grave=byId.get('act1.grave_warden')!,
-    walls=[...c.terrain.surface.barriers,...sites.flatMap(s=>s.settlementPads?.buildings.map(b=>b.obstacle)??[])],
+    walls=Object.freeze([...c.terrain.surface.barriers,...sites.flatMap(s=>s.settlementPads?.buildings.map(b=>b.obstacle)??[])]),
     nav=createZoneNavigation(c.bounds,walls),seed=deriveRegionStreamSeed(c.worldSeed,'population');
   const clear=(a:Readonly<Point>,b:Readonly<Point>)=>nav.movementSegmentClear(a,b,walls,ACTOR_RADIUS);
   const route=(a:Readonly<Point>,b:Readonly<Point>):readonly Readonly<Point>[]|null=>{

@@ -74,7 +74,7 @@ export function planRegionWorldEvents(c:ActIRegionSiteCandidate,roads:RegionTrad
   if(plan.status!=='planned')return reject('road-rejected');
   const camp=byId.get('camp')!.point,
     mandatory=MANDATORY_FEATURE_IDS.map(id=>mandatoryWildernessFeatureAt(id,byId.get(id)!.point)),
-    walls=[...surface.barriers,...c.sitePlan.sites.flatMap(s=>s.settlementPads?.buildings.map(b=>b.obstacle)??[])],
+    walls=Object.freeze([...surface.barriers,...c.sitePlan.sites.flatMap(s=>s.settlementPads?.buildings.map(b=>b.obstacle)??[])]),
     nav=createZoneNavigation(bounds,walls);
   const clear=(a:Readonly<Point>,b:Readonly<Point>)=>nav.movementSegmentClear(a,b,walls,ACTOR_RADIUS);
   const route=(a:Readonly<Point>,b:Readonly<Point>):readonly Readonly<Point>[]|null=>{

@@ -100,7 +100,7 @@ export function planRegionOptionalBosses(c:ActIRegionSiteCandidate,roads:RegionT
       ...context.sites.filter(a=>a.id==='act1.context.ruin')].map(a=>a.footprint),
     banditCamp=context.sites.find(a=>a.id==='act1.context.bandit_camp')?.footprint,
     camp=sites.find(a=>a.id==='camp')!.point,
-    walls=[...s.barriers,...sites.flatMap(a=>a.settlementPads?.buildings.map(b=>b.obstacle)??[])],
+    walls=Object.freeze([...s.barriers,...sites.flatMap(a=>a.settlementPads?.buildings.map(b=>b.obstacle)??[])]),
     nav=createZoneNavigation(bounds,walls),nodes=new Map([...roads.nodes,...(roads.secondary?.nodes??[])].map(n=>[n.id,n.point]));
   const segment=(e:typeof roads.edges[number]):RegionReservedFootprint=>{
     const a=nodes.get(e.from)!,b=nodes.get(e.to)!;

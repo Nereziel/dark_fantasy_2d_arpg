@@ -103,7 +103,7 @@ export function planRegionStoryServices(c:ActIRegionSiteCandidate,links:RegionDu
     if(!p||p.id!==a.id||!same(p.center,a.point)||p.halfWidth*2!==a.footprint.width||p.halfHeight*2!==a.footprint.height)
       return reject('settlement-layout',a.id);
   }
-  const walls=[...s.barriers,...towns.flatMap(a=>a.settlementPads!.buildings.map(b=>b.obstacle))],
+  const walls=Object.freeze([...s.barriers,...towns.flatMap(a=>a.settlementPads!.buildings.map(b=>b.obstacle))]),
     nav=createZoneNavigation(bounds,walls),camp=byId.get('camp')!.point;
   const inside=(site:RegionReservedSite,p:Readonly<Point>,radius:number)=>{
     const f=site.footprint;

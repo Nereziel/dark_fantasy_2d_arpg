@@ -53,7 +53,7 @@ export function planRegionFieldObjects(c:ActIRegionSiteCandidate,roads:RegionTra
   if(plan.status!=='planned')return reject('road-rejected');
   const camp=c.sitePlan.sites.find(s=>s.id==='camp')?.point;
   if(!camp)return reject('detached-plan');
-  const walls=[...surface.barriers,...c.sitePlan.sites.flatMap(s=>s.settlementPads?.buildings.map(b=>b.obstacle)??[])],
+  const walls=Object.freeze([...surface.barriers,...c.sitePlan.sites.flatMap(s=>s.settlementPads?.buildings.map(b=>b.obstacle)??[])]),
     nav=createZoneNavigation(bounds,walls);
   const clear=(a:Readonly<Point>,b:Readonly<Point>)=>nav.movementSegmentClear(a,b,walls,ACTOR_RADIUS);
   const route=(a:Readonly<Point>,b:Readonly<Point>):readonly Readonly<Point>[]|null=>{

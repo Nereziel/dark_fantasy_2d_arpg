@@ -145,7 +145,7 @@ export function auditRegionSettlementPads(field: RegionBiomeField,sites: readonl
   const surface=field.surface;
   const plans=sites.flatMap(s=>s.settlementPads?[s.settlementPads]:[]);
   const buildings=plans.flatMap(p=>p.buildings),walls=buildings.map(b=>b.obstacle);
-  const obstacles=[...surface.barriers,...walls],nav=createZoneNavigation(surface.bounds,obstacles);
+  const obstacles=Object.freeze([...surface.barriers,...walls]),nav=createZoneNavigation(surface.bounds,obstacles);
   let allAccessClear=true,checkedSegmentCount=0;
   const check=(a: Readonly<Point>,b: Readonly<Point>): void=>{
     checkedSegmentCount++;

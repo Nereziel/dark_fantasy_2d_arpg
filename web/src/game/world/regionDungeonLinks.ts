@@ -77,7 +77,7 @@ export function planActIRegionDungeonLinks(c:ActIRegionSiteCandidate):RegionDung
   if(towns.some(a=>!a.settlementPads||a.settlementPads.id!==a.id||
     !same(a.settlementPads.center,a.point)||a.settlementPads.halfWidth*2!==a.footprint.width||
     a.settlementPads.halfHeight*2!==a.footprint.height))return reject('missing-settlement-layout');
-  const walls=[...s.barriers,...towns.flatMap(a=>a.settlementPads!.buildings.map(b=>b.obstacle))],
+  const walls=Object.freeze([...s.barriers,...towns.flatMap(a=>a.settlementPads!.buildings.map(b=>b.obstacle))]),
     nav=createZoneNavigation(bounds,walls),camp=byId.get('camp')!.point,
     footprintTest=createRegionSiteFootprintTest(c.biomes,'exploration');
   const clear=(a:Readonly<Point>,b:Readonly<Point>)=>nav.movementSegmentClear(a,b,walls,ACTOR_RADIUS);
