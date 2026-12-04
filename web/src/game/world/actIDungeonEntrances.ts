@@ -105,9 +105,9 @@ export function buildActIDungeonInterior(seed:number,id:ActIDungeonId):Procedura
   return generateProceduralDungeon(dungeonInteriorSeed(seed,id));
 }
 
-export function resolveActIDungeonInterior(world:WildernessRuntimeWorld,id:ActIDungeonId):ProceduralDungeonResult{
+export function installedActIDungeonInterior(world:WildernessRuntimeWorld,id:ActIDungeonId):ProceduralDungeonResult|undefined{
   const installed=world.dungeonInteriors?.[id];
-  if(!installed)return buildActIDungeonInterior(world.layout.seed,id);
+  if(!installed)return undefined;
   if(installed.seed!==dungeonInteriorSeed(world.layout.seed,id)||(installed.profile??'crypt')!==id
     ||!validateProceduralDungeon(installed).valid)throw new RangeError('Invalid installed dungeon interior');
   return installed;
