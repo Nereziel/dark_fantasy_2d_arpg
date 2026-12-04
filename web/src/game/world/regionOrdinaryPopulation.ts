@@ -1,7 +1,8 @@
 // MIT — #208 WG6b: finite ordinary group proposals on actual region geometry.
 // This is a roster manifest, not runtime activation, pursuit or a reward plan.
 import type {Point} from '../core/types';
-import type {EnemyType} from '../enemies/enemies';
+import {ENEMY_DEFINITIONS,type EnemyType} from '../enemies/enemies';
+import {CAMP_RADIUS} from './generator';
 import type {ActIRegionSiteCandidate} from './actIRegionSites';
 import type {RegionTradeRoadPlan} from './regionTradeRoads';
 import type {ContextPoiPlan} from './regionContextPois';
@@ -52,6 +53,21 @@ export interface RegionOrdinaryGroup {
   readonly context:RegionPopulationContext;
   readonly members:readonly PopulationMember[];
 }
+/** Candidate-only, explicit refinement of the final ordinary roster. The
+ * default packing, density and all required/optional special homes stay unchanged. */
+export interface RegionRouteCoverageRequest {
+  readonly baseline:readonly RegionOrdinaryGroup[];
+  readonly protectedHomes:readonly RegionReservedFootprint[];
+}
+export interface RegionRouteCoveragePilot {
+  readonly groups:readonly RegionOrdinaryGroup[];
+  readonly routeSamples:number;
+  readonly coveredBefore:number;
+  readonly coveredAfter:number;
+  readonly budget:number;
+  readonly status:'measured'|'route-unavailable';
+  readonly moves:readonly {readonly fromId:string;readonly toId:string;readonly gain:number}[];
+}
 export interface RegionOrdinaryCoverage extends RegionPopulationCoverage {
   readonly consideredCount:number;
   readonly placedGroups:number;
@@ -66,7 +82,8 @@ export type RegionOrdinaryPopulationPlan=
   | {readonly status:'rejected';readonly reason:RejectedDensity['reason']|'camp-access'|'invalid-obstacles'|'invalid-corruption-source'}
   | {readonly status:'planned';readonly seed:number;readonly terrainSeed:number;readonly density:PlannedDensity;
       readonly corruptionSources:readonly RegionCorruptionSource[];readonly groups:readonly RegionOrdinaryGroup[];
-      readonly coverage:readonly RegionOrdinaryCoverage[];readonly shortfall:number};
+      readonly coverage:readonly RegionOrdinaryCoverage[];readonly shortfall:number;
+      readonly routeCoveragePilot?:RegionRouteCoveragePilot};
 const reject=(reason:Extract<RegionOrdinaryPopulationPlan,{status:'rejected'}>['reason']):RegionOrdinaryPopulationPlan=>
   Object.freeze({status:'rejected',reason});
 const dist=(a:Readonly<Point>,b:Readonly<Point>)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -92,7 +109,8 @@ interface HomeCandidate {
  * placement fallback outside the mask or over a quota. Missing capacity
  * is explicit per biome, not a reason to waive safety or imply optimal packing. */
 export function planRegionOrdinaryPopulation(c:ActIRegionSiteCandidate,roads:RegionTradeRoadPlan,
-  context:ContextPoiPlan,field:RegionFieldObjectPlan,events:RegionWorldEventPlan):RegionOrdinaryPopulationPlan{
+  context:ContextPoiPlan,field:RegionFieldObjectPlan,events:RegionWorldEventPlan,
+  routeCoverage?:RegionRouteCoverageRequest):RegionOrdinaryPopulationPlan{
   const density=planRegionPopulationDensity(c,roads,context,field,events);
   if(density.status!=='planned')return reject(density.reason);
   if(c.status!=='accepted'||roads.status!=='planned'||context.status!=='planned')return reject('detached-plan');
@@ -207,7 +225,132 @@ export function planRegionOrdinaryPopulation(c:ActIRegionSiteCandidate,roads:Reg
     }
   }
   groups.sort((a,b)=>a.homeSampleId-b.homeSampleId);
+  let routeCoveragePilot:RegionRouteCoveragePilot|undefined;
+  if(routeCoverage){
+    // Reuse the canonical group factory and eligibility mask; never relocate
+    // an unowned home or waive the original packing checks.
+    const canonical=new Map(groups.map(g=>[g.id,g]));
+    const baseline=routeCoverage.baseline.map(g=>{
+      const original=canonical.get(g.id);
+      if(!original||JSON.stringify(g)!==JSON.stringify(original))
+        throw new RangeError('Route coverage baseline is not canonical');
+      return original;
+    });
+    if(new Set(baseline.map(g=>g.id)).size!==baseline.length)
+      throw new RangeError('Duplicate route coverage baseline');
+    const pilotWalls=Object.freeze(walls.map(w=>Object.freeze({...w})));
+    const pilotNav=createZoneNavigation(bounds,pilotWalls);
+    const homes=new Set(groups.map(g=>g.homeSampleId));
+    // Keep every original ordinary home near the camp, including possible
+    // introductory approaches, and never reuse a retired starter/boss slot.
+    const candidates=bins.flat().filter(a=>!homes.has(a.id)&&dist(a.point,camp.point)>1800&&
+      graph.componentBySample[a.id]===component);
+    routeCoveragePilot=refineRouteCoverage(baseline,routeCoverage.protectedHomes,
+      candidates,makeGroup,pilotNav,sites,camp.point,h);
+  }
   const coverage=Object.freeze(stats.map(r=>Object.freeze({...r,shortfall:r.targetGroups-r.placedGroups})));
   return Object.freeze({status:'planned',seed:c.worldSeed,terrainSeed:c.terrainSeed,density,
-    corruptionSources:corruption.sources,groups:Object.freeze(groups),coverage,shortfall:density.targetGroups-groups.length});
+    corruptionSources:corruption.sources,groups:Object.freeze(groups),coverage,shortfall:density.targetGroups-groups.length,
+    ...(routeCoveragePilot?{routeCoveragePilot}:{})});
+}
+
+
+// Working experimental limits, not release balance settings. Measure a
+// conservative near-home engagement proxy along the actual walking route.
+const ROUTE_SAMPLE_STEP=80,ROUTE_COVERAGE_RADIUS=180,ROUTE_MAX_SAMPLES=1024;
+const ROUTE_IDS=['camp','act1.corruption_site','act1.tainted_beasts','act1.abandoned_graveyard',
+  'act1.grave_warden','act1.evidence_lead','act1.crypt_entrance','camp'] as const;
+function refineRouteCoverage(baseline:readonly RegionOrdinaryGroup[],protectedHomes:readonly RegionReservedFootprint[],
+  candidates:readonly HomeCandidate[],makeGroup:(a:HomeCandidate)=>RegionOrdinaryGroup|null,
+  nav:ReturnType<typeof createZoneNavigation>,
+  sites:Extract<ActIRegionSiteCandidate,{status:'accepted'}>['sitePlan']['sites'],
+  camp:Readonly<Point>,h:number):RegionRouteCoveragePilot{
+  const budget=Math.min(12,Math.floor(baseline.length*.08));
+  const result=(groups:readonly RegionOrdinaryGroup[],samples:number,before:number,after:number,
+    moves:RegionRouteCoveragePilot['moves'],status:RegionRouteCoveragePilot['status']):RegionRouteCoveragePilot=>
+    Object.freeze({groups:Object.freeze([...groups].sort((a,b)=>a.homeSampleId-b.homeSampleId)),
+      routeSamples:samples,coveredBefore:before,coveredAfter:after,budget,status,moves:Object.freeze([...moves])});
+  const byId=new Map(sites.map(s=>[s.id,s])),samples:Point[]=[];
+  const sanctuaries=sites.flatMap(s=>s.kind==='settlement'&&s.settlementPads?
+    [{center:s.point,radius:s.id==='camp'?CAMP_RADIUS:
+      Math.min(s.settlementPads.halfWidth,s.settlementPads.halfHeight)}]:[]);
+  for(let leg=1;leg<ROUTE_IDS.length;leg++){
+    const from=byId.get(ROUTE_IDS[leg-1]!)!.point,to=byId.get(ROUTE_IDS[leg]!)!.point;
+    const path=nav.findMovementPath(from,to,ACTOR_RADIUS);
+    if(!path.length||dist(path.at(-1)!,to)>1e-8)
+      return result(baseline,0,0,0,[],'route-unavailable');
+    let previous=from,carry=0;
+    for(const next of path){
+      if(!nav.movementSegmentClear(previous,next,undefined,ACTOR_RADIUS))
+        return result(baseline,0,0,0,[],'route-unavailable');
+      const length=dist(previous,next);
+      if(length>0){
+        for(let d=ROUTE_SAMPLE_STEP-carry;d<=length;d+=ROUTE_SAMPLE_STEP){
+          const p={x:previous.x+(next.x-previous.x)*d/length,
+            y:previous.y+(next.y-previous.y)*d/length};
+          if(!sanctuaries.some(s=>dist(s.center,p)<=s.radius))samples.push(p);
+          if(samples.length>ROUTE_MAX_SAMPLES)return result(baseline,0,0,0,[],'route-unavailable');
+        }
+        carry=(carry+length)%ROUTE_SAMPLE_STEP;
+      }
+      previous=next;
+    }
+  }
+  if(!samples.length)return result(baseline,0,0,0,[],'route-unavailable');
+  const cover=(g:RegionOrdinaryGroup,indices:readonly number[]):number[]=>indices.filter(i=>{
+    const p=samples[i]!;
+    return dist(p,g.anchor)<=ROUTE_COVERAGE_RADIUS&&g.members.some(m=>
+      dist(p,m.spawn)<=ENEMY_DEFINITIONS[m.type].aggro&&nav.movementSegmentClear(m.spawn,p,undefined,ACTOR_RADIUS));
+  });
+  const indices=samples.map((_,i)=>i),covered=new Set<number>(),donors=new Map<string,RegionOrdinaryGroup>(),
+    groups=[...baseline];
+  for(const g of baseline){
+    const hits=cover(g,indices);
+    for(const i of hits)covered.add(i);
+    if(!hits.length&&dist(g.anchor,camp)>1800)donors.set(g.id,g);
+  }
+  const before=covered.size,uncovered=indices.filter(i=>!covered.has(i));
+  const composition=(g:RegionOrdinaryGroup)=>[g.biome,g.affinity,g.threat,
+    g.members.map(m=>m.type).sort().join(',')].join('|');
+  const donorKinds=new Set([...donors.values()].map(composition));
+  const gap=(a:RegionReservedFootprint,b:RegionReservedFootprint)=>Math.hypot(
+    Math.max(0,a.x-b.x-b.width,b.x-a.x-a.width),Math.max(0,a.y-b.y-b.height,b.y-a.y-a.height));
+  // Generate only candidates that could add uncovered route samples and can
+  // replace a completely off-route group with identical ecology/composition.
+  const available:{g:RegionOrdinaryGroup;hits:number[];rank:number;kind:string}[]=[];
+  for(const a of candidates){
+    const nearby=uncovered.filter(i=>dist(samples[i]!,a.point)<=ROUTE_COVERAGE_RADIUS);
+    if(!nearby.length||!nav.canOccupy(a.point,h))continue;
+    const g=makeGroup(a);
+    if(!g||protectedHomes.some(f=>gap(f,g.homeFootprint)<REGION_POPULATION_GROUP_GAP))continue;
+    const kind=composition(g);
+    if(!donorKinds.has(kind))continue;
+    const hits=cover(g,nearby);
+    if(hits.length)available.push({g,hits,rank:a.rank,kind});
+  }
+  const moves:{fromId:string;toId:string;gain:number}[]=[];
+  while(moves.length<budget){
+    let best:{candidate:typeof available[number];donor:RegionOrdinaryGroup;gain:number}|undefined;
+    for(const candidate of available){
+      const {g,hits,kind}=candidate,gain=hits.filter(i=>!covered.has(i)).length;
+      if(!gain||groups.some(x=>x.id===g.id))continue;
+      if(best&&(gain<best.gain||gain===best.gain&&
+        (candidate.rank>best.candidate.rank||candidate.rank===best.candidate.rank&&
+          g.homeSampleId>=best.candidate.g.homeSampleId)))continue;
+      const conflicts=groups.filter(x=>gap(x.homeFootprint,g.homeFootprint)<REGION_POPULATION_GROUP_GAP);
+      if(conflicts.length>1)continue;
+      const eligible=[...donors.values()].filter(d=>composition(d)===kind&&
+        (!conflicts.length||d.id===conflicts[0]!.id));
+      eligible.sort((a,b)=>a.homeSampleId-b.homeSampleId);
+      const donor=eligible[0];
+      if(donor)best={candidate,donor,gain};
+    }
+    if(!best)break;
+    const {candidate,donor,gain}=best;
+    groups.splice(groups.findIndex(g=>g.id===donor.id),1,candidate.g);
+    donors.delete(donor.id);
+    for(const i of candidate.hits)covered.add(i);
+    moves.push(Object.freeze({fromId:donor.id,toId:candidate.g.id,gain}));
+  }
+  return result(groups,samples.length,before,covered.size,moves,'measured');
 }
