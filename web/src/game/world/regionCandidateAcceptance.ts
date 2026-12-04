@@ -13,6 +13,7 @@ import { planRegionAnchorPlacement, validateRegionAnchorPlacementRequests,
   type ResolvedRegionAnchor } from './regionAnchorPlacement';
 
 export const REGION_CANDIDATE_MAX_ATTEMPTS=4;
+export const ACT_I_REGION_MAX_ATTEMPTS=12;
 export const REGION_CANDIDATE_DEFAULT_ATTEMPTS=3;
 const RETRY_STRIDE=0x9e3779b9; // odd: distinct uint32 seeds over the bounded sequence
 
@@ -63,8 +64,16 @@ export type RegionCandidateOutcome = AcceptedRegionCandidate|RejectedRegionCandi
  * root seed, no dependence on pass/bridge or future content RNG consumption.
  * Prefixes stay identical when the caller raises the attempt budget. */
 export function regionCandidateTerrainSeed(worldSeed: number,index: number): number {
+  return terrainSeedForAttempt(worldSeed,index,REGION_CANDIDATE_MAX_ATTEMPTS);
+}
+
+export function actIRegionTerrainSeed(worldSeed: number,index: number): number {
+  return terrainSeedForAttempt(worldSeed,index,ACT_I_REGION_MAX_ATTEMPTS);
+}
+
+function terrainSeedForAttempt(worldSeed: number,index: number,maxAttempts: number): number {
   if(!Number.isSafeInteger(worldSeed)||worldSeed<0||worldSeed>0xffffffff||
-    !Number.isSafeInteger(index)||index<0||index>=REGION_CANDIDATE_MAX_ATTEMPTS)
+    !Number.isSafeInteger(index)||index<0||index>=maxAttempts)
     throw new RangeError('Invalid region candidate seed or attempt');
   return (worldSeed+Math.imul(index,RETRY_STRIDE))>>>0;
 }

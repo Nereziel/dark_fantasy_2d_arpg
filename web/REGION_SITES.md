@@ -207,4 +207,10 @@ The travel planner tests an exact direct segment first. For longer obstructed tr
 
 The candidate session initializes encounters, map discovery, elevation projection and travel routing from one composed Act I manifest. Encounter initialization reuses the already validated population plan with the manifest's level. The initial map observation uses the proposed camp and the caller's reveal radius.
 
-The explicit candidate sweep runs `tests/unit/Issue208ActIRegionSweep.test.ts` with `ACT_I_CANDIDATE_SWEEP_COUNT=250` and start offsets 0, 250, 500 and 750 in `ACT_I_CANDIDATE_SWEEP_START`. Each shard reports failed seeds and their manifest stages. Acceptance requires every shard to pass.
+Candidate generation tries the complete manifest on each eligible terrain within the site attempt budget. Each batch of four terrain attempts tries authored placements first and then eligible wider settlement placements before moving to the next batch. A failure in a later stage advances to the next eligible terrain. All content uses the original world seed. The site-only preview still selects its first valid placement with its existing budget.
+
+The WG8 acceptance configuration uses an 8,580 × 5,460 region, 20-unit surface and bed resolution, and up to twelve terrain attempts. It uses the existing mixed-dry settlement pads and bounded wider settlement placement rules. The sweep records how many successful roots needed a terrain beyond the first batch and the longest search in each shard.
+
+Settlement audits and the dungeon, story, field, event and population planners pass immutable obstacle lists to the existing regional navigation index. The index narrows the obstacles tested by each movement check. The same occupancy and swept-collision predicates still determine each route.
+
+The manual **Act I candidate manifest sweep** workflow runs `tests/unit/Issue208ActIRegionSweep.test.ts` with `ACT_I_CANDIDATE_SWEEP_COUNT=250` and start offsets 0, 250, 500 and 750 in `ACT_I_CANDIDATE_SWEEP_START`. Each shard reports failed world seeds, site IDs with no local placement, and later manifest failures by terrain attempt. Acceptance requires every shard to pass on the same commit.

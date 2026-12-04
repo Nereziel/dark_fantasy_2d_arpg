@@ -1,6 +1,6 @@
 // MIT — #208 composed candidate region. Installed gameplay uses its own entry point.
-import { ACT_I_SECONDARY_TRAIL_SITE_IDS, type AcceptedActIRegionSites,
-  type ActIRegionSiteCandidate } from './actIRegionSites';
+import { ACT_I_SECONDARY_TRAIL_SITE_IDS, iterateActIRegionSiteCandidates, type AcceptedActIRegionSites,
+  type ActIRegionSiteAttempt, type ActIRegionSiteCandidate, type ActIRegionSiteOptions } from './actIRegionSites';
 import { planRegionTradeRoads, type PlannedRegionTradeRoads } from './regionTradeRoads';
 import { planRegionContextPois, type ContextPoiPlan } from './regionContextPois';
 import { planRegionFieldObjects, type RegionFieldObjectPlan } from './regionFieldObjects';
@@ -9,6 +9,16 @@ import { planActIRegionDungeonLinks, type RegionDungeonLink } from './regionDung
 import { planRegionDungeonContent, type RegionDungeonContentPlan } from './regionDungeonContent';
 import { planRegionStoryServices, type RegionStoryServicePlan } from './regionStoryServices';
 import { planRegionOptionalBosses, type RegionOptionalBossPlan } from './regionOptionalBosses';
+import { ACT_I_REGION_MAX_ATTEMPTS } from './regionCandidateAcceptance';
+
+export const ACT_I_WG8_CANDIDATE_OPTIONS = Object.freeze({
+  bounds: Object.freeze({ width: 8580, height: 5460 }),
+  cellSize: 20,
+  bedCellSize: 20,
+  settlementMode: 'mixed-dry-pads',
+  settlementSearch: 'bounded-wider',
+  maxAttempts: ACT_I_REGION_MAX_ATTEMPTS
+} satisfies ActIRegionSiteOptions);
 
 type Planned<T> = Extract<T, { status: 'planned' }>;
 interface PlannedDungeon {
@@ -35,6 +45,13 @@ interface RejectedActIRegionManifest {
   readonly objectId?: string;
 }
 export type ActIRegionManifest = PlannedActIRegionManifest | RejectedActIRegionManifest;
+interface ManifestAttemptFailure extends RejectedActIRegionManifest {
+  readonly terrainSeed: number;
+}
+type GeneratedActIRegionManifest = PlannedActIRegionManifest | (RejectedActIRegionManifest & {
+  readonly siteAttempts: readonly ActIRegionSiteAttempt[];
+  readonly manifestAttempts: readonly ManifestAttemptFailure[];
+});
 const plannedManifests = new WeakSet<PlannedActIRegionManifest>();
 
 export function ownsActIRegionManifest(manifest: ActIRegionManifest): manifest is PlannedActIRegionManifest {
@@ -46,11 +63,15 @@ function reject(stage: RejectedActIRegionManifest['stage'], reason: string,
   return Object.freeze({ status: 'rejected', stage, reason, ...(objectId ? { objectId } : {}) });
 }
 
+function validateLevel(level: number): void {
+  if (!Number.isSafeInteger(level) || level < 1 || level > 100) throw new RangeError('Invalid region level');
+}
+
 /** Assemble an accepted candidate through the same bounded planners used
  * by the stage diagnostics. Publish all required placements together.
  */
 export function planActIRegionManifest(sites: ActIRegionSiteCandidate, level: number): ActIRegionManifest {
-  if (!Number.isSafeInteger(level) || level < 1 || level > 100) throw new RangeError('Invalid region level');
+  validateLevel(level);
   if (sites.status !== 'accepted') return reject('sites', sites.reason);
 
   const roads = planRegionTradeRoads(sites.biomes, sites.sitePlan.sites, {
@@ -81,4 +102,27 @@ export function planActIRegionManifest(sites: ActIRegionSiteCandidate, level: nu
     story, field, events, population });
   plannedManifests.add(manifest);
   return manifest;
+}
+
+/** Accept a terrain only after all content stages succeed for the same world seed. */
+export function generateActIRegionManifest(
+  worldSeed: number, level: number, options?: ActIRegionSiteOptions
+): GeneratedActIRegionManifest {
+  validateLevel(level);
+  const candidates = iterateActIRegionSiteCandidates(worldSeed, options);
+  const manifestAttempts: ManifestAttemptFailure[] = [];
+  let step = candidates.next();
+  while (!step.done) {
+    const sites = step.value;
+    const manifest = planActIRegionManifest(sites, level);
+    if (manifest.status === 'planned') return manifest;
+    manifestAttempts.push(Object.freeze({ ...manifest, terrainSeed: sites.terrainSeed }));
+    step = candidates.next();
+  }
+  const firstFailure = manifestAttempts[0] ?? reject('sites', step.value.reason);
+  return Object.freeze({
+    ...firstFailure,
+    siteAttempts: step.value.attempts,
+    manifestAttempts: Object.freeze(manifestAttempts)
+  });
 }

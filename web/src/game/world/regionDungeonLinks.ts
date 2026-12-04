@@ -1,11 +1,10 @@
 // MIT — #208 WG5e: bind accepted region reservations to validated interior
 // candidates. This manifest is not a transition authorization or live install.
 import type { Point } from '../core/types';
-import { ACT_I_REGION_SITE_SPECS,actIRegionSiteDisplacementLimit,type ActIRegionSiteCandidate } from './actIRegionSites';
+import { ACT_I_REGION_SITE_SPECS,actIRegionSiteDisplacementLimit,hasActIRegionTerrainAttempt,type ActIRegionSiteCandidate } from './actIRegionSites';
 import { ACT_I_DUNGEON_IDS,buildActIDungeonInteriorCandidate,dungeonInteriorSeed,
   type ActIDungeonId,type ActIDungeonEntrance } from './actIDungeonEntrances';
 import { REGION_GENERATOR_VERSION } from './macroGeography';
-import { REGION_CANDIDATE_MAX_ATTEMPTS,regionCandidateTerrainSeed } from './regionCandidateAcceptance';
 import { regionSiteFootprintsSeparated,type RegionReservedSite } from './regionSiteReservations';
 import { createRegionSiteFootprintTest } from './regionSuitability';
 import { REGION_BIOMES } from './regionBiomes';
@@ -51,10 +50,7 @@ export function planActIRegionDungeonLinks(c:ActIRegionSiteCandidate):RegionDung
   if(c.status!=='accepted')return reject('site-candidate-rejected');
   const s=c.terrain.surface,{bounds}=s,cols=Math.ceil(bounds.width/SAMPLE),rows=Math.ceil(bounds.height/SAMPLE);
   if(c.version!==REGION_GENERATOR_VERSION||s.version!==c.version||
-    !Number.isSafeInteger(c.worldSeed)||c.worldSeed<0||c.worldSeed>0xffffffff||
-    !Number.isSafeInteger(c.selectedAttempt)||c.selectedAttempt<0||c.selectedAttempt>=REGION_CANDIDATE_MAX_ATTEMPTS||
-    c.terrainSeed!==regionCandidateTerrainSeed(c.worldSeed,c.selectedAttempt)||
-    c.attempts[c.selectedAttempt]?.terrainSeed!==c.terrainSeed||c.attempts[c.selectedAttempt]?.failure!==null||
+    !hasActIRegionTerrainAttempt(c)||
     c.biomes.surface!==s||c.biomes.worldSeed!==c.worldSeed||c.biomes.terrainSeed!==c.terrainSeed||
     s.seed!==c.terrainSeed||c.bounds.width!==bounds.width||c.bounds.height!==bounds.height||
     !Number.isSafeInteger(cols*rows)||cols*rows<=0||cols*rows>MAX_SAMPLES)
@@ -81,7 +77,7 @@ export function planActIRegionDungeonLinks(c:ActIRegionSiteCandidate):RegionDung
   if(towns.some(a=>!a.settlementPads||a.settlementPads.id!==a.id||
     !same(a.settlementPads.center,a.point)||a.settlementPads.halfWidth*2!==a.footprint.width||
     a.settlementPads.halfHeight*2!==a.footprint.height))return reject('missing-settlement-layout');
-  const walls=[...s.barriers,...towns.flatMap(a=>a.settlementPads!.buildings.map(b=>b.obstacle))],
+  const walls=Object.freeze([...s.barriers,...towns.flatMap(a=>a.settlementPads!.buildings.map(b=>b.obstacle))]),
     nav=createZoneNavigation(bounds,walls),camp=byId.get('camp')!.point,
     footprintTest=createRegionSiteFootprintTest(c.biomes,'exploration');
   const clear=(a:Readonly<Point>,b:Readonly<Point>)=>nav.movementSegmentClear(a,b,walls,ACTOR_RADIUS);

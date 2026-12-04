@@ -1,8 +1,7 @@
 // MIT — #208 WG6a: sample-derived ordinary population capacity on the
 // owning candidate. No enemy creation, runtime safe zones or activation.
 import type {Point} from '../core/types';
-import {ACT_I_REGION_SITE_SPECS,actIRegionSiteDisplacementLimit,type ActIRegionSiteCandidate} from './actIRegionSites';
-import {regionCandidateTerrainSeed,REGION_CANDIDATE_MAX_ATTEMPTS} from './regionCandidateAcceptance';
+import {ACT_I_REGION_SITE_SPECS,actIRegionSiteDisplacementLimit,hasActIRegionTerrainAttempt,type ActIRegionSiteCandidate} from './actIRegionSites';
 import {REGION_BIOMES,type RegionBiome} from './regionBiomes';
 import {REGION_CONTEXT_POI_SPECS,REGION_FIELD_RESERVATION_SPECS,REGION_EVENT_RESERVATION_SPECS,
   type ContextPoiPlan,type ContextPoiAttempt,type ContextPoiReservation} from './regionContextPois';
@@ -71,10 +70,7 @@ export function planRegionPopulationDensity(c:ActIRegionSiteCandidate,roads:Regi
   if(events.status!=='planned')return reject('event-rejected');
   const s=c.terrain.surface,{bounds}=s,step=REGION_POPULATION_SAMPLE_SIZE,
     columns=Math.ceil(bounds.width/step),rows=Math.ceil(bounds.height/step),count=columns*rows;
-  if(!Number.isSafeInteger(c.worldSeed)||c.worldSeed<0||c.worldSeed>0xffffffff||
-    !Number.isSafeInteger(c.selectedAttempt)||c.selectedAttempt<0||c.selectedAttempt>=REGION_CANDIDATE_MAX_ATTEMPTS||
-    c.terrainSeed!==regionCandidateTerrainSeed(c.worldSeed,c.selectedAttempt)||
-    c.attempts[c.selectedAttempt]?.terrainSeed!==c.terrainSeed||c.attempts[c.selectedAttempt]?.failure!==null||
+  if(!hasActIRegionTerrainAttempt(c)||
     c.biomes.surface!==s||c.biomes.worldSeed!==c.worldSeed||c.biomes.terrainSeed!==c.terrainSeed||
     s.seed!==c.terrainSeed||c.bounds.width!==bounds.width||c.bounds.height!==bounds.height||
     field.worldSeed!==c.worldSeed||field.terrainSeed!==c.terrainSeed||events.worldSeed!==c.worldSeed||events.terrainSeed!==c.terrainSeed||
