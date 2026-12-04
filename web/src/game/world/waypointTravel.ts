@@ -56,6 +56,8 @@ export interface WaypointTravelContext {
   readonly zone: ZoneId;
   readonly player: Readonly<Point> & { readonly alive: boolean };
   readonly activated: readonly WaypointId[];
+  /** Position supplied by the owning simulation, including explicit absence. */
+  readonly campWaypoint?: Omit<WaypointDefinition, 'id'> | null;
 }
 export interface WaypointTravelPlan {
   readonly from: WaypointId;
@@ -106,11 +108,17 @@ export function planWaypointTravel(
   if (!context || context.zone !== 'wilderness' || !context.player
     || context.player.alive !== true || !finitePoint(context.player)
     || !safeWorld(context.world) || !validActivation(context.activated)) return null;
-  const target = waypointDefinition(destinationId);
+  const resolve = (id: unknown): WaypointDefinition | null => {
+    if (id !== 'town.waypoint' || context.campWaypoint === undefined) return waypointDefinition(id);
+    const waypoint = context.campWaypoint;
+    return waypoint && finitePoint(waypoint.position) && Number.isFinite(waypoint.interactionRange)
+      && waypoint.interactionRange > 0 ? { ...waypoint, id } : null;
+  };
+  const target = resolve(destinationId);
   if (!target || !context.activated.includes(target.id)
     || !safeDestination(target, context.world)) return null;
   const sources = context.activated.flatMap(id => {
-    const source = waypointDefinition(id);
+    const source = resolve(id);
     if (!source || source.id === target.id || !safeDestination(source, context.world)) return [];
     const separation = Math.hypot(
       source.position.x - context.player.x, source.position.y - context.player.y);

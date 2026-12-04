@@ -366,10 +366,11 @@ export function createZoneChunkStreaming(dimensions: ZoneBounds) {
   function createChunkIndex(world: Readonly<WildernessRuntimeWorld>): ChunkIndex {
     assertWorld(world);
     const terrain = world.terrain, layout = world.layout;
+    const campResidents = world.campResidents ?? getTownManifest();
     const anchors: ChunkAnchor[] = [
       { id: 'camp', kind: 'camp', position: copyPoint(CAMP), radius: 0 },
       { id: 'crypt_gate', kind: 'cryptGate', position: copyPoint(CRYPT_GATE), radius: 30 },
-      ...getTownManifest().map(town => ({
+      ...campResidents.map(town => ({
         id: town.id, kind: 'town' as const,
         position: copyPoint(town.position), radius: town.collisionRadius
       })),
@@ -397,7 +398,7 @@ export function createZoneChunkStreaming(dimensions: ZoneBounds) {
         includeFact('chestOpened', obj.id, obj.position);
       }
     }
-    for (const town of getTownManifest()) {
+    for (const town of campResidents) {
       if (town.role === 'waypoint') includeFact('waypointActivated', town.id, town.position);
     }
 

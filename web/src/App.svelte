@@ -60,9 +60,7 @@
     MERCHANT_ID, BLACKSMITH_ID, type NpcId, type TradeNpcId
   } from './game/world/npcs';
   import { WARDEN_ID } from './game/quests/firstQuest';
-  import { townEntry, type TownEntry } from './game/world/townManifest';
-  import { buildWilderness } from './game/world/wildernessRuntime';
-  import { villageTownEntries, resolveRegionalTownEntry } from './game/world/villageDialogue';
+  import type { TownEntry } from './game/world/townManifest';
   import { VILLAGE_QUESTS } from './game/quests/villageQuests';
   import { CLASSES, type ClassId } from './game/data/classes';
   import { createCharacterId } from './game/creation/characterCreation';
@@ -589,8 +587,7 @@
       if (event.type === 'zoneChanged' && playing) notify('');
       if (event.type === 'townInteraction' && playing) {
         rememberModalOrigin();
-        townModal = townEntry(event.entryId) ?? resolveRegionalTownEntry(event.entryId,
-          villageTownEntries(buildWilderness(bridge.snapshot().worldSeed).villages));
+        townModal = bridge.townDialogueEntry(event.entryId);
         if (!townModal) return;
         tradeNpc = null;
         dialogueOpen = false;
