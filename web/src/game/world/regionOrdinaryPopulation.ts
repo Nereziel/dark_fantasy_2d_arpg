@@ -14,7 +14,7 @@ import {REGION_BIOMES,type RegionBiome} from './regionBiomes';
 import {buildRegionCorruptionField,type RegionCorruptionSource} from './regionCorruption';
 import {deriveRegionStreamSeed} from './macroGeography';
 import {analyzeRegionSurfaceConnectivity} from './regionSurfaceConnectivity';
-import {ACTOR_RADIUS,createZoneNavigation} from './navigation';
+import {ACTOR_RADIUS,createZoneNavigation,type Obstacle} from './navigation';
 import {CHUNK_SIZE,type ChunkId} from './chunkStreaming';
 import type {PopulationMember} from './wildernessPopulation';
 import type {RegionReservedFootprint} from './regionSiteReservations';
@@ -246,7 +246,7 @@ export function planRegionOrdinaryPopulation(c:ActIRegionSiteCandidate,roads:Reg
     const candidates=bins.flat().filter(a=>!homes.has(a.id)&&dist(a.point,camp.point)>1800&&
       graph.componentBySample[a.id]===component);
     routeCoveragePilot=refineRouteCoverage(baseline,routeCoverage.protectedHomes,
-      candidates,makeGroup,pilotNav,sites,camp.point,h);
+      candidates,makeGroup,pilotNav,pilotWalls,sites,camp.point,h);
   }
   const coverage=Object.freeze(stats.map(r=>Object.freeze({...r,shortfall:r.targetGroups-r.placedGroups})));
   return Object.freeze({status:'planned',seed:c.worldSeed,terrainSeed:c.terrainSeed,density,
@@ -262,7 +262,7 @@ const ROUTE_IDS=['camp','act1.corruption_site','act1.tainted_beasts','act1.aband
   'act1.grave_warden','act1.evidence_lead','act1.crypt_entrance','camp'] as const;
 function refineRouteCoverage(baseline:readonly RegionOrdinaryGroup[],protectedHomes:readonly RegionReservedFootprint[],
   candidates:readonly HomeCandidate[],makeGroup:(a:HomeCandidate)=>RegionOrdinaryGroup|null,
-  nav:ReturnType<typeof createZoneNavigation>,
+  nav:ReturnType<typeof createZoneNavigation>,walls:readonly Obstacle[],
   sites:Extract<ActIRegionSiteCandidate,{status:'accepted'}>['sitePlan']['sites'],
   camp:Readonly<Point>,h:number):RegionRouteCoveragePilot{
   const budget=Math.min(12,Math.floor(baseline.length*.08));
@@ -281,7 +281,7 @@ function refineRouteCoverage(baseline:readonly RegionOrdinaryGroup[],protectedHo
       return result(baseline,0,0,0,[],'route-unavailable');
     let previous=from,carry=0;
     for(const next of path){
-      if(!nav.movementSegmentClear(previous,next,undefined,ACTOR_RADIUS))
+      if(!nav.movementSegmentClear(previous,next,walls,ACTOR_RADIUS))
         return result(baseline,0,0,0,[],'route-unavailable');
       const length=dist(previous,next);
       if(length>0){
@@ -300,7 +300,7 @@ function refineRouteCoverage(baseline:readonly RegionOrdinaryGroup[],protectedHo
   const cover=(g:RegionOrdinaryGroup,indices:readonly number[]):number[]=>indices.filter(i=>{
     const p=samples[i]!;
     return dist(p,g.anchor)<=ROUTE_COVERAGE_RADIUS&&g.members.some(m=>
-      dist(p,m.spawn)<=ENEMY_DEFINITIONS[m.type].aggro&&nav.movementSegmentClear(m.spawn,p,undefined,ACTOR_RADIUS));
+      dist(p,m.spawn)<=ENEMY_DEFINITIONS[m.type].aggro&&nav.movementSegmentClear(m.spawn,p,walls,ACTOR_RADIUS));
   });
   const indices=samples.map((_,i)=>i),covered=new Set<number>(),donors=new Map<string,RegionOrdinaryGroup>(),
     groups=[...baseline];
