@@ -671,7 +671,12 @@ export class GameSimulation {
   }
 
   private environmentFor(world: WildernessRuntimeWorld): EnvironmentObject[] {
-    return world.regionManifest ? [] : planEnvironmentObjects(world.layout.seed,world.layout,world.features);
+    return world.environmentObjects ? [...world.environmentObjects] : planEnvironmentObjects(world.layout.seed,world.layout,world.features);
+  }
+
+  private canReachEnvironment(object:EnvironmentObject): boolean {
+    return distance(this.player,object.position)<=object.reach
+      &&(!this.wilderness.regionManifest||this.areaNavigation.hasLineOfSight(this.player,object.position,this.world.obstacles));
   }
 
   private installedObjects(world=this.wilderness) {
@@ -979,7 +984,7 @@ export class GameSimulation {
     }
     const object=planEnvironmentInteraction(id,this.environmentPlan,[...this.environmentUsed]);
     if(!object){this.pendingEnvironmentId=null;return;}
-    if(distance(this.player,object.position)>object.reach)return;
+    if(!this.canReachEnvironment(object))return;
     const lootId='env-loot-'+object.id;
     if(object.kind==='chest'&&this.groundLoot.length>=100
       &&this.inventory.every(slot=>slot!==null)){
@@ -2161,9 +2166,10 @@ export class GameSimulation {
       this.warriorAction=null;
       this.classAction=null;
       this.warriorPending=null;
-      const route=distance(this.player,object.position)>object.reach
+      const reachable=this.canReachEnvironment(object);
+      const route=!reachable
         ? this.areaNavigation.findPath(this.player,object.position,ACTOR_RADIUS,this.world.obstacles):[];
-      if(distance(this.player,object.position)>object.reach&&!route.length)return;
+      if(!reachable&&!route.length)return;
       this.movePath=route;
       this.attackTarget=null;
       this.pickupTarget=null;
@@ -4732,7 +4738,7 @@ export class GameSimulation {
       const object=planEnvironmentInteraction(this.pendingEnvironmentId,
         this.environmentPlan,[...this.environmentUsed]);
       if(!object||this.zone!=='wilderness')this.pendingEnvironmentId=null;
-      else if(distance(this.player,object.position)<=object.reach)this.tryInteractEnvironment();
+      else if(this.canReachEnvironment(object))this.tryInteractEnvironment();
       else {
         const waypoint=this.movePath[0]??object.position;
         if(distance(this.player,waypoint)<9)this.movePath.shift();

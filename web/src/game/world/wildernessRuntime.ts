@@ -8,7 +8,7 @@ import type { WorldLayout } from './generator';
 import { ACTOR_RADIUS, canOccupy, findPath } from './navigation';
 import { planForestTrail } from './forestTrail';
 import { validateWildernessTerrain as validateRegionalProposal } from './wildernessTerrain';
-import { planEnvironmentObjects } from './environmentInteractions';
+import { planEnvironmentObjects, type EnvironmentObject } from './environmentInteractions';
 import { planWorldEvents } from './worldEvents';
 import { getTownManifest, type TownEntry } from './townManifest';
 import type { Point } from '../core/types';
@@ -86,6 +86,7 @@ export interface WildernessRuntimeWorld {
   dungeonEntrances?: readonly ActIDungeonEntrance[];
   dungeonInteriors?: Readonly<Partial<Record<ActIDungeonId, ProceduralDungeonResult>>>;
   regionManifest?: Extract<ActIRegionManifest,{status:'planned'}>;
+  environmentObjects?: readonly EnvironmentObject[];
   region?: Extract<RegionalTopology,{ok:true}> & {
     readonly forms: readonly RegionalLandform[];
     readonly usedLandscapeFallback: boolean;

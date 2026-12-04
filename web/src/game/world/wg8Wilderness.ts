@@ -1,5 +1,6 @@
 // MIT — install one accepted WG8 manifest into the main game's world contracts.
-import { ACT_I_WG8_CANDIDATE_OPTIONS, generateActIRegionManifest } from './actIRegionManifest';
+import { ACT_I_WG8_CANDIDATE_OPTIONS, generateActIRegionManifest, ownsActIRegionManifest,
+  type ActIRegionManifest } from './actIRegionManifest';
 import { createActIRegionMap } from './actIRegionMap';
 import { getTownManifest } from './townManifest';
 import type { TerrainId } from './wildernessTerrain';
@@ -7,6 +8,7 @@ import type { WildernessRuntimeWorld } from './wildernessRuntime';
 import type { VillagePopulation } from './villagePopulation';
 import type { MapTerrainId } from './mapDiscovery';
 import { MAP_CELL_SIZE } from './mapDiscovery';
+import { planWg8EnvironmentObjects } from './environmentInteractions';
 
 const groundMaterial: Partial<Record<MapTerrainId,TerrainId>> = {
   'dry-scrub':'dead_leaves', meadow:'dark_grass', woodland:'dark_grass',
@@ -17,7 +19,13 @@ const groundMaterial: Partial<Record<MapTerrainId,TerrainId>> = {
 export function buildWg8Wilderness(seed: number): WildernessRuntimeWorld {
   const manifest = generateActIRegionManifest(seed, 1, ACT_I_WG8_CANDIDATE_OPTIONS);
   if (manifest.status === 'rejected') throw new RangeError(`WG8 ${manifest.stage}: ${manifest.reason}`);
+  return installWg8Wilderness(manifest);
+}
+
+export function installWg8Wilderness(manifest: ActIRegionManifest): WildernessRuntimeWorld {
+  if (!ownsActIRegionManifest(manifest)) throw new RangeError('WG8 manifest is not owned by the generator');
   const { sites, story, dungeons, population } = manifest;
+  const seed = sites.worldSeed;
   const { camp, terrain } = createActIRegionMap(manifest, 'world-' + seed + '-hero');
   const pads = sites.sitePlan.sites.flatMap(site => site.settlementPads ? [site.settlementPads] : []);
   const structures = pads.flatMap(pad => pad.buildings.map(building => ({
@@ -48,6 +56,7 @@ export function buildWg8Wilderness(seed: number): WildernessRuntimeWorld {
   };
   return {
     layout, structures, villages, campResidents, regionManifest:manifest, usedFeatureFallback:false,
+    environmentObjects:planWg8EnvironmentObjects(manifest,layout),
     features:[...story.features,...manifest.events.events.map(event => event.feature),
       ...population.bosses.map(boss => boss.feature)],
     dungeonEntrances:dungeons.map(dungeon => dungeon.link.entrance),

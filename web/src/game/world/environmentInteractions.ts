@@ -7,11 +7,12 @@
 import type { Point } from '../core/types';
 import type { WorldLayout } from './generator';
 import { CAMP, CAMP_RADIUS } from './generator';
-import { ACTOR_RADIUS, WORLD_HEIGHT, WORLD_WIDTH, canOccupy, findPath } from './navigation';
+import { ACTOR_RADIUS, WORLD_HEIGHT, WORLD_WIDTH, canOccupy, createZoneNavigation, findPath } from './navigation';
 import type { WildernessFeature } from './wildernessFeatures';
 import { MANDATORY_FEATURE_IDS } from './wildernessFeatures';
 import { WORLD_OBJECTS } from './interactables';
 import { NPC_POSITIONS } from './npcs';
+import type { ActIRegionManifest } from './actIRegionManifest';
 
 export const ENVIRONMENT_IDS = [
   'env.chest','env.door','env.lockedDoor','env.lever',
@@ -107,6 +108,50 @@ function candidates(anchor:Readonly<Point>,seed:number,index:number):Point[] {
   }
   return places;
 }
+function environmentObjectAt(spec:Spec,position:Point):EnvironmentObject {
+  return {
+    id:spec.id,kind:spec.kind,zone:'wilderness',position,hitRadius:spec.kind==='shrine'?30:26,
+    reach:spec.kind==='shrine'?64:58,
+    ...(spec.requiresId?{requiresId:spec.requiresId}:{}),
+    ...(spec.shrineBonus?{shrineBonus:spec.shrineBonus}:{})
+  };
+}
+
+/** Place the complete catalogue around the connected main road graph.
+ * The graph owns each approach, and its final off-road segment is swept
+ * against the actual regional collision geometry. */
+export function planWg8EnvironmentObjects(
+  manifest:Extract<ActIRegionManifest,{status:'planned'}>,layout:Readonly<WorldLayout>
+):EnvironmentObject[] {
+  const {sites,roads,population,context,events,field}=manifest;
+  const reserved=[
+    ...sites.sitePlan.sites.map(s=>s.footprint),...context.sites.map(s=>s.footprint),
+    ...population.ordinaryGroups.map(g=>g.homeFootprint),population.starter.homeFootprint,
+    population.hunt.spawnFootprint,...population.bosses.map(b=>b.footprint),
+    ...events.events.map(e=>e.site.footprint),...field.objects.map(o=>o.site.footprint)
+  ];
+  const {width,height}=sites.bounds;
+  const nav=createZoneNavigation(sites.bounds,layout.obstacles);
+  const points=roads.nodes.flatMap(({point:road})=>[100,160,240,320].flatMap(radius=>
+    [[0,-1],[1,0],[0,1],[-1,0],[1,-1],[1,1],[-1,1],[-1,-1]].map(([x,y])=>({
+      road,position:{x:road.x+x!*radius,y:road.y+y!*radius}
+    }))));
+  const placed:EnvironmentObject[]=[];
+  for(const spec of SPECS){
+    const anchor={x:spec.anchor.x*width/WORLD_WIDTH,y:spec.anchor.y*height/WORLD_HEIGHT};
+    const ordered=points.map(candidate=>({...candidate,score:distance(candidate.position,anchor)}))
+      .sort((a,b)=>a.score-b.score);
+    const candidate=ordered.find(({road,position:p})=>
+      p.x>=60&&p.y>=60&&p.x<=width-60&&p.y<=height-60
+      &&!reserved.some(f=>p.x>=f.x-60&&p.x<=f.x+f.width+60&&p.y>=f.y-60&&p.y<=f.y+f.height+60)
+      &&placed.every(o=>distance(p,o.position)>=78)
+      &&nav.movementSegmentClear(road,p,layout.obstacles,ACTOR_RADIUS));
+    if(!candidate)throw new RangeError('WG8 environment placement failed: '+spec.id);
+    placed.push(environmentObjectAt(spec,candidate.position));
+  }
+  return placed;
+}
+
 /** Invalid layouts fail closed. Existing terrain, roads, NPCs and story points stay untouched. */
 export function planEnvironmentObjects(seed:number,layout:Readonly<WorldLayout>,
   features:readonly WildernessFeature[]):EnvironmentObject[] {
@@ -116,13 +161,7 @@ export function planEnvironmentObjects(seed:number,layout:Readonly<WorldLayout>,
     const candidate=candidates(spec.anchor,seed,index)
       .find(p=>validPlacement(p,layout,features,placed));
     if(!candidate)return []; // Never ship a partially dependent door/lever catalog.
-    placed.push({
-      id:spec.id,kind:spec.kind,zone:'wilderness',
-      position:candidate,hitRadius:spec.kind==='shrine'?30:26,
-      reach:spec.kind==='shrine'?64:58,
-      ...(spec.requiresId?{requiresId:spec.requiresId}:{}),
-      ...(spec.shrineBonus?{shrineBonus:spec.shrineBonus}:{})
-    });
+    placed.push(environmentObjectAt(spec,candidate));
   }
   return placed;
 }

@@ -1,6 +1,7 @@
 // GPL-3.0-only — #208 D/E: fresh application, same live hero resume.
 import {describe,it,expect} from 'vitest';
 import {GameBridge} from '../../src/game/bridge/GameBridge';
+import {ENVIRONMENT_IDS} from '../../src/game/world/environmentInteractions';
 const a='char-'+'a'.repeat(32),b='char-'+'b'.repeat(32);
 function bridge(seeds:number[]){
   let i=0;
@@ -18,6 +19,24 @@ describe('live character sessions',()=>{
     expect(live.snapshot().player).toMatchObject({x:1540,y:1820});
     expect(live.snapshot().enemies.length).toBeGreaterThan(100);
     expect(live.snapshot().interactables.some(o=>o.position.x>2200||o.position.y>1400)).toBe(true);
+    const props=live.snapshot().environmentObjects!;
+    expect(props.map(prop=>prop.id).sort()).toEqual(ENVIRONMENT_IDS.filter(id=>id!=='env.hiddenWall').sort());
+    const door=props.find(prop=>prop.id==='env.lockedDoor')!;
+    const lever=props.find(prop=>prop.id==='env.lever')!;
+    function at(position:{x:number;y:number}){
+      const state=live.snapshot();
+      expect(live.restore({...state,player:{...state.player,...position}})).toBe(true);
+    }
+    at(door.position);
+    live.command({type:'interactEnvironment',id:door.id});
+    expect(live.worldProgress()?.environmentUsedIds??[]).not.toContain(door.id);
+    at(lever.position);
+    live.command({type:'interactEnvironment',id:lever.id});
+    at(door.position);
+    live.command({type:'interactEnvironment',id:door.id});
+    expect(live.worldProgress()?.environmentUsedIds).toEqual([lever.id,door.id]);
+    expect(live.snapshot().environmentObjects?.some(p=>p.id==='env.hiddenWall')).toBe(true);
+    at(world.layout.camp);
     expect(live.snapshot().wildernessPopulation?.sessionId).toBe('wg8-live');
     live.command({type:'interactNpc',npcId:'warden_vesna'});
     for(let i=0;i<240;i++)live.tick(1000/60);

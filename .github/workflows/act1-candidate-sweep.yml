@@ -1,7 +1,13 @@
-name: Act I candidate manifest sweep
+name: WG8 manifest and game installation sweep
 
 on:
   workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'web/src/game/**'
+      - 'web/tests/unit/Issue208ActIRegionSweep.test.ts'
+      - '.github/workflows/act1-candidate-sweep.yml'
 
 permissions:
   contents: read
@@ -12,9 +18,10 @@ concurrency:
 
 jobs:
   candidate-sweep:
-    name: Candidate manifests (${{ matrix.start }})
+    name: Installed world seeds (${{ matrix.start }})
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 85
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -31,10 +38,11 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci --prefer-offline --no-audit --no-fund
-      - name: Require each complete composed region manifest
+      - name: Require every manifest to launch and restore
         env:
           ACT_I_CANDIDATE_SWEEP_START: ${{ matrix.start }}
           ACT_I_CANDIDATE_SWEEP_COUNT: '250'
+          ACT_I_LIVE_SWEEP: '1'
         run: |
           set -o pipefail
           npm test -- tests/unit/Issue208ActIRegionSweep.test.ts --reporter=dot 2>&1 | tee candidate-sweep.log
