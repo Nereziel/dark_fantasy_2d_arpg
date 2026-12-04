@@ -5,6 +5,9 @@ import { playtestSeed, type RegionPlaytestCheckpoint } from './regionPlaytestChe
 import RegionPlaytestWorker from './regionPlaytest.worker?worker&inline';
 import type { PlaytestRequest, PlaytestResponse } from './regionPlaytest.worker';
 import type { PlaytestCombatView } from './regionPlaytestCombat';
+import type { PlaytestQuestView } from './regionPlaytestSession';
+import { QUEST_REQUIRED_KILLS } from '../game/quests/firstQuest';
+import { quest } from '../i18n/locales/cs.json';
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const form = element<HTMLFormElement>('start');
@@ -15,6 +18,11 @@ const saveButton = element<HTMLButtonElement>('save');
 const fightButton = element<HTMLButtonElement>('fight');
 const attackButton = element<HTMLButtonElement>('attack');
 const combatHud = element<HTMLElement>('combat');
+const questPanel = element<HTMLElement>('quest');
+const questText = element<HTMLElement>('quest-text');
+const questActions = element<HTMLElement>('quest-actions');
+const visitVesna = element<HTMLButtonElement>('visit-vesna');
+const talkToVesna = element<HTMLButtonElement>('talk-to-vesna');
 const canvas = element<HTMLCanvasElement>('map');
 const follow = element<HTMLInputElement>('follow');
 const status = element<HTMLElement>('status');
@@ -99,6 +107,12 @@ function render(state: RegionPlaytestCheckpoint, map: MapData, surface: CanvasRe
       ground.fillStyle = '#fff1cb';
       ground.fillRect(item.point.x * scale - 2, item.point.y * scale - 2, 4, 4);
     }
+    const warden = map.vesna.position;
+    const cell = `fog/${Math.floor(warden.x / discovery.cellSize)}/${Math.floor(warden.y / discovery.cellSize)}`;
+    if (revealed.has(cell)) {
+      ground.fillStyle = '#91dbca';
+      ground.fillRect(warden.x * scale - 2, warden.y * scale - 2, 4, 4);
+    }
   }
   const view = viewport(state);
   const heightScale = canvas.height / discovery.height;
@@ -135,14 +149,42 @@ function updateCombat(next: PlaytestCombatView | null) {
   combatHud.hidden = next === null;
   attackButton.disabled = !next?.attackReady;
   fightButton.disabled = !world || next !== null;
-  saveButton.disabled = !world || next !== null;
   if (!next) return;
   combatHud.dataset.state = next.status;
   combatHud.dataset.enemyHealth = String(next.enemies.reduce((total, enemy) => total + enemy.health, 0));
   const result = next.status === 'won' ? 'První střet vyhrán.' :
     next.status === 'lost' ? 'Postava padla. Spusť novou výpravu nebo načti průzkum.' :
-    'Cíl výcviku: porazit hlídku. Během zkoušky je ukládání vypnuté.';
+    'Probíhá střet s hlídkou.';
   combatHud.textContent = `Život ${next.health}/${next.maxHealth} · nepřátelé ${next.remaining} · ${result}`;
+}
+
+function updateQuest(next: PlaytestQuestView | null, canSave = false) {
+  questPanel.hidden = next === null;
+  saveButton.disabled = !canSave;
+  if (!next) return;
+  questPanel.dataset.state = next.status;
+  questActions.hidden = !next.canVisit;
+  visitVesna.hidden = next.canTalk;
+  talkToVesna.hidden = !next.canTalk;
+  const { ashes } = quest;
+  talkToVesna.textContent = next.status === 'ready' ? ashes.turnIn : ashes.accept;
+  fightButton.textContent = next.status === 'active' ? 'Vyrazit za hlídkou' : 'Zkusit první střet';
+  let message: string;
+  switch (next.status) {
+    case 'available':
+      message = next.canVisit ? ashes.intro : 'Pro přijetí úkolu u Vesny spusť novou výpravu nebo načti průzkum.';
+      break;
+    case 'active':
+      message = `${ashes.objective} · ${next.defeated}/${QUEST_REQUIRED_KILLS}`;
+      break;
+    case 'ready':
+      message = ashes.readyHint;
+      break;
+    case 'completed':
+      message = `${ashes.completed}. Testovací odměna ${next.reward?.gold} zlata a ${next.reward?.xp} XP.`;
+      break;
+  }
+  if (questText.textContent !== message) questText.textContent = message;
 }
 
 const send = (request: PlaytestRequest) => worker?.postMessage(request);
@@ -156,6 +198,7 @@ function start(seed: number, saved?: unknown) {
   world = undefined;
   checkpoint = undefined;
   updateCombat(null);
+  updateQuest(null);
   previousFog = -1;
   canvas.hidden = true;
   destinations.replaceChildren();
@@ -172,7 +215,6 @@ function start(seed: number, saved?: unknown) {
     startButton.disabled = false;
     seedInput.disabled = false;
     loadButton.disabled = playtestSeed(readCheckpoint()) === undefined;
-    saveButton.disabled = world === undefined || combat !== null;
     fightButton.disabled = world === undefined || combat !== null;
   };
   current.onmessage = ({ data }: MessageEvent<PlaytestResponse>) => {
@@ -194,10 +236,12 @@ function start(seed: number, saved?: unknown) {
       }
       metrics.textContent = `${width} × ${height} · seed ${seed} · terén ${data.state.terrainSeed} · pokus ${data.attempt} · generování ${(data.generationMs / 1000).toFixed(2)} s · start ${(data.startupMs / 1000).toFixed(2)} s`;
       render(data.state, world, ctx!);
+      updateQuest(data.quest, true);
       setStatus('ready', saved === undefined ? 'Výprava připravena. Klepnutím na mapu zvol cíl.' : 'Výprava obnovena.');
       enableControls();
     } else if (data.kind === 'state' && world) {
       updateCombat(data.combat);
+      updateQuest(data.quest, data.canSave);
       render(data.state, world, ctx!);
       if (status.dataset.state === 'routing' || status.dataset.state === 'moving') {
         setStatus(data.moving ? 'moving' : 'ready', data.moving ? 'Výprava je na cestě.' : 'Pohyb dokončen.');
@@ -223,6 +267,7 @@ function start(seed: number, saved?: unknown) {
     if (worker !== current) return;
     world = undefined;
     updateCombat(null);
+    updateQuest(null);
     canvas.hidden = true;
     destinations.replaceChildren();
     setStatus('error', 'Testovací region se nepodařilo spustit.');
@@ -248,6 +293,10 @@ fightButton.addEventListener('click', () => {
   send({ kind: 'fight' });
 });
 attackButton.addEventListener('click', () => send({ kind: 'attack' }));
+visitVesna.addEventListener('click', () => {
+  if (world) moveTo(world.vesna.approach);
+});
+talkToVesna.addEventListener('click', () => send({ kind: 'talk-to-vesna' }));
 loadButton.disabled = playtestSeed(readCheckpoint()) === undefined;
 follow.addEventListener('change', () => {
   if (checkpoint && world) render(checkpoint, world, ctx!);

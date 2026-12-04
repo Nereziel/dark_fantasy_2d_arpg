@@ -1,5 +1,8 @@
-// MIT — isolated WG8 movement and world-scoped checkpoint playtest.
+// MIT — isolated WG8 movement, starter quest and world-scoped checkpoint playtest.
 import type { Point } from '../game/core/types';
+import { FIRST_QUEST_ID, WARDEN_ID } from '../game/quests/firstQuest';
+import { acceptQuest, advanceObjective, createQuestLedger, turnInQuest, type QuestRewardPlan } from '../game/quests/questDialogue';
+import { STARTER_QUEST_CATALOG, firstQuestFromLedger } from '../game/quests/starterQuestRegistry';
 import type { ActIRegionManifest } from '../game/world/actIRegionManifest';
 import { createActIRegionSession } from '../game/world/actIRegionSession';
 import { playtestSeed, type RegionPlaytestCheckpoint } from './regionPlaytestCheckpoint';
@@ -14,6 +17,9 @@ export function createRegionPlaytest(manifest: ActIRegionManifest, saved?: unkno
   const { worldSeed: seed, terrainSeed } = manifest.sites;
   const runtime = createActIRegionSession(manifest, `wg8-${seed}`, REVEAL_RADIUS);
   if (runtime.status !== 'ready') return null;
+  const vesna = manifest.story.residents.find(resident => resident.id === WARDEN_ID);
+  const initialQuest = createQuestLedger(STARTER_QUEST_CATALOG);
+  if (!vesna || !initialQuest) return null;
   const { travel } = runtime;
   const { map, camp, input, terrain, initial } = runtime.map;
   let position = camp;
@@ -21,6 +27,8 @@ export function createRegionPlaytest(manifest: ActIRegionManifest, saved?: unkno
   let route: readonly Readonly<Point>[] = [];
   let nextWaypoint = 0;
   let combat: ReturnType<typeof createPlaytestCombat> | undefined;
+  let ledger = initialQuest;
+  let reward: QuestRewardPlan | null = null;
 
   if (saved !== undefined) {
     if (playtestSeed(saved) !== seed) return null;
@@ -74,18 +82,50 @@ export function createRegionPlaytest(manifest: ActIRegionManifest, saved?: unkno
     return true;
   }
 
+  function questView() {
+    const quest = firstQuestFromLedger(ledger)!;
+    const canVisit = (quest.status === 'available' && !combat) || quest.status === 'ready';
+    const canTalk = canVisit && Math.hypot(position.x - warden.position.x, position.y - warden.position.y)
+      <= warden.interactionRange && travel.canMove(position, warden.position);
+    return { ...quest, reward, canVisit, canTalk };
+  }
+
+  function talkToVesna(): boolean {
+    const quest = questView();
+    if (!quest.canTalk) return false;
+    const change = quest.status === 'available'
+      ? acceptQuest(STARTER_QUEST_CATALOG, ledger, FIRST_QUEST_ID)
+      : turnInQuest(STARTER_QUEST_CATALOG, ledger, FIRST_QUEST_ID);
+    if (!change?.changed) return false;
+    ledger = change.ledger;
+    reward = change.rewardPlan;
+    return true;
+  }
+
+  function attack(): boolean {
+    if (!combat?.attack(position)) return false;
+    for (const id of readyRuntime.population.questCredits(ledger).starter) {
+      const change = advanceObjective(STARTER_QUEST_CATALOG, ledger, FIRST_QUEST_ID, 'enemy_defeated', id);
+      if (change) ledger = change.ledger;
+    }
+    return true;
+  }
+
   const plannedManifest = manifest;
   const readyRuntime = runtime;
+  const warden = vesna;
   const starter = manifest.population.starter;
   const landmarks = manifest.sites.sitePlan.sites
     .filter(site => site.kind === 'settlement')
     .map(({ id, point }) => ({ id, point }));
   return {
-    landmarks, terrain, moveTo, step, beginCombat,
-    attack: () => combat?.attack(position) ?? false,
+    landmarks, terrain, vesna, moveTo, step, beginCombat, attack, questView, talkToVesna,
+    canSave: () => !combat && ledger.quests[0]?.status === 'available',
     combatView: () => combat?.view(position) ?? null,
     checkpoint: (): RegionPlaytestCheckpoint => ({
       version: 1, seed, terrainSeed, position: { ...position }, discovery
     })
   };
 }
+
+export type PlaytestQuestView = ReturnType<NonNullable<ReturnType<typeof createRegionPlaytest>>['questView']>;

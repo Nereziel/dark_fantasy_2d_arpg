@@ -30,12 +30,15 @@ test('starts a candidate region, walks and resumes the saved world on a narrow t
   expect(pageErrors).toEqual([]);
 });
 
-test('defeats the actual starter pack using touch controls', async ({ page }) => {
+test('accepts the starter quest, defeats its pack and turns it in using touch controls', async ({ page }) => {
   await page.goto('region-playtest.html');
   await page.getByRole('button', { name: 'Spustit výpravu' }).tap();
-  const fight = page.getByRole('button', { name: 'Zkusit první střet' });
-  await expect(fight).toBeEnabled();
-  await fight.tap();
+  const quest = page.locator('#quest');
+  await expect(quest).toHaveAttribute('data-state', 'available');
+  await page.getByRole('button', { name: 'Přijmout úkol' }).tap();
+  await expect(quest).toHaveAttribute('data-state', 'active');
+  await expect(page.getByRole('button', { name: 'Uložit výpravu' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Vyrazit za hlídkou' }).tap();
   const hud = page.locator('#combat');
   const attack = page.getByRole('button', { name: 'Zaútočit' });
   await expect(hud).toHaveAttribute('data-state', 'active');
@@ -47,4 +50,9 @@ test('defeats the actual starter pack using touch controls', async ({ page }) =>
   }
   await expect(hud).toHaveAttribute('data-state', 'won');
   await expect(hud).toContainText('nepřátelé 0');
+  await expect(quest).toHaveAttribute('data-state', 'ready');
+  await page.getByRole('button', { name: 'Jít za Vesnou' }).tap();
+  await page.getByRole('button', { name: 'Odevzdat úkol' }).tap({ timeout: 15_000 });
+  await expect(quest).toHaveAttribute('data-state', 'completed');
+  await expect(quest).toContainText('150 zlata a 100 XP');
 });

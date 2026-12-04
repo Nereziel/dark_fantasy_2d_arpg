@@ -1,7 +1,7 @@
 // MIT — WG8 generation and movement stay off the UI thread.
 import type { Point } from '../game/core/types';
 import { ACT_I_WG8_CANDIDATE_OPTIONS, generateActIRegionManifest } from '../game/world/actIRegionManifest';
-import { createRegionPlaytest, PLAYTEST_FRAME_MS } from './regionPlaytestSession';
+import { createRegionPlaytest, PLAYTEST_FRAME_MS, type PlaytestQuestView } from './regionPlaytestSession';
 import type { RegionPlaytestCheckpoint } from './regionPlaytestCheckpoint';
 import type { PlaytestCombatView } from './regionPlaytestCombat';
 
@@ -12,12 +12,14 @@ export type PlaytestRequest =
   | { kind: 'move'; goal: Point }
   | { kind: 'fight' }
   | { kind: 'attack' }
+  | { kind: 'talk-to-vesna' }
   | { kind: 'save' };
 
 export type PlaytestResponse =
-  | { kind: 'ready'; terrain: ReadyPlaytest['terrain']; landmarks: ReadyPlaytest['landmarks'];
-      state: RegionPlaytestCheckpoint; generationMs: number; startupMs: number; attempt: number }
-  | { kind: 'state'; state: RegionPlaytestCheckpoint; moving: boolean; combat: PlaytestCombatView | null }
+  | { kind: 'ready'; terrain: ReadyPlaytest['terrain']; landmarks: ReadyPlaytest['landmarks']; vesna: ReadyPlaytest['vesna'];
+      state: RegionPlaytestCheckpoint; quest: PlaytestQuestView; generationMs: number; startupMs: number; attempt: number }
+  | { kind: 'state'; state: RegionPlaytestCheckpoint; moving: boolean; combat: PlaytestCombatView | null;
+      quest: PlaytestQuestView; canSave: boolean }
   | { kind: 'saved'; state: RegionPlaytestCheckpoint }
   | { kind: 'unreachable' }
   | { kind: 'error'; message: string };
@@ -33,7 +35,7 @@ function stopMovement() {
 
 function reportState(session: ReadyPlaytest) {
   const combat = session.combatView();
-  send({ kind: 'state', state: session.checkpoint(), moving, combat });
+  send({ kind: 'state', state: session.checkpoint(), moving, combat, quest: session.questView(), canSave: session.canSave() });
   if (!moving && combat?.status !== 'active') stopMovement();
 }
 
@@ -62,7 +64,8 @@ self.onmessage = ({ data }: MessageEvent<PlaytestRequest>) => {
       if (manifest.status === 'rejected') throw Error(`${manifest.stage}: ${manifest.reason}`);
       world = createRegionPlaytest(manifest, data.saved);
       if (!world) throw Error(data.saved === undefined ? 'Region nelze spustit.' : 'Uložená výprava nepatří k tomuto regionu.');
-      send({ kind: 'ready', terrain: world.terrain, landmarks: world.landmarks, state: world.checkpoint(),
+      send({ kind: 'ready', terrain: world.terrain, landmarks: world.landmarks, vesna: world.vesna,
+        state: world.checkpoint(), quest: world.questView(),
         generationMs, startupMs: Math.round(performance.now() - started),
         attempt: manifest.sites.selectedAttempt + 1 });
     } else if (data.kind === 'move' && world) {
@@ -77,7 +80,10 @@ self.onmessage = ({ data }: MessageEvent<PlaytestRequest>) => {
     } else if (data.kind === 'attack' && world) {
       world.attack();
       reportState(world);
-    } else if (data.kind === 'save' && world && !world.combatView()) {
+    } else if (data.kind === 'talk-to-vesna' && world) {
+      world.talkToVesna();
+      reportState(world);
+    } else if (data.kind === 'save' && world?.canSave()) {
       send({ kind: 'saved', state: world.checkpoint() });
     }
   } catch (error) {
