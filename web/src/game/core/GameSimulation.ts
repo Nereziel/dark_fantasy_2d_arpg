@@ -4184,7 +4184,7 @@ export class GameSimulation {
     const outsideTerritory=regional?!regional.canEngage(actor.id,this.player):
       territory&&!canEngagePopulationTarget(territory,actor,this.player);
     const target = sanctuary||outsideTerritory?null:this.player;
-    const aggro=territory?Math.min(def.aggro,territory.leashRadius):def.aggro;
+    const aggro=territory&&!regional?Math.min(def.aggro,territory.leashRadius):def.aggro;
     const sameGroup=(other:EnemyUnit)=>!territory||this.finiteWilderness!.combatIndex.get(other.actor.id)===territory;
     const toPlayer = distance(actor, this.player);
     const lineOfSight = this.areaNavigation.hasLineOfSight(actor, this.player, this.world.obstacles);

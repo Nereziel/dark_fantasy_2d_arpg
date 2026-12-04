@@ -68,8 +68,7 @@ function validateInstance(level:number,sessionId:string):void{
  * The caller must invoke refresh before rendering a new viewport/teleport.
  * Live references are exposed for combat state as in the original session;
  * position changes must pass tryStep/returnHome to enforce the policy.
- * This module is deliberately not yet wired into GameSimulation. Named
- * bosses and one-shot event spawns remain separate runtime authorities. */
+ * Named bosses and one-shot event spawns remain separate runtime authorities. */
 export class RegionPopulationSession {
   private readonly population:WildernessPopulationSession;
   private readonly nav:ReturnType<typeof createZoneNavigation>;
@@ -79,7 +78,8 @@ export class RegionPopulationSession {
 
   private constructor(readonly plan:Planned,level:number,readonly sessionId:string,
     bounds:Readonly<{width:number;height:number}>,resolution:number,
-    private readonly obstacles:readonly Obstacle[],private readonly policies:ReadonlyMap<string,RegionPopulationPolicy>){
+    private readonly obstacles:readonly Obstacle[],private readonly policies:ReadonlyMap<string,RegionPopulationPolicy>,
+    private readonly livePursuit:boolean){
     this.nav=createZoneNavigation(bounds,obstacles);
     this.population=new WildernessPopulationSession(plan.manifest,level,bounds);
     this.units=new Map(this.population.allUnits().map(u=>[u.actor.id,u]));
@@ -103,15 +103,16 @@ export class RegionPopulationSession {
     return this.fromPlan(c,p,level,sessionId);
   }
 
-  static fromManifest(manifest:ActIRegionManifest,sessionId:string,level?:number):RegionPopulationSessionResult{
+  static fromManifest(manifest:ActIRegionManifest,sessionId:string,level?:number,
+    options?:{readonly livePursuit?:boolean}):RegionPopulationSessionResult{
     if(!ownsActIRegionManifest(manifest))return Object.freeze({status:'rejected',reason:'detached-plan'});
     const actorLevel=level??manifest.level;
     validateInstance(actorLevel,sessionId);
-    return this.fromPlan(manifest.sites,manifest.population,actorLevel,sessionId);
+    return this.fromPlan(manifest.sites,manifest.population,actorLevel,sessionId,options?.livePursuit??false);
   }
 
   private static fromPlan(c:Extract<ActIRegionSiteCandidate,{status:'accepted'}>,p:Planned,level:number,
-    sessionId:string):RegionPopulationSessionResult{
+    sessionId:string,livePursuit=false):RegionPopulationSessionResult{
     const obstacles=Object.freeze([...c.terrain.surface.barriers,
       ...c.sitePlan.sites.flatMap(s=>s.settlementPads?.buildings.map(b=>b.obstacle)??[])].map(o=>Object.freeze({...o}))),
       nav=createZoneNavigation(c.bounds,obstacles),policies=new Map<string,RegionPopulationPolicy>();
@@ -139,21 +140,34 @@ export class RegionPopulationSession {
     if(policies.size!==p.manifest.groups.reduce((n,g)=>n+g.members.length,0))
       return Object.freeze({status:'rejected',reason:'invalid-territory'});
     return Object.freeze({status:'ready',session:new RegionPopulationSession(p,level,sessionId,c.bounds,
-      c.terrain.surface.cellSize,obstacles,policies)});
+      c.terrain.surface.cellSize,obstacles,policies,livePursuit)});
   }
   allUnits():EnemyUnit[]{return this.population.allUnits();}
   activeUnits():EnemyUnit[]{return this.population.activeUnits();}
   policyFor(id:string):RegionPopulationPolicy|undefined{return this.policies.get(id);}
+  leashRadius(policy:RegionPopulationPolicy):number{
+    if(!this.livePursuit)return policy.territoryRadius;
+    if(policy.groupId===this.plan.starter.id)return 180;
+    return policy.groupId===this.plan.hunt.id?240:220;
+  }
+  private withinLeash(point:Readonly<Point>,policy:RegionPopulationPolicy):boolean{
+    return this.livePursuit
+      ?finite(point)&&dist(point,policy.anchor)<=this.leashRadius(policy)+1e-8
+      :contains(point,policy);
+  }
+  private canReturnToSpawn(point:Readonly<Point>,policy:RegionPopulationPolicy):boolean{
+    return !this.livePursuit||this.nav.movementSegmentClear(point,policy.origin,this.obstacles,ACTOR_RADIUS);
+  }
   refresh(input:PopulationActivation):RegionPopulationActivationDelta{
     const delta=this.population.refresh(input),units=this.population.activeUnits();
     this.activeIds=new Set(units.map(u=>u.actor.id));
     return Object.freeze({...delta,activeChunkIds:Object.freeze([...new Set(units.map(u=>chunk(u.actor)))].sort())});
   }
-  /** Conservative regional engagement: target and live active actor must
-   * occupy their same bounded certified home; no injury expands its leash. */
+  /** The live game can pursue beyond the certified spawn clearing, while
+   * collision clearance and the group's bounded leash still apply. */
   canEngage(id:string,target:Readonly<Point>):boolean{
     const u=this.units.get(id),p=this.policies.get(id);
-    return !!u&&!!p&&u.actor.alive&&this.activeIds.has(id)&&contains(u.actor,p)&&contains(target,p)&&
+    return !!u&&!!p&&u.actor.alive&&this.activeIds.has(id)&&this.withinLeash(u.actor,p)&&this.withinLeash(target,p)&&
       this.nav.movementSegmentClear(u.actor,target,this.obstacles,ACTOR_RADIUS);
   }
   /** Exact swept bounded movement only. No slide, warp, heal, reset or
@@ -165,13 +179,14 @@ export class RegionPopulationSession {
     if(!finite(goal)||!Number.isFinite(maxDistance)||maxDistance<=0)return 'invalid-input';
     if(!u.actor.alive)return 'dead';
     if(!this.activeIds.has(id))return 'inactive';
-    if(!contains(u.actor,p)||!contains(goal,p))return 'outside-territory';
+    if(!this.withinLeash(u.actor,p)||!this.withinLeash(goal,p))return 'outside-territory';
     const length=dist(u.actor,goal);
     if(length===0)return 'unchanged';
     const ratio=Math.min(1,maxDistance/length),
       next=ratio===1?{...goal}:{x:u.actor.x+(goal.x-u.actor.x)*ratio,y:u.actor.y+(goal.y-u.actor.y)*ratio};
-    if(!contains(next,p))return 'outside-territory';
-    if(!this.nav.movementSegmentClear(u.actor,next,this.obstacles,ACTOR_RADIUS))return 'blocked';
+    if(!this.withinLeash(next,p))return 'outside-territory';
+    if(!this.nav.movementSegmentClear(u.actor,next,this.obstacles,ACTOR_RADIUS)||
+      !this.canReturnToSpawn(next,p))return 'blocked';
     u.actor.x=next.x;u.actor.y=next.y;return 'moved';
   }
   returnHome(id:string,maxDistance:number):RegionPopulationStep{
@@ -188,7 +203,7 @@ export class RegionPopulationSession {
     if(!u.actor.alive)return {status:'ignored',reason:'dead'};
     if(!this.activeIds.has(id))return {status:'ignored',reason:'inactive'};
     if(!Number.isFinite(u.actor.health)||!Number.isFinite(u.actor.maxHealth)||
-      u.actor.health<=0||u.actor.health>u.actor.maxHealth||!contains(u.actor,this.policies.get(id)!))
+      u.actor.health<=0||u.actor.health>u.actor.maxHealth||!this.withinLeash(u.actor,this.policies.get(id)!))
       return {status:'ignored',reason:'invalid-state'};
     const applied=Math.min(damage,u.actor.health);
     u.actor.health-=applied;
@@ -224,9 +239,10 @@ export class RegionPopulationSession {
       const p=this.policies.get(u.actor.id);
       const current=this.units.get(u.actor.id);
       // A stale same-instance snapshot cannot reanimate a defeated unit
-      // or restore a windup centered outside the certified territory.
-      return !p||!current||!contains(u.actor,p)||(!current.actor.alive&&u.actor.alive)||
-        (u.intent!==null&&(!u.actor.alive||!contains(u.intent,p)));
+      // or restore a windup centered outside its leash.
+      return !p||!current||!this.withinLeash(u.actor,p)||!this.canReturnToSpawn(u.actor,p)||
+        (!current.actor.alive&&u.actor.alive)||
+        (u.intent!==null&&(!u.actor.alive||!this.withinLeash(u.intent,p)));
     }))return false;
     if(!this.population.restore(restored,this.obstacles))return false;
     this.activeIds.clear();return true;
