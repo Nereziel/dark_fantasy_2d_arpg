@@ -29,9 +29,9 @@ export interface DungeonRuntimeWorld {
  * The first three crypt guardians occupy three traversable mandatory rooms.
  * Boss stage uses dungeon.bossSpawn and bossGuardSpawns separately.
  */
-export function buildCryptWorld(seed: number): DungeonRuntimeWorld {
-  const dungeon = generateProceduralDungeon(seed);
-  if (!validateProceduralDungeon(dungeon).valid) {
+export function buildCryptWorld(seed: number, installed?: ProceduralDungeonResult): DungeonRuntimeWorld {
+  const dungeon = installed ?? generateProceduralDungeon(seed);
+  if (dungeon.seed !== seed || (dungeon.profile ?? 'crypt') !== 'crypt' || !validateProceduralDungeon(dungeon).valid) {
     throw new RangeError('Generated crypt failed runtime validation');
   }
   const combat = dungeon.encounterSpawns.find(spawn => spawn.kind === 'combat');
@@ -49,7 +49,7 @@ export function buildCryptWorld(seed: number): DungeonRuntimeWorld {
     encounterPositions: encounters
   };
   const navigation = createZoneNavigation(dungeon, layout.obstacles);
-  if (layout.camp.x !== CRYPT_EXIT.x || layout.camp.y !== CRYPT_EXIT.y
+  if ((!installed && (layout.camp.x !== CRYPT_EXIT.x || layout.camp.y !== CRYPT_EXIT.y))
     || [layout.camp, ...encounters, ...CRYPT_RUNTIME_BOSS_POSITIONS]
       .some(position => !navigation.canOccupy(position, ACTOR_RADIUS)
         || navigation.findPath(layout.camp, position, ACTOR_RADIUS).length === 0)) {

@@ -2,7 +2,7 @@
 import type {Point} from '../core/types';
 import type {WorldLayout} from './generator';
 import {ACTOR_RADIUS,createZoneNavigation,type ZoneBounds} from './navigation';
-import {buildActIDungeonInterior,planActIDungeonEntrances,type ActIDungeonId} from './actIDungeonEntrances';
+import {resolveActIDungeonInterior,planActIDungeonEntrances,type ActIDungeonId} from './actIDungeonEntrances';
 import type {ProceduralDungeonResult} from './proceduralDungeon';
 import type {WildernessRuntimeWorld} from './wildernessRuntime';
 
@@ -40,7 +40,7 @@ export function planOptionalDungeonEntry(world:WildernessRuntimeWorld,id:unknown
   if(!optionalId(id))return null;
   const entry=planActIDungeonEntrances(world).find(e=>e.id===id);
   if(!entry||!withinReach(actor,entry.position,world.layout,world.terrain))return null;
-  const interior=buildActIDungeonInterior(world.layout.seed,id);
+  const interior=resolveActIDungeonInterior(world,id);
   const combat=interior.encounterSpawns.find(s=>s.kind==='combat');
   const elite=interior.encounterSpawns.find(s=>s.kind==='elite');
   const event=interior.rooms.find(room=>room.type==='event');
@@ -63,7 +63,7 @@ export function planOptionalDungeonExit(world:WildernessRuntimeWorld,active:Opti
   if(!active||active.worldSeed!==world.layout.seed||!optionalId(active.dungeonId))return null;
   const entry=planActIDungeonEntrances(world).find(e=>e.id===active.dungeonId);
   if(!entry)return null;
-  const interior=buildActIDungeonInterior(active.worldSeed,active.dungeonId);
+  const interior=resolveActIDungeonInterior(world,active.dungeonId);
   const layout:WorldLayout={seed:active.worldSeed,camp:{...interior.playerSpawn},
     obstacles:interior.obstacles.map(o=>({...o})),encounterPositions:[]};
   if(!withinReach(actor,interior.exitPosition,layout,interior))return null;

@@ -405,8 +405,16 @@ export class GameSimulation {
   private dungeonLocalWalls:readonly MapViewport[]|undefined;
   private dungeonSecretBounds:readonly MapViewport[]=[];
   private dungeonExit: Readonly<Point> = CRYPT_EXIT;
+  private dungeonInterior?: Parameters<typeof publicDungeonMinimapWalls>[0];
+  private interiorPresentation: Readonly<{
+    interior: Parameters<typeof publicDungeonMinimapWalls>[0];
+    layout: WorldLayout;
+    theme: CryptThemePlan | null;
+  }> | null = null;
   private dungeonSecretSeen=false;
   private prepareDungeonMinimap(dungeon:Parameters<typeof publicDungeonMinimapWalls>[0]|undefined):void{
+    this.dungeonInterior=dungeon;
+    this.interiorPresentation=dungeon?{interior:dungeon,layout:this.world,theme:this.cryptTheme}:null;
     this.interiorSpatial=createInteriorSpatialContext(dungeon??{width:WORLD_WIDTH,height:WORLD_HEIGHT});
     this.dungeonLocalWalls=dungeon?publicDungeonMinimapWalls(dungeon):undefined;
     this.dungeonExit=dungeon?.exitPosition??CRYPT_EXIT;
@@ -504,7 +512,7 @@ export class GameSimulation {
     let dungeons:ActIDungeonPopulation;
     try{
       session=new ActIWildernessSession(this.wilderness,this.level,sessionId);
-      dungeons=new ActIDungeonPopulation(this.world.seed,this.level);
+      dungeons=new ActIDungeonPopulation(this.world.seed,this.level,this.wilderness.dungeonInteriors);
     }catch{return false;}
     this.finiteDungeons=dungeons;
     this.dungeonCombat.clear();
@@ -554,7 +562,7 @@ export class GameSimulation {
       const king=this.units.find(u=>u.actor.id==='crypt_lord-4')!;
       // A new arena is initialized only once. Temporary summoned adds are
       // explicitly retired when leaving the area, not recreated as guardians.
-      this.hollowKing=saved?.hollowKing??buildHollowKingRuntime(this.world.seed,king.actor.maxHealth).initial;
+      this.hollowKing=saved?.hollowKing??buildHollowKingRuntime(this.world.seed,king.actor.maxHealth,this.dungeonInterior).initial;
       for(const req of this.hollowKing.addRequests)this.hollowKingAddActors.set(req.id,'');
     }
   }
@@ -658,6 +666,10 @@ export class GameSimulation {
   }
 
   dungeonExitPosition(): Readonly<Point> { return this.dungeonExit; }
+
+  dungeonPresentation() {
+    return this.interiorPresentation;
+  }
 
   /** World facts are idempotent historical observations, not a second reward executor. */
   private recordWorldFact(kind: WorldFactKind, entityId: string): void {
@@ -1003,7 +1015,7 @@ export class GameSimulation {
       || !this.regionSpatial.map.validateMapDiscovery(progress.mapDiscovery, this.mapWorld)
       || !this.regionSpatial.chunks.validateWorldFactLedger(this.worldIndex, progress.worldFacts)) return false;
     if (!validOptionalDungeonRewardIds(progress.optionalDungeonRewardIds ?? [])) return false;
-    const theme = buildCryptWorld(progress.seed).theme;
+    const theme = buildCryptWorld(progress.seed,this.wilderness.dungeonInteriors?.crypt).theme;
     const allowedProps = new Set(theme.interactables.map(prop => prop.id));
     const allowedTraps = new Set(theme.traps.map(trap => trap.id));
     const used = progress.cryptUsedPropIds ?? [];
@@ -1524,7 +1536,7 @@ export class GameSimulation {
     if (!unit.actor.alive || !this.player.alive || this.zone !== 'crypt'
       || this.dungeonStage !== 1) return;
     if (!this.hollowKing) {
-      this.hollowKing = buildHollowKingRuntime(this.world.seed, unit.actor.maxHealth).initial;
+      this.hollowKing = buildHollowKingRuntime(this.world.seed, unit.actor.maxHealth,this.dungeonInterior).initial;
     }
     const state = this.hollowKing;
     const arena = state.arena;
@@ -4427,7 +4439,7 @@ export class GameSimulation {
     this.shrineBlessings=[];
     this.pendingEnvironmentId=null;
     this.activeWorldEventId = null;
-    const crypt = destination === 'crypt' && !visit ? buildCryptWorld(seed) : null;
+    const crypt = destination === 'crypt' && !visit ? buildCryptWorld(seed,this.wilderness.dungeonInteriors?.crypt) : null;
     this.world = wilderness?.layout ?? visit?.layout ?? crypt!.layout;
     // Optional prop/trap rewards remain disabled until their separate persistence contract.
     this.cryptTheme = crypt?.theme ?? null;
@@ -4616,7 +4628,7 @@ export class GameSimulation {
           this.seedElitePack();
           const king = this.units.find(unit => unit.actor.id === 'crypt_lord-4');
           if (king && !this.optionalVisit) {
-            this.hollowKing = buildHollowKingRuntime(this.world.seed, king.actor.maxHealth).initial;
+            this.hollowKing = buildHollowKingRuntime(this.world.seed, king.actor.maxHealth,this.dungeonInterior).initial;
           }
           this.hollowKingAddActors.clear();
           this.hollowKingHazardDelays.clear();
@@ -5366,7 +5378,7 @@ export class GameSimulation {
     if(restoredPopulation){
       if(!s.dungeonPopulation||Object.keys(s.dungeonPopulation).length!==3)return false;
       try{
-        restoredDungeons=new ActIDungeonPopulation(s.worldSeed,s.level);
+        restoredDungeons=new ActIDungeonPopulation(s.worldSeed,s.level,restoredWilderness.dungeonInteriors);
         for(const id of ACT_I_DUNGEON_IDS){
           const a=s.dungeonPopulation[id];
           if(!a||typeof a.cleared!=='boolean'||!restoredDungeons.restore(id,a.enemies)
@@ -5435,7 +5447,8 @@ export class GameSimulation {
     const restoredVisit = entry ? planOptionalDungeonEntry(restoredWilderness, s.dungeonId, {...entry.position,alive:true}) : null;
     if (s.dungeonId && !restoredVisit) return false;
     if (!validOptionalDungeonRewardIds(s.optionalDungeonRewardIds ?? [])) return false;
-    const restoredCrypt=s.zone==='crypt'&&!restoredVisit?buildCryptWorld(s.worldSeed):null;
+    const installedCrypt=restoredWilderness.dungeonInteriors?.crypt;
+    const restoredCrypt=s.zone==='crypt'&&!restoredVisit?buildCryptWorld(s.worldSeed,installedCrypt):null;
     const layout = s.zone === 'crypt' ? (restoredVisit?.layout ?? restoredCrypt!.layout) : restoredWilderness.layout;
     const incomingNavigation = s.zone === 'wilderness' ? restoredSpatial.navigation
       : createInteriorSpatialContext(restoredVisit?.interior ?? restoredCrypt!.dungeon).navigation;
@@ -5443,7 +5456,7 @@ export class GameSimulation {
     const restoredMapWorld = restoredWilderness ? this.mapInput(restoredWilderness) : null;
     const cryptManifest = layout && (s.zone === 'crypt'
       || !!s.cryptUsedPropIds?.length || !!s.cryptTriggeredTrapIds?.length)
-      ? buildCryptWorld(s.worldSeed).theme : null;
+      ? restoredCrypt?.theme ?? buildCryptWorld(s.worldSeed,installedCrypt).theme : null;
     const validHollowKing = (state: unknown): boolean => {
       if (state === undefined || state === null) return true;
       if (restoredVisit || !validateHollowKingState(state) || s.zone !== 'crypt'

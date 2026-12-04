@@ -15,7 +15,6 @@ import { EnemyPresentation, snapshotEnemyWindup } from './isometricEnemyPresenta
 import { miniBossWarnings } from './isometricMiniBossWarnings';
 import type { ActIDungeonEntrance } from '../world/actIDungeonEntrances';
 import { dungeonPortalTargets, dungeonPortalCommand, dungeonRenderSeed } from '../world/dungeonPortalPresentation';
-import { buildCryptWorld } from '../world/dungeonRuntime';
 import { planOptionalDungeonDecorations } from '../world/optionalDungeonDecorations';
 import { IsometricGroundLayer } from './isometricGroundLayer';
 import { groundCameraEnvelope } from './isometricGroundResidency';
@@ -91,6 +90,7 @@ export class IsometricScene extends Phaser.Scene {
   private villageResidents: readonly VillageResident[] = [];
   private campResidents: readonly TownEntry[] = [];
   private exterior?: ReturnType<GameBridge['wildernessPresentation']>;
+  private interior?: ReturnType<GameBridge['dungeonPresentation']>;
   private readonly npcPresets = new Map<string,NpcVisualPreset>();
   private decorativeProps:readonly CryptProp[]=[];
   private readonly walls: Phaser.GameObjects.Graphics[] = [];
@@ -222,11 +222,13 @@ export class IsometricScene extends Phaser.Scene {
     this.cameras.main.setBounds(bounds.x, bounds.y, bounds.width, bounds.height);
   }
 
-  private rebuild(state: GameSnapshot, exterior = this.bridge.wildernessPresentation()): void {
+  private rebuild(state: GameSnapshot, exterior = this.bridge.wildernessPresentation(),
+    interior = this.bridge.dungeonPresentation()): void {
     this.seed = state.worldSeed;
     this.zone = state.zone;
     this.dungeonId = state.dungeonId;
     this.exterior = exterior;
+    this.interior = interior;
     this.dungeonEntrances = [];
     this.dungeonDecor.clear();
     for (const label of this.worldLabels.values()) label.destroy();
@@ -263,11 +265,12 @@ export class IsometricScene extends Phaser.Scene {
         this.npcPresets.set(npc.id,npcVisualPreset(npc.id,npc.role));
       this.rebuildArea(wildernessGroundLayout(world.terrain), world.layout.obstacles);
     } else {
-      const world = buildCryptWorld(dungeonRenderSeed(state));
-      this.rebuildArea(cryptGroundLayout(world.dungeon,state.dungeonId), world.layout.obstacles);
-      if(!state.dungeonId)this.decorativeProps=decorativeCryptProps(world.theme);
+      const world = interior;
+      if (!world) throw new Error('Missing active dungeon presentation');
+      this.rebuildArea(cryptGroundLayout(world.interior,state.dungeonId), world.layout.obstacles);
+      if(world.theme)this.decorativeProps=decorativeCryptProps(world.theme);
       // Open passages only: never paint or announce a hidden secret entrance.
-      for(const door of world.dungeon.doors) {
+      for(const door of world.interior.doors) {
         if(door.kind!=='open') continue;
         for(const foot of [door.portalA,door.portalB]) {
           const p=project(foot);
@@ -276,7 +279,7 @@ export class IsometricScene extends Phaser.Scene {
           this.dungeonDecor.fillStyle(0xdac295,.9).fillRect(p.x-20,p.y-7,4,9).fillRect(p.x+16,p.y-7,4,9);
         }
       }
-      for(const decoration of planOptionalDungeonDecorations(world.dungeon,state.dungeonId)){
+      for(const decoration of planOptionalDungeonDecorations(world.interior,state.dungeonId)){
         this.polygon(this.dungeonDecor,decoration.points.map(p=>project(p)),decoration.color);
       }
     }
@@ -907,10 +910,12 @@ export class IsometricScene extends Phaser.Scene {
     this.bridge.tick(delta);
     const state = this.bridge.presentationSnapshot();
     const exterior = this.bridge.wildernessPresentation();
+    const interior = this.bridge.dungeonPresentation();
     if (state.worldSeed !== this.seed || state.zone !== this.zone || state.dungeonId!==this.dungeonId
-      || (state.zone === 'wilderness' && exterior !== this.exterior)) {
+      || (state.zone === 'wilderness' && exterior !== this.exterior)
+      || (state.zone === 'crypt' && interior !== this.interior)) {
       this.release();
-      this.rebuild(state, exterior);
+      this.rebuild(state, exterior, interior);
       const p = project(state.player);
       this.anchor.setPosition(p.x, p.y);
       this.cameras.main.centerOn(p.x, p.y);

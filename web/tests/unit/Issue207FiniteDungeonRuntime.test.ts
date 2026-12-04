@@ -1,10 +1,21 @@
 // GPL-3.0-only — #207 C2: actual dungeon lifecycle in finite mode.
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import {GameSimulation} from '../../src/game/core/GameSimulation';
 import {planOptionalDungeonEntry,type OptionalDungeonVisit} from '../../src/game/world/optionalDungeonVisit';
-import {planActIDungeonEntrances} from '../../src/game/world/actIDungeonEntrances';
+import {buildActIDungeonInteriorCandidate,planActIDungeonEntrances} from '../../src/game/world/actIDungeonEntrances';
 import {buildWilderness} from '../../src/game/world/wildernessRuntime';
 import type {EnemyUnit} from '../../src/game/enemies/enemies';
+
+vi.mock('../../src/game/world/wildernessRuntime',async original=>{
+  const runtime=await original<typeof import('../../src/game/world/wildernessRuntime')>();
+  const {buildActIDungeonInteriorCandidate}=await import('../../src/game/world/actIDungeonEntrances');
+  return {...runtime,buildWilderness(seed:number){
+    const world=runtime.buildWilderness(seed);
+    return seed===55
+      ? {...world,dungeonInteriors:{mine:buildActIDungeonInteriorCandidate(seed,'mine')}}
+      : world;
+  }};
+});
 const world=buildWilderness(42);
 function fixture(){
   const sim=new GameSimulation(42);
@@ -14,6 +25,24 @@ function fixture(){
   return {sim,runtime};
 }
 describe('#207 finite dungeon runtime',()=>{
+  it('uses the installed mine profile for entry, presentation, enemies, and restore',()=>{
+    const seed=55,world=buildWilderness(seed),sim=new GameSimulation(seed);
+    const interior=buildActIDungeonInteriorCandidate(seed,'mine');
+    const entrance=planActIDungeonEntrances(world).find(e=>e.id==='mine')!;
+    const visit=planOptionalDungeonEntry(world,'mine',{...entrance.position,alive:true})!;
+    expect(visit.interior.profile).toBe('mine');
+    expect(sim.startFinitePopulation('profiled-mine')).toBe(true);
+    const runtime=sim as unknown as {changeZone(visit:OptionalDungeonVisit):void};
+    runtime.changeZone(visit);
+    const view=sim.dungeonPresentation();
+    expect(view?.interior).toEqual(interior);
+    expect(view?.layout.obstacles).toEqual(interior.obstacles);
+    expect(sim.snapshot().enemies[0]?.actor).toMatchObject(interior.encounterSpawns.find(s=>s.kind==='combat')!.position);
+    const active=sim.snapshot();
+    expect(sim.restore(active)).toBe(true);
+    expect(sim.dungeonPresentation()?.interior.profile).toBe('mine');
+    expect(sim.snapshot()).toEqual(active);
+  });
   it('preallocates all six crypt units and retains wounds and deaths on reentry',()=>{
     const {sim,runtime}=fixture();
     runtime.changeZone();

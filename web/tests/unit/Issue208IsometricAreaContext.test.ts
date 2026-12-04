@@ -106,18 +106,15 @@ vi.mock('../../src/game/phaser/isometricGroundLayer', () => ({
   }
 }));
 
-vi.mock('../../src/game/world/dungeonRuntime', () => ({
-  buildCryptWorld(seed: number) {
-    const mine = seed === ((42 ^ 0x4d494e45) >>> 0);
-    const obstacles = [{ id: 'fixture-wall', x: 1100, y: 500, width: 60, height: 60 }];
-    return {
-      layout: { seed, camp: { x: 310, y: 705 }, obstacles },
-      dungeon: { seed, width: mine ? 2000 : 1800, height: mine ? 1600 : 1280,
-        tiles: [], doors: [], obstacles },
-      theme: { roomVisuals: [], props: [] }
-    };
-  }
-}));
+function makeInterior(seed: number, mine: boolean) {
+  const obstacles = [{ id: 'fixture-wall', x: 1100, y: 500, width: 60, height: 60 }];
+  return {
+    layout: { seed, camp: { x: 310, y: 705 }, obstacles },
+    interior: { seed, width: mine ? 2000 : 1800, height: mine ? 1600 : 1280,
+      tiles: [], doors: [], obstacles },
+    theme: { roomVisuals: [], props: [] }
+  };
+}
 
 const origin = { x: 1400, y: 100 };
 const exterior = [-2800, 10, 10800, 5530];
@@ -152,10 +149,12 @@ function setup(realNpc = false, realOverlays = false) {
     evadeCooldown: 0, status: 'idle', moveDestination: null
   } as unknown as GameSnapshot;
   let exteriorWorld = makeExterior(state.worldSeed, 6600, 4200);
+  let interiorWorld: ReturnType<typeof makeInterior> | null = null;
   let eventListener: ((event: GameEvent) => void) | undefined;
   const bridge = {
     presentationSnapshot: () => state,
     wildernessPresentation: () => exteriorWorld,
+    dungeonPresentation: () => interiorWorld,
     dungeonExitPosition: () => ({ x: 310, y: 705 }),
     onEvent: (listener: (event: GameEvent) => void) => {
       eventListener = listener; return () => { eventListener = undefined; };
@@ -182,6 +181,7 @@ function setup(realNpc = false, realOverlays = false) {
     if (worldSeed !== state.worldSeed) exteriorWorld = worldSeed === 43
       ? makeExterior(worldSeed, 5200, 3600)
       : makeExterior(worldSeed, 6600, 4200);
+    interiorWorld = zone === 'crypt' ? makeInterior(worldSeed, dungeonId === 'mine') : null;
     state = { ...state, zone, dungeonId, worldSeed,
       player: { ...state.player, x: zone === 'crypt' ? 310 : 900, y: 705 } };
     scene.update(1, 16);

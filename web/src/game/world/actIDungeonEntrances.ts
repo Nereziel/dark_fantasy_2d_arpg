@@ -3,7 +3,7 @@ import type { Point } from '../core/types';
 import { CRYPT_GATE } from './generator';
 import { ACTOR_RADIUS, createZoneNavigation } from './navigation';
 import { ACT_I_DUNGEON_ENTRANCE_SPACING } from './wildernessFeatures';
-import { generateProceduralDungeon, type ProceduralDungeonResult } from './proceduralDungeon';
+import { generateProceduralDungeon, validateProceduralDungeon, type ProceduralDungeonResult } from './proceduralDungeon';
 import type { WildernessRuntimeWorld } from './wildernessRuntime';
 
 export const ACT_I_DUNGEON_IDS=['crypt','mine','cave'] as const;
@@ -103,6 +103,14 @@ export function planActIDungeonEntrances(world:WildernessRuntimeWorld):ActIDunge
  */
 export function buildActIDungeonInterior(seed:number,id:ActIDungeonId):ProceduralDungeonResult{
   return generateProceduralDungeon(dungeonInteriorSeed(seed,id));
+}
+
+export function resolveActIDungeonInterior(world:WildernessRuntimeWorld,id:ActIDungeonId):ProceduralDungeonResult{
+  const installed=world.dungeonInteriors?.[id];
+  if(!installed)return buildActIDungeonInterior(world.layout.seed,id);
+  if(installed.seed!==dungeonInteriorSeed(world.layout.seed,id)||(installed.profile??'crypt')!==id
+    ||!validateProceduralDungeon(installed).valid)throw new RangeError('Invalid installed dungeon interior');
+  return installed;
 }
 
 /** Explicit candidate-only interior profile. The existing live adapter above
