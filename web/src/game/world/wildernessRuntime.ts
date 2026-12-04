@@ -12,6 +12,7 @@ import { planEnvironmentObjects } from './environmentInteractions';
 import { planWorldEvents } from './worldEvents';
 import { getTownManifest, type TownEntry } from './townManifest';
 import type { Point } from '../core/types';
+import type { ActIDungeonEntrance } from './actIDungeonEntrances';
 import { WORLD_OBJECTS } from './interactables';
 import { planSettlementStructures, type SettlementStructure, type StructureSite } from './settlementStructures';
 import { planRegionalLandscape, type RegionalLandform } from './regionalLandscape';
@@ -79,6 +80,8 @@ export interface WildernessRuntimeWorld {
   villages?: readonly VillagePopulation[];
   /** Installed coordinates and, where available, certified interaction positions. */
   campResidents?: readonly WildernessCampResident[];
+  /** Validated exterior links belonging to this particular wilderness. */
+  dungeonEntrances?: readonly ActIDungeonEntrance[];
   region?: Extract<RegionalTopology,{ok:true}> & {
     readonly forms: readonly RegionalLandform[];
     readonly usedLandscapeFallback: boolean;

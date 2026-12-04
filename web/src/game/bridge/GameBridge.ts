@@ -100,6 +100,7 @@ export class GameBridge implements GameStateReader {
   /** Frame consumers need live-zone data, not detached off-zone save archives. */
   presentationSnapshot(): GameSnapshot { return this.simulation.snapshot(false); }
   wildernessPresentation() { return this.simulation.wildernessPresentation(); }
+  dungeonExitPosition() { return this.simulation.dungeonExitPosition(); }
   townDialogueEntry(id: string) { return this.simulation.townDialogueEntry(id); }
   get finitePopulationEnabled():boolean{return this.simulation.finitePopulationEnabled;}
   setPopulationCamera(context:Parameters<GameSimulation['setPopulationCamera']>[0]):void {

@@ -70,7 +70,7 @@ import { copyBuildPresets, emptyBuildPresets, isBuildPresetIndex, validateBuildP
   type BuildPresetSlots } from '../progression/buildPresets';
 import { ACTOR_RADIUS, WORLD_WIDTH, WORLD_HEIGHT, type Obstacle } from '../world/navigation';
 import {
-  CAMP, CAMP_RADIUS, CRYPT_GATE, CRYPT_EXIT, CRYPT_BOSS_POSITIONS,
+  CAMP, CAMP_RADIUS, CRYPT_EXIT, CRYPT_BOSS_POSITIONS,
   type WorldLayout
 } from '../world/generator';
 import { buildWilderness, type WildernessCampResident, type WildernessRuntimeWorld } from '../world/wildernessRuntime';
@@ -404,10 +404,12 @@ export class GameSimulation {
   private dungeonMap: {layout:WorldLayout;input:MapWorldInput;state:MapDiscoveryState}|null=null;
   private dungeonLocalWalls:readonly MapViewport[]|undefined;
   private dungeonSecretBounds:readonly MapViewport[]=[];
+  private dungeonExit: Readonly<Point> = CRYPT_EXIT;
   private dungeonSecretSeen=false;
   private prepareDungeonMinimap(dungeon:Parameters<typeof publicDungeonMinimapWalls>[0]|undefined):void{
     this.interiorSpatial=createInteriorSpatialContext(dungeon??{width:WORLD_WIDTH,height:WORLD_HEIGHT});
     this.dungeonLocalWalls=dungeon?publicDungeonMinimapWalls(dungeon):undefined;
+    this.dungeonExit=dungeon?.exitPosition??CRYPT_EXIT;
     this.dungeonSecretBounds=dungeon?.rooms.filter(r=>r.type==='secret').map(r=>r.bounds)??[];
     this.dungeonSecretSeen=false;
   }
@@ -654,6 +656,8 @@ export class GameSimulation {
   wildernessPresentation() {
     return this.exterior;
   }
+
+  dungeonExitPosition(): Readonly<Point> { return this.dungeonExit; }
 
   /** World facts are idempotent historical observations, not a second reward executor. */
   private recordWorldFact(kind: WorldFactKind, entityId: string): void {
@@ -4380,23 +4384,31 @@ export class GameSimulation {
     return interior ? [interior.bossSpawn, ...interior.bossGuardSpawns] : CRYPT_RUNTIME_BOSS_POSITIONS;
   }
 
-  private get portalPosition(): Point {
-    return this.zone === 'wilderness' ? (this.pendingDungeonEntrance?.position ?? CRYPT_GATE) : this.optionalVisit?.interior.exitPosition ?? CRYPT_EXIT;
+  private get cryptEntrance(): ActIDungeonEntrance {
+    // Both the legacy planner and installed worlds require exactly one crypt.
+    return this.dungeonEntrances.find(entry=>entry.id==='crypt')!;
+  }
+
+  private get portalPosition(): Readonly<Point> {
+    return this.zone === 'wilderness' ? (this.pendingDungeonEntrance ?? this.cryptEntrance).position : this.dungeonExit;
   }
 
   private tryPendingPortal(): boolean {
     const optional = this.pendingDungeonEntrance;
     if (distance(this.player,this.portalPosition) > (optional || this.optionalVisit ? 72 : 78)) return false;
+    if (this.portalNeedsSight && !this.areaNavigation.hasLineOfSight(this.player,this.portalPosition,this.world.obstacles)) return false;
     if (optional) {
-      if (!this.areaNavigation.hasLineOfSight(this.player,optional.position,this.world.obstacles)) return false;
       const visit = planOptionalDungeonEntry(this.wilderness,optional.id,this.player);
       if (!visit) { this.pendingPortal=false; this.pendingDungeonEntrance=null; return false; }
       this.changeZone(visit);
     } else {
-      if (this.optionalVisit && !this.areaNavigation.hasLineOfSight(this.player,this.portalPosition,this.world.obstacles)) return false;
       this.changeZone();
     }
     return true;
+  }
+
+  private get portalNeedsSight(): boolean {
+    return !!(this.pendingDungeonEntrance || this.optionalVisit || this.wilderness.dungeonEntrances);
   }
 
   /** Switch areas without persisting any dungeon, enemy or world state. */
@@ -4421,7 +4433,8 @@ export class GameSimulation {
     this.cryptTheme = crypt?.theme ?? null;
     this.prepareDungeonMinimap(visit?.interior??crypt?.dungeon);
     this.storyFeatures = wilderness?.features ?? [];
-    const spawn = destination === 'crypt' ? (visit?.interior.playerSpawn ?? CRYPT_EXIT) : (returnPosition ?? CAMP);
+    const spawn = destination === 'crypt' ? this.world.camp
+      : (returnPosition ?? (wilderness!.dungeonEntrances ? this.cryptEntrance.returnPosition : wilderness!.layout.camp));
     this.player.x = spawn.x;
     this.player.y = spawn.y;
     this.dungeonStage = 0;
@@ -4629,7 +4642,7 @@ export class GameSimulation {
     if (this.pendingPortal) {
       if (this.tryPendingPortal()) return;
       if (this.pendingPortal) this.follow(this.player, this.portalPosition, speed, dt,
-        this.pendingDungeonEntrance || this.optionalVisit ? 0 : 70, true);
+        this.portalNeedsSight ? 0 : 70, true);
     } else if (this.pendingTown) {
       const entry = this.townDialogueEntry(this.pendingTown);
       if (!entry || this.zone !== 'wilderness') this.pendingTown = null;

@@ -45,6 +45,17 @@ export function planActIDungeonEntrances(world:WildernessRuntimeWorld):ActIDunge
   const navigation=createZoneNavigation(world.terrain);
   const reachable=(p:Readonly<Point>)=>navigation.canOccupy(p,ACTOR_RADIUS,layout.obstacles)
     &&navigation.findMovementPath(layout.camp,p,ACTOR_RADIUS,layout.obstacles).length>0;
+  const separated=(a:Readonly<Point>,b:Readonly<Point>)=>
+    Math.hypot(a.x-b.x,a.y-b.y)>=ACT_I_DUNGEON_ENTRANCE_SPACING;
+  if(world.dungeonEntrances){
+    const installed=world.dungeonEntrances;
+    if(!installed.some(e=>e.id==='crypt')||installed.some((entry,i)=>
+      !validId(entry.id)||entry.interiorSeed!==dungeonInteriorSeed(layout.seed,entry.id)
+      ||entry.required!==(entry.id==='crypt')||!reachable(entry.position)||!reachable(entry.returnPosition)
+      ||installed.slice(0,i).some(other=>other.id===entry.id||!separated(other.position,entry.position))))
+      throw new RangeError('Invalid installed Act I dungeon entrances');
+    return installed.map(entry=>({...entry,position:{...entry.position},returnPosition:{...entry.returnPosition}}));
+  }
   const entries:ActIDungeonEntrance[]=[];
   const append=(id:ActIDungeonId,theme:DungeonTheme,p:Readonly<Point>,sourceId:string,required=false)=>{
     if(!reachable(p)||entries.some(e=>Math.hypot(e.position.x-p.x,e.position.y-p.y)<ACT_I_DUNGEON_ENTRANCE_SPACING))return false;
@@ -66,8 +77,6 @@ export function planActIDungeonEntrances(world:WildernessRuntimeWorld):ActIDunge
     return groups.filter((p):p is Anchor=>p!==undefined)
       .filter(p=>{if(seen.has(p.sourceId))return false;seen.add(p.sourceId);return true;});
   };
-  const separated=(a:Readonly<Point>,b:Readonly<Point>)=>
-    Math.hypot(a.x-b.x,a.y-b.y)>=ACT_I_DUNGEON_ENTRANCE_SPACING;
   const legal=(p:Anchor)=>separated(p.position,CRYPT_GATE)&&reachable(p.position);
   const mineCandidates=ordered(mineStructure,minePoi,...pois.filter(p=>p!==cavePoi),cavePoi).filter(legal);
   const caveCandidates=ordered(cavePoi,...pois.filter(p=>p!==minePoi),minePoi).filter(legal);

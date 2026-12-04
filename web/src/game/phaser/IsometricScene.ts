@@ -386,7 +386,8 @@ export class IsometricScene extends Phaser.Scene {
     const body=(id:string,eventKey?:string)=>{const preset=propPreset(id,eventKey);return preset?propBody(preset):ground;};
     const actor = { bodyHeight: 42, bodyHalfWidth: 18 };
     const targets: IsometricTarget[] = [
-      ...dungeonPortalTargets(state,this.dungeonEntrances).map(p=>({...p,bodyHeight:58,bodyHalfWidth:26})),
+      ...dungeonPortalTargets(state,this.dungeonEntrances,
+        state.zone==='crypt'?this.bridge.dungeonExitPosition():undefined).map(p=>({...p,bodyHeight:58,bodyHalfWidth:26})),
       ...(state.storyEvidence?[{kind:'INTERACTABLE' as const,id:'story-evidence',
         position:state.storyEvidence.position,hitRadius:state.storyEvidence.hitRadius,...body('story-evidence')}]:[]),
       ...(state.cryptInteractables ?? []).map(p => ({ kind: 'INTERACTABLE' as const,
@@ -544,7 +545,8 @@ export class IsometricScene extends Phaser.Scene {
         specs.push({id:'npc/'+npc.id,point:npc.position,elevation:56,text:t('village.'+npc.id+'.name'),marker,color:questMarker?'#f4d18d':'#e4d9c6'});
       }
     }
-    for(const portal of dungeonPortalTargets(state,this.dungeonEntrances)){
+    for(const portal of dungeonPortalTargets(state,this.dungeonEntrances,
+      state.zone==='crypt'?this.bridge.dungeonExitPosition():undefined)){
       const name=state.zone==='crypt'?t('worldLabels.portalExit'):t(portal.id.endsWith(':mine')?'dungeon.mineName':portal.id.endsWith(':cave')?'dungeon.caveName':'dungeon.name');
       specs.push({id:'object/'+portal.id,point:portal.position,elevation:64,text:'◇  '+name,color:'#b9dcff'});
     }

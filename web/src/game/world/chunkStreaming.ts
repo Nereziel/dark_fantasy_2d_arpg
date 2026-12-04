@@ -367,9 +367,10 @@ export function createZoneChunkStreaming(dimensions: ZoneBounds) {
     assertWorld(world);
     const terrain = world.terrain, layout = world.layout;
     const campResidents = world.campResidents ?? getTownManifest();
+    const cryptGate = world.dungeonEntrances?.find(entry => entry.id === 'crypt')?.position ?? CRYPT_GATE;
     const anchors: ChunkAnchor[] = [
       { id: 'camp', kind: 'camp', position: copyPoint(CAMP), radius: 0 },
-      { id: 'crypt_gate', kind: 'cryptGate', position: copyPoint(CRYPT_GATE), radius: 30 },
+      { id: 'crypt_gate', kind: 'cryptGate', position: copyPoint(cryptGate), radius: 30 },
       ...campResidents.map(town => ({
         id: town.id, kind: 'town' as const,
         position: copyPoint(town.position), radius: town.collisionRadius
@@ -386,7 +387,7 @@ export function createZoneChunkStreaming(dimensions: ZoneBounds) {
       factTargets.push(Object.freeze({ kind, entityId: id, homeChunkId: chunkId(coord) }));
     };
     includeFact('landmarkDiscovered', 'camp', CAMP);
-    includeFact('landmarkDiscovered', 'crypt_gate', CRYPT_GATE);
+    includeFact('landmarkDiscovered', 'crypt_gate', cryptGate);
     for (const feature of world.features) {
       includeFact('landmarkDiscovered', feature.id, feature.position);
       if (feature.kind === 'treasure') includeFact('chestOpened', feature.id, feature.position);

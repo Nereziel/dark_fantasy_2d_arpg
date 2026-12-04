@@ -156,6 +156,7 @@ function setup(realNpc = false, realOverlays = false) {
   const bridge = {
     presentationSnapshot: () => state,
     wildernessPresentation: () => exteriorWorld,
+    dungeonExitPosition: () => ({ x: 310, y: 705 }),
     onEvent: (listener: (event: GameEvent) => void) => {
       eventListener = listener; return () => { eventListener = undefined; };
     },

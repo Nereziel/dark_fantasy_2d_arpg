@@ -1,7 +1,7 @@
 // MIT — shared pure projection, simulation owns authorization.
 import type {GameSnapshot,GameCommand,Point} from '../core/types';
 import type {MapProjection,MapMarker} from './mapDiscovery';
-import {CRYPT_GATE,CRYPT_EXIT} from './generator';
+import {CRYPT_EXIT} from './generator';
 import {dungeonInteriorSeed,type ActIDungeonEntrance} from './actIDungeonEntrances';
 
 type View=Pick<GameSnapshot,'zone'|'worldSeed'|'dungeonId'>;
@@ -15,15 +15,13 @@ export function dungeonRenderSeed(view:View):number{
   return view.zone==='crypt'&&view.dungeonId
     ? dungeonInteriorSeed(view.worldSeed,view.dungeonId):view.worldSeed;
 }
-export function dungeonPortalTargets(view:View,entrances:readonly ActIDungeonEntrance[]):DungeonPortalTarget[]{
-  // All current procedural interiors preserve the validated fixed exit.
-  const targets:DungeonPortalTarget[]=[{kind:'INTERACTABLE',id:'crypt-portal',
-    position:{...(view.zone==='wilderness'?CRYPT_GATE:CRYPT_EXIT)},hitRadius:64}];
-  if(view.zone==='wilderness')for(const e of entrances){
-    if(e.id!=='crypt')targets.push({kind:'INTERACTABLE',id:'dungeon-portal:'+e.id,
-      position:{...e.position},hitRadius:48});
-  }
-  return targets;
+export function dungeonPortalTargets(view:View,entrances:readonly ActIDungeonEntrance[],
+  interiorExit:Readonly<Point>=CRYPT_EXIT):DungeonPortalTarget[]{
+  if(view.zone==='crypt')return [{kind:'INTERACTABLE',id:'crypt-portal',
+    position:{...interiorExit},hitRadius:64}];
+  return entrances.map(entry=>({kind:'INTERACTABLE',
+    id:entry.id==='crypt'?'crypt-portal':'dungeon-portal:'+entry.id,
+    position:{...entry.position},hitRadius:entry.id==='crypt'?64:48}));
 }
 export function dungeonPortalCommand(id:string):GameCommand|null{
   if(id==='crypt-portal')return {type:'usePortal'};
