@@ -8,6 +8,45 @@ function bridge(seeds:number[]){
     nextSessionId:()=> 'instance-'+i});
 }
 describe('live character sessions',()=>{
+  it('creates and reopens a character through the opt-in WG8 game launch',()=>{
+    const seed=2246822507;
+    const launch=()=>new GameBridge({region:'wg8',nextSeed:()=>seed,nextSessionId:()=> 'wg8-live'});
+    const live=launch();
+    expect(live.createLiveCharacter('WARRIOR',a)).toBe(true);
+    const world=live.wildernessPresentation();
+    expect(world.terrain).toMatchObject({width:8580,height:5460});
+    expect(live.snapshot().player).toMatchObject({x:1540,y:1820});
+    expect(live.snapshot().enemies.length).toBeGreaterThan(100);
+    expect(live.snapshot().interactables.some(o=>o.position.x>2200||o.position.y>1400)).toBe(true);
+    expect(live.snapshot().wildernessPopulation?.sessionId).toBe('wg8-live');
+    live.command({type:'interactNpc',npcId:'warden_vesna'});
+    for(let i=0;i<240;i++)live.tick(1000/60);
+    live.command({type:'questAccept'});
+    expect(live.character().quest.status).toBe('active');
+    const snapshot=live.snapshot();
+    expect(live.restore(snapshot)).toBe(true);
+    expect(live.snapshot()).toEqual(snapshot);
+    const crypt=world.dungeonEntrances.find(entry=>entry.id==='crypt')!;
+    expect(live.restore({...snapshot,player:{...snapshot.player,...crypt.position}})).toBe(true);
+    live.command({type:'usePortal'});
+    expect(live.snapshot().zone).toBe('crypt');
+    live.command({type:'usePortal'});
+    expect(live.snapshot()).toMatchObject({zone:'wilderness',player:crypt.returnPosition});
+    const town=live.townDialogueEntry('waypoint_camp')!;
+    const shrine=live.snapshot().interactables.find(object=>object.id==='soul-shrine')!;
+    const atTown=live.snapshot();
+    expect(live.restore({...atTown,player:{...atTown.player,...town.position}})).toBe(true);
+    live.command({type:'interactTown',entryId:'waypoint_camp'});
+    const atShrine=live.snapshot();
+    expect(live.restore({...atShrine,player:{...atShrine.player,...shrine.position}})).toBe(true);
+    live.command({type:'interactObject',id:'soul-shrine'});
+    live.command({type:'travelWaypoint',destinationId:'town.waypoint'});
+    expect(live.snapshot().player).toMatchObject(town.position);
+    const next=launch();
+    expect(next.openLiveCharacter(live.character())).toBe(true);
+    expect(next.snapshot().player).toMatchObject(world.layout.camp);
+    expect(next.character().quest.status).toBe('active');
+  },60000);
   it('switches between actual live finite worlds without reseeding',()=>{
     const g=bridge([42,1]);
     expect(g.createLiveCharacter('WARRIOR',a)).toBe(true);

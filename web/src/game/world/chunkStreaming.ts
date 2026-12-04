@@ -370,6 +370,7 @@ export function createZoneChunkStreaming(dimensions: ZoneBounds, campPosition: R
     assertWorld(world);
     const terrain = world.terrain, layout = world.layout;
     const campResidents = world.campResidents ?? getTownManifest();
+    const objects = world.regionManifest?.field.objects.map(field=>field.object) ?? WORLD_OBJECTS;
     const cryptGate = world.dungeonEntrances?.find(entry => entry.id === 'crypt')?.position ?? CRYPT_GATE;
     const anchors: ChunkAnchor[] = [
       { id: 'camp', kind: 'camp', position: copyPoint(camp), radius: 0 },
@@ -378,7 +379,7 @@ export function createZoneChunkStreaming(dimensions: ZoneBounds, campPosition: R
         id: town.id, kind: 'town' as const,
         position: copyPoint(town.position), radius: town.collisionRadius
       })),
-      ...WORLD_OBJECTS.filter(obj => obj.zone === 'wilderness').map(obj => ({
+      ...objects.filter(obj => obj.zone === 'wilderness').map(obj => ({
         id: obj.id, kind: 'worldObject' as const,
         position: copyPoint(obj.position), radius: obj.hitRadius
       }))
@@ -397,7 +398,7 @@ export function createZoneChunkStreaming(dimensions: ZoneBounds, campPosition: R
       if (feature.kind === 'event') includeFact('eventCompleted', feature.id, feature.position);
       if (feature.kind === 'miniBoss') includeFact('uniqueEnemyDefeated', feature.id, feature.position);
     }
-    for (const obj of WORLD_OBJECTS) {
+    for (const obj of objects) {
       if (obj.zone === 'wilderness' && obj.kind === 'chest') {
         includeFact('chestOpened', obj.id, obj.position);
       }

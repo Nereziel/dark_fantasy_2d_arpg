@@ -69,7 +69,7 @@
   import { xpRequiredForLevel } from './game/progression/progressionRules';
 
   // Explicit playtest opt-in until the existing campaign browser suite is migrated.
-  const bridge = new GameBridge();
+  const bridge = new GameBridge(import.meta.env.VITE_ACT_I_WG8 === '1' ? { region:'wg8' } : {});
   // No browser AudioContext is created until an explicit trusted user gesture.
   const audio = new WebAudioDirector();
   let playing = $state(false);

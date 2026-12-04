@@ -5,7 +5,7 @@ import type { WorldLayout } from '../world/generator';
 import { CAMP } from '../world/generator';
 import { WORLD_OBJECTS } from '../world/interactables';
 import { getTownManifest } from '../world/townManifest';
-import { ACTOR_RADIUS, canOccupy, findPath } from '../world/navigation';
+import { ACTOR_RADIUS, canOccupy, findPath, createZoneNavigation, type ZoneBounds } from '../world/navigation';
 
 /** Other checkpoint categories belong to later content; no fast travel is exposed. */
 export const ACTIVATABLE_CHECKPOINT_IDS = ['shrine.soul-shrine'] as const;
@@ -38,22 +38,27 @@ function reachable(position: Readonly<Point>, world: Readonly<WorldLayout>): boo
  */
 export function chooseRespawnDestination(
   deathZone: ZoneId, deathPosition: Readonly<Point>,
-  activated: readonly RespawnCheckpointId[], wilderness: Readonly<WorldLayout>
+  activated: readonly RespawnCheckpointId[], wilderness: Readonly<WorldLayout>,
+  installed?: {bounds:ZoneBounds;town:Readonly<Point>;shrine:Readonly<Point>}
 ): RespawnDestination {
-  const town = getTownManifest().find(entry => entry.role === 'waypoint');
-  const townPosition = town && reachable(town.position, wilderness)
-    ? town.position : CAMP;
+  const navigation=installed?createZoneNavigation(installed.bounds):null;
+  const canReach=(point:Readonly<Point>)=>navigation
+    ? navigation.canOccupy(point,ACTOR_RADIUS,wilderness.obstacles)
+      &&navigation.findPath(wilderness.camp,point,ACTOR_RADIUS,wilderness.obstacles).length>0
+    : reachable(point,wilderness);
+  const town = installed?.town??getTownManifest().find(entry => entry.role === 'waypoint')?.position;
+  const townPosition = town && canReach(town) ? town : installed?wilderness.camp:CAMP;
   const candidates: RespawnDestination[] = [
     { id: 'town.waypoint', position: { ...townPosition } }
   ];
   if (deathZone === 'wilderness' && validCheckpointIds(activated)) {
     for (const id of activated) {
       if (id === 'shrine.soul-shrine') {
-        const shrine = WORLD_OBJECTS.find(object =>
+        const shrine = installed?.shrine??WORLD_OBJECTS.find(object =>
           object.id === 'soul-shrine' && object.kind === 'shrine'
-          && object.zone === 'wilderness');
-        if (shrine && reachable(shrine.position, wilderness)) {
-          candidates.push({ id, position: { ...shrine.position } });
+          && object.zone === 'wilderness')?.position;
+        if (shrine && canReach(shrine)) {
+          candidates.push({ id, position: { ...shrine } });
         }
       }
     }

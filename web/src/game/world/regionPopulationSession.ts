@@ -103,10 +103,11 @@ export class RegionPopulationSession {
     return this.fromPlan(c,p,level,sessionId);
   }
 
-  static fromManifest(manifest:ActIRegionManifest,sessionId:string):RegionPopulationSessionResult{
+  static fromManifest(manifest:ActIRegionManifest,sessionId:string,level?:number):RegionPopulationSessionResult{
     if(!ownsActIRegionManifest(manifest))return Object.freeze({status:'rejected',reason:'detached-plan'});
-    validateInstance(manifest.level,sessionId);
-    return this.fromPlan(manifest.sites,manifest.population,manifest.level,sessionId);
+    const actorLevel=level??manifest.level;
+    validateInstance(actorLevel,sessionId);
+    return this.fromPlan(manifest.sites,manifest.population,actorLevel,sessionId);
   }
 
   private static fromPlan(c:Extract<ActIRegionSiteCandidate,{status:'accepted'}>,p:Planned,level:number,

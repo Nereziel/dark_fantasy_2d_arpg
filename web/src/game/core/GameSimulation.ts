@@ -497,7 +497,12 @@ export class GameSimulation {
   private accumulator = 0;
   private readonly events: GameEvent[] = [];
 
-  constructor(seed = 0) { this.reset('WARRIOR', seed); }
+  constructor(seed = 0, private readonly worldFactory = buildWilderness) { this.reset('WARRIOR', seed); }
+
+  private worldForSeed(seed: number): WildernessRuntimeWorld {
+    return this.wilderness?.layout.seed === seed && this.wilderness.regionManifest
+      ? this.wilderness : this.worldFactory(seed);
+  }
 
   /** Initialize the finite population once after fresh character setup.
    * The live bridge uses this by default; standalone legacy fixtures may
@@ -643,7 +648,7 @@ export class GameSimulation {
     });
     this.regionalTownEntries = villageTownEntries(world.villages);
     this.villageSafeZones = villageSanctuaries(world);
-    const spatial = createRegionSpatialContext(world.terrain, world.layout.camp);
+    const spatial = createRegionSpatialContext(world.terrain, world.layout.camp,world.regionManifest?.sites.version);
     const index = spatial.chunks.createChunkIndex(world);
     const input = this.mapInput(world);
     const initial = spatial.map.createMapDiscovery(input, world.layout.camp, WILDERNESS_REVEAL_RADIUS);
@@ -654,10 +659,33 @@ export class GameSimulation {
     this.mapWorld = input;
     this.mapDiscovery = initial.value;
     this.mapTerrain = world.terrain;
-    this.worldEventPlans = planWorldEvents(world.layout.seed,world.layout,world.features);
-    this.environmentPlan = planEnvironmentObjects(world.layout.seed,world.layout,world.features);
+    this.worldEventPlans = this.worldEventsFor(world);
+    this.environmentPlan = this.environmentFor(world);
     this.pendingEnvironmentId = null;
     this.activeWorldEventId = null;
+  }
+
+  private worldEventsFor(world: WildernessRuntimeWorld): WorldEventPlan[] {
+    return world.regionManifest?.events.events.map(item=>item.event)
+      ?? planWorldEvents(world.layout.seed,world.layout,world.features);
+  }
+
+  private environmentFor(world: WildernessRuntimeWorld): EnvironmentObject[] {
+    return world.regionManifest ? [] : planEnvironmentObjects(world.layout.seed,world.layout,world.features);
+  }
+
+  private installedObjects(world=this.wilderness) {
+    return world.regionManifest?.field.objects.map(field=>field.object);
+  }
+
+  private installedCheckpoints(world=this.wilderness) {
+    const region=world.regionManifest;
+    return region?{bounds:region.sites.bounds,town:region.story.campWaypoint.position,shrine:region.field.fieldWaypoint.position}:undefined;
+  }
+
+  private regionalActor(id: unknown) {
+    const regional=this.finiteZone?this.finiteWilderness?.regional:null;
+    return typeof id==='string'&&regional?.policyFor(id)?regional:null;
   }
 
   /** Stable for the installed world, including while its hero is underground. */
@@ -821,7 +849,7 @@ export class GameSimulation {
     // Derive this marker from the existing seed-scoped checkpoint fact; do not
     // expand mapWorld.waypoints (that would invalidate legacy map fingerprints).
     const shrine = this.activatedCheckpointIds.has('shrine.soul-shrine')
-      ? waypointDefinition('shrine.soul-shrine') : null;
+      ? this.wilderness.regionManifest?.field.fieldWaypoint ?? waypointDefinition('shrine.soul-shrine') : null;
     const box = projection.viewport;
     if (!shrine || shrine.position.x < box.x || shrine.position.y < box.y
       || shrine.position.x > box.x + box.width
@@ -1055,7 +1083,7 @@ export class GameSimulation {
     for (const id of triggered) this.cryptTriggeredTrapIds.add(id);
     // Already-consumed seeded chest rewards cannot reappear after a reload.
     for (const fact of this.worldFacts.entries) {
-      if (fact.kind === 'chestOpened' && getWorldObject(fact.entityId as WorldObjectId, 'wilderness')) {
+      if (fact.kind === 'chestOpened' && getWorldObject(fact.entityId as WorldObjectId, 'wilderness',this.installedObjects())) {
         this.usedObjects.add(fact.entityId as WorldObjectId);
       }
     }
@@ -1151,6 +1179,13 @@ export class GameSimulation {
   private follow(actor: Point, target: Point, speed: number, dt: number,
     stop = 0, autoRoute = false): void {
     if (actor !== this.player) {
+      const id='id' in actor&&typeof actor.id==='string'?actor.id:undefined;
+      const regional=this.regionalActor(id);
+      if(regional&&id!==undefined){
+        const amount=Math.min(speed*dt, distance(actor,target)-stop);
+        if(amount>0)regional.tryStep(id,target,amount);
+        return;
+      }
       moveToward(actor, target, speed, dt, stop, this.world.obstacles, false, this.areaNavigation);
       return;
     }
@@ -1692,12 +1727,13 @@ export class GameSimulation {
       }
     }
     if (!this.finiteZone && this.wildernessExtraSlots > 2) return;
-    const marker = this.storyFeatures.find(feature => feature.id === 'act1.grave_warden');
-    if (!marker) return;
+    const spawn = this.wilderness.regionManifest?.population.morrow.spawn
+      ?? this.storyFeatures.find(feature => feature.id === 'act1.grave_warden')?.position;
+    if (!spawn) return;
     const health = 270 + Math.max(0, this.level - 1) * 24;
     this.units.push({
       actor: { id: 'morrow_gravebound', type: 'wraith', level:this.level,
-        x: marker.position.x, y: marker.position.y,
+        x: spawn.x, y: spawn.y,
         health, maxHealth: health, alive: true },
       intent: null, cooldown: 0.85, effects: [], abilityCooldowns: {}
     });
@@ -1715,7 +1751,7 @@ export class GameSimulation {
     const seed = this.world.seed;
     const wilderness = this.wilderness;
     const checkpoint = this.respawnAt ?? chooseRespawnDestination(
-      this.zone, this.player, [...this.activatedCheckpointIds], wilderness.layout
+      this.zone, this.player, [...this.activatedCheckpointIds], wilderness.layout,this.installedCheckpoints()
     );
     this.zone = 'wilderness';
     this.optionalVisit = null;
@@ -1790,7 +1826,7 @@ export class GameSimulation {
     }
     for (const fact of this.worldFacts?.entries ?? []) {
       if (fact.kind === 'chestOpened'
-        && getWorldObject(fact.entityId as WorldObjectId, 'wilderness')) {
+        && getWorldObject(fact.entityId as WorldObjectId, 'wilderness',this.installedObjects())) {
         this.usedObjects.add(fact.entityId as WorldObjectId);
       }
     }
@@ -1878,7 +1914,8 @@ export class GameSimulation {
       const waypoint = this.townDialogueEntry('waypoint_camp');
       const plan = planWaypointTravel({
         world: this.world, zone: this.zone, player: this.player, activated,
-        campWaypoint: waypoint
+        campWaypoint: waypoint,bounds:this.wilderness.regionManifest?.sites.bounds,
+        fieldWaypoint:this.wilderness.regionManifest?.field.fieldWaypoint
       }, command.destinationId);
       if (!plan) return;
       this.player.x = plan.position.x;
@@ -2145,7 +2182,7 @@ export class GameSimulation {
       this.warriorAction = null;
       this.classAction = null;
       this.warriorPending = null;
-      const object = getWorldObject(command.id, this.zone);
+      const object = getWorldObject(command.id, this.zone,this.installedObjects());
       if (!object || this.usedObjects.has(object.id)) return;
       this.movePath = [];
       this.attackTarget = null;
@@ -2336,7 +2373,7 @@ export class GameSimulation {
 
   /** Resolve world interactions in the authoritative fixed-step model. */
   private tryInteractObject(): void {
-    const object = getWorldObject(this.pendingObject, this.zone);
+    const object = getWorldObject(this.pendingObject, this.zone,this.installedObjects());
     if (!object || this.usedObjects.has(object.id)) {
       this.pendingObject = null;
       return;
@@ -4019,7 +4056,7 @@ export class GameSimulation {
     if (this.player.health === 0) {
       this.player.alive = false;
       this.respawnAt = chooseRespawnDestination(this.zone, this.player,
-        [...this.activatedCheckpointIds], this.wilderness.layout);
+        [...this.activatedCheckpointIds], this.wilderness.layout,this.installedCheckpoints());
       this.respawnProtectionSeconds = 0;
       this.paused = false;
       this.warriorPending = null;
@@ -4136,7 +4173,10 @@ export class GameSimulation {
     const role = enemyArchetype(actor.type);
     const sanctuary = this.inSettlementSafety();
     const territory=this.finiteZone?this.finiteWilderness!.combatIndex.get(actor.id):undefined;
-    const target = sanctuary||(territory&&!canEngagePopulationTarget(territory,actor,this.player))?null:this.player;
+    const regional=this.regionalActor(actor.id);
+    const outsideTerritory=regional?!regional.canEngage(actor.id,this.player):
+      territory&&!canEngagePopulationTarget(territory,actor,this.player);
+    const target = sanctuary||outsideTerritory?null:this.player;
     const aggro=territory?Math.min(def.aggro,territory.leashRadius):def.aggro;
     const sameGroup=(other:EnemyUnit)=>!territory||this.finiteWilderness!.combatIndex.get(other.actor.id)===territory;
     const toPlayer = distance(actor, this.player);
@@ -4311,7 +4351,11 @@ export class GameSimulation {
       if (intent.pattern === 'leap') {
         // The optional boss charge requires the entire swept segment to be clear.
         // Other monsters retain their existing landing behavior.
-        if (this.areaNavigation.canOccupy(intent, ACTOR_RADIUS, this.world.obstacles)) {
+        const regional=this.regionalActor(actor.id);
+        if(regional){
+          const result=regional.tryStep(actor.id,intent,Math.max(1,distance(actor,intent)));
+          if(result!=='moved'&&result!=='unchanged')return;
+        }else if (this.areaNavigation.canOccupy(intent, ACTOR_RADIUS, this.world.obstacles)) {
           actor.x = intent.x;
           actor.y = intent.y;
         }
@@ -4695,7 +4739,7 @@ export class GameSimulation {
         else this.follow(this.player,waypoint,speed,dt,0);
       }
     } else if (this.pendingObject) {
-      const object = getWorldObject(this.pendingObject, this.zone);
+      const object = getWorldObject(this.pendingObject, this.zone,this.installedObjects());
       if (!object) this.pendingObject = null;
       else if (distance(this.player, object.position) <= object.reach) this.tryInteractObject();
       else this.follow(this.player, object.position, speed, dt, object.reach - 10, true);
@@ -4858,7 +4902,9 @@ export class GameSimulation {
         const angle = this.rng.next() * 2 * Math.PI;
         const target = { x: source.actor.x + Math.cos(angle) * entry.radius,
           y: source.actor.y + Math.sin(angle) * entry.radius };
-        if (this.areaNavigation.canOccupy(target, ACTOR_RADIUS, this.world.obstacles)) {
+        const regional=this.regionalActor(source.actor.id);
+        if(regional)regional.tryStep(source.actor.id,target,entry.radius);
+        else if (this.areaNavigation.canOccupy(target, ACTOR_RADIUS, this.world.obstacles)) {
           source.actor.x = target.x;
           source.actor.y = target.y;
         }
@@ -5263,7 +5309,7 @@ export class GameSimulation {
       shield: this.shield,
       projectiles: this.projectiles.map(p => ({ ...p, target: { ...p.target } })),
       usedInteractables: [...this.usedObjects],
-      interactables: worldObjectsFor(this.zone).filter(o => !this.usedObjects.has(o.id)),
+      interactables: worldObjectsFor(this.zone,this.installedObjects()).filter(o => !this.usedObjects.has(o.id)),
       environmentObjects:this.environmentView(),
       environmentUsedIds:[...this.environmentUsed],
       environmentBlessings:this.shrineBlessings.map(b=>({...b})),
@@ -5357,8 +5403,11 @@ export class GameSimulation {
     if (!s || !Number.isSafeInteger(s.worldSeed) || s.worldSeed < 0 || s.worldSeed > 0xffffffff
       || (s.zone !== 'wilderness' && s.zone !== 'crypt')
       || (s.dungeonId !== undefined && (s.zone !== 'crypt' || (s.dungeonId !== 'mine' && s.dungeonId !== 'cave')))) return false;
-    const restoredWilderness = buildWilderness(s.worldSeed);
-    const restoredSpatial = createRegionSpatialContext(restoredWilderness.terrain, restoredWilderness.layout.camp);
+    let restoredWilderness: WildernessRuntimeWorld;
+    try { restoredWilderness = this.worldForSeed(s.worldSeed); }
+    catch(error) { if(error instanceof RangeError)return false; throw error; }
+    const restoredSpatial = createRegionSpatialContext(restoredWilderness.terrain, restoredWilderness.layout.camp,
+      restoredWilderness.regionManifest?.sites.version);
     let restoredPopulation:ActIWildernessSession|null=null;
     if(s.wildernessPopulation!==undefined){
       if(!s.wildernessPopulation||typeof s.wildernessPopulation.sessionId!=='string'
@@ -5481,7 +5530,7 @@ export class GameSimulation {
     const canonicalRespawn = layout && s && s.player && s.player.alive === false
       && validCheckpointIds(checkpointIds)
       ? chooseRespawnDestination(s.zone, s.player, checkpointIds,
-        restoredWilderness!.layout) : null;
+        restoredWilderness!.layout,this.installedCheckpoints(restoredWilderness)) : null;
     const validMiniStates = (states: unknown): boolean => {
       if (states === undefined) return true;
       if (!states || typeof states !== 'object' || Array.isArray(states)) return false;
@@ -5493,10 +5542,8 @@ export class GameSimulation {
         && Array.isArray(s.enemies) && s.enemies.some(unit => unit?.actor?.id === id
           && unit.actor.type === getMiniBossDefinition(id)?.enemyType));
     };
-    const eventPlans = restoredWilderness
-      ? planWorldEvents(s.worldSeed,restoredWilderness.layout,restoredWilderness.features) : [];
-    const environmentPlan=restoredWilderness
-      ? planEnvironmentObjects(s.worldSeed,restoredWilderness.layout,restoredWilderness.features) : [];
+    const eventPlans = this.worldEventsFor(restoredWilderness);
+    const environmentPlan = this.environmentFor(restoredWilderness);
     const environmentUsed=s?.environmentUsedIds??[];
     const projectedEnvironment=s?.zone==='wilderness'
       ? visibleEnvironmentObjects(environmentPlan,environmentUsed) : [];
@@ -5692,9 +5739,9 @@ export class GameSimulation {
       || !s.usedInteractables.every(isWorldObjectId)
       || new Set(s.usedInteractables).size !== s.usedInteractables.length
       || !Array.isArray(s.interactables)
-      || s.interactables.some(o => !o || !getWorldObject(o.id, s.zone))
+      || s.interactables.some(o => !o || !getWorldObject(o.id, s.zone,this.installedObjects(restoredWilderness)))
       || JSON.stringify(s.interactables) !== JSON.stringify(
-        worldObjectsFor(s.zone).filter(o => !s.usedInteractables.includes(o.id)))
+        worldObjectsFor(s.zone,this.installedObjects(restoredWilderness)).filter(o => !s.usedInteractables.includes(o.id)))
       || (s.moveDestination !== null && (!s.moveDestination
         || !Number.isFinite(s.moveDestination.x) || !Number.isFinite(s.moveDestination.y)))
       || typeof s.holdPosition !== 'boolean'
@@ -5965,7 +6012,7 @@ export class GameSimulation {
     this.nextProjectileId = 0;
     this.movementSpeed = 0;
     this.healthRegenCarry = 0;
-    const wilderness = buildWilderness(seed);
+    const wilderness = this.worldForSeed(seed);
     this.world = wilderness.layout;
     this.storyFeatures = wilderness.features;
     this.initWorldSystems(wilderness);
