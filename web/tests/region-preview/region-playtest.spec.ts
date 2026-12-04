@@ -1,0 +1,31 @@
+// MIT — browser smoke for the isolated WG8 candidate entry.
+import { expect, test } from '@playwright/test';
+
+test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+test('starts a candidate region, walks and resumes the saved world on a narrow touch viewport', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.goto('region-playtest.html');
+  await page.getByRole('button', { name: 'Spustit výpravu' }).tap();
+  const status = page.getByRole('status');
+  await expect(status).toHaveAttribute('data-state', 'ready');
+  await expect(page.locator('#metrics')).toContainText('8580 × 5460');
+  await expect(page.locator('#map')).toBeVisible();
+
+  const position = page.locator('#position');
+  const initialX = await position.getAttribute('data-x');
+  await page.getByRole('button', { name: 'Severní vesnice' }).tap();
+  await expect(position).not.toHaveAttribute('data-x', initialX ?? '');
+  await page.getByRole('button', { name: 'Uložit výpravu' }).tap();
+  await expect(status).toHaveAttribute('data-state', 'saved');
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('aether-ruin-wg8-playtest-v1')!));
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Načíst výpravu' }).tap();
+  await expect(status).toHaveText('Výprava obnovena.');
+  await expect(position).toHaveAttribute('data-x', String(saved.position.x));
+  await expect(position).toHaveAttribute('data-y', String(saved.position.y));
+  await expect(position).toHaveAttribute('data-revealed', String(saved.discovery.revealedCells.length));
+  expect(pageErrors).toEqual([]);
+});

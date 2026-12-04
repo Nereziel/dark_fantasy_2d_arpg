@@ -24,6 +24,7 @@
     "src/**/*",
     "tests/unit/**/*",
     "vite.config.ts",
+    "vite.region-playtest.config.ts",
     "playwright.config.ts",
     "playwright.region-preview.config.ts",
     "tests/region-preview/**/*"

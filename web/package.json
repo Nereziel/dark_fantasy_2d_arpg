@@ -9,6 +9,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
     "build": "vite build",
+    "build:region-playtest": "vite build --config vite.region-playtest.config.ts",
     "preview": "vite preview --host 0.0.0.0",
     "test:e2e": "playwright test"
   },
