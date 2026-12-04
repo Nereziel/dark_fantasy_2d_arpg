@@ -83,3 +83,17 @@ if grep -Eq 'pull_request:|continue-on-error:' "$sweep"; then
   echo 'ERROR: extended sweep must be manual and strict' >&2; exit 1
 fi
 echo 'PASS: 1000 seeds in four manual batches'
+
+candidate_sweep="$root/.github/workflows/act1-candidate-sweep.yml"
+grep -Fq 'workflow_dispatch:' "$candidate_sweep"
+grep -Fq 'start: [0, 250, 500, 750]' "$candidate_sweep"
+grep -Fq 'max-parallel: 4' "$candidate_sweep"
+grep -Fq 'fail-fast: false' "$candidate_sweep"
+grep -Fq 'ACT_I_CANDIDATE_SWEEP_START: ${{ matrix.start }}' "$candidate_sweep"
+grep -Fq "ACT_I_CANDIDATE_SWEEP_COUNT: '250'" "$candidate_sweep"
+grep -Fq 'tests/unit/Issue208ActIRegionSweep.test.ts' "$candidate_sweep"
+grep -Fq 'set -o pipefail' "$candidate_sweep"
+if grep -Eq 'pull_request:|continue-on-error:' "$candidate_sweep"; then
+  echo 'ERROR: candidate sweep must be manual and strict' >&2; exit 1
+fi
+echo 'PASS: 1000 candidate manifests in four manual batches'

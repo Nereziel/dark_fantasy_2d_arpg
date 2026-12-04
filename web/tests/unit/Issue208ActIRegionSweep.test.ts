@@ -11,7 +11,14 @@ if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(count) ||
 }
 
 it.runIf(count > 0)('requires a complete manifest for every selected Act I root', () => {
-  const failures: { seed: number; stage: string; reason: string; objectId?: string }[] = [];
+  const failures: {
+    seed: number;
+    stage: string;
+    reason: string;
+    objectId?: string;
+    terrainSeed?: number;
+    attempts?: { terrainSeed: number; reason: string | null; missing: string[] }[];
+  }[] = [];
   for (let offset = 0; offset < count; offset++) {
     const seed = Math.imul(start + offset + 1, 0x85ebca6b) >>> 0;
     const sites = buildActIRegionSiteCandidate(seed, {
@@ -20,8 +27,19 @@ it.runIf(count > 0)('requires a complete manifest for every selected Act I root'
     });
     const manifest = planActIRegionManifest(sites, 3);
     if (manifest.status === 'rejected') {
-      failures.push({ seed, stage: manifest.stage, reason: manifest.reason,
-        ...(manifest.objectId ? { objectId: manifest.objectId } : {}) });
+      failures.push({
+        seed,
+        stage: manifest.stage,
+        reason: manifest.reason,
+        ...(manifest.objectId ? { objectId: manifest.objectId } : {}),
+        ...(sites.status === 'accepted' ? { terrainSeed: sites.terrainSeed } : {
+          attempts: sites.attempts.map(attempt => ({
+            terrainSeed: attempt.terrainSeed,
+            reason: attempt.failure,
+            missing: attempt.evidence.filter(site => site.localCount === 0).map(site => site.id)
+          }))
+        })
+      });
     }
   }
   console.log(JSON.stringify({ start, count, planned: count - failures.length, failures }));

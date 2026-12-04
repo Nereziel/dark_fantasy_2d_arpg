@@ -207,4 +207,4 @@ The travel planner tests an exact direct segment first. For longer obstructed tr
 
 The candidate session initializes encounters, map discovery, elevation projection and travel routing from one composed Act I manifest. Encounter initialization reuses the already validated population plan with the manifest's level. The initial map observation uses the proposed camp and the caller's reveal radius.
 
-The explicit candidate sweep runs `tests/unit/Issue208ActIRegionSweep.test.ts` with `ACT_I_CANDIDATE_SWEEP_COUNT=250` and start offsets 0, 250, 500 and 750 in `ACT_I_CANDIDATE_SWEEP_START`. Each shard reports failed seeds and their manifest stages. Acceptance requires every shard to pass.
+The manual **Act I candidate manifest sweep** workflow runs `tests/unit/Issue208ActIRegionSweep.test.ts` with `ACT_I_CANDIDATE_SWEEP_COUNT=250` and start offsets 0, 250, 500 and 750 in `ACT_I_CANDIDATE_SWEEP_START`. Each shard reports failed world seeds and manifest stages. A site-placement failure also records the terrain attempts and the site IDs with no local placement. Acceptance requires every shard to pass on the same commit.
