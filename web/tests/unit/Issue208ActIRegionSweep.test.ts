@@ -27,7 +27,7 @@ it.runIf(count > 0)('requires a complete manifest for every selected Act I root'
   let longestSearch = 0;
   for (let offset = 0; offset < count; offset++) {
     const seed = Math.imul(start + offset + 1, 0x85ebca6b) >>> 0;
-    const manifest = generateActIRegionManifest(seed, 3, ACT_I_WG8_CANDIDATE_OPTIONS);
+    const manifest = generateActIRegionManifest(seed, live ? 1 : 3, ACT_I_WG8_CANDIDATE_OPTIONS);
     if (manifest.status === 'planned') {
       longestSearch = Math.max(longestSearch, manifest.sites.attempts.length);
       if (manifest.sites.selectedAttempt >= REGION_CANDIDATE_MAX_ATTEMPTS) extendedSelections++;

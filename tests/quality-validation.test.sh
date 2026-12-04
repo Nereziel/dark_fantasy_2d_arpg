@@ -91,9 +91,14 @@ grep -Fq 'max-parallel: 4' "$candidate_sweep"
 grep -Fq 'fail-fast: false' "$candidate_sweep"
 grep -Fq 'ACT_I_CANDIDATE_SWEEP_START: ${{ matrix.start }}' "$candidate_sweep"
 grep -Fq "ACT_I_CANDIDATE_SWEEP_COUNT: '250'" "$candidate_sweep"
+grep -Fq "ACT_I_LIVE_SWEEP: '1'" "$candidate_sweep"
 grep -Fq 'tests/unit/Issue208ActIRegionSweep.test.ts' "$candidate_sweep"
 grep -Fq 'set -o pipefail' "$candidate_sweep"
-if grep -Eq 'pull_request:|continue-on-error:' "$candidate_sweep"; then
-  echo 'ERROR: candidate sweep must be manual and strict' >&2; exit 1
+grep -Fq 'branches: [main]' "$candidate_sweep"
+if [[ $(grep -Fxc "    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.draft == false && github.head_ref == 'feat/wg8-region-playtest' && github.event.pull_request.head.repo.full_name == github.repository)" "$candidate_sweep") -ne 2 ]]; then
+  echo 'ERROR: automatic WG8 acceptance must be limited to the ready integration branch' >&2; exit 1
 fi
-echo 'PASS: 1000 candidate manifests in four manual batches'
+if grep -Eq 'continue-on-error:|--passWithNoTests' "$candidate_sweep"; then
+  echo 'ERROR: masked WG8 acceptance failure' >&2; exit 1
+fi
+echo 'PASS: strict WG8 world installation and desktop starter quest'
