@@ -6,8 +6,10 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
-      - 'web/src/game/**'
+      - 'web/src/**'
+      - 'web/package-lock.json'
       - 'web/tests/unit/Issue208ActIRegionSweep.test.ts'
+      - 'web/tests/unit/Issue208Wg8Campaign.test.ts'
       - 'web/tests/e2e/issue208-wg8-launch.spec.ts'
       - '.github/workflows/act1-candidate-sweep.yml'
 
@@ -57,12 +59,10 @@ jobs:
           if-no-files-found: warn
           retention-days: 3
   wg8-browser:
-    name: WG8 desktop starter quest
-    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.draft == false && github.head_ref == 'feat/wg8-region-playtest' && github.event.pull_request.head.repo.full_name == github.repository)
+    name: WG8 campaign and desktop startup
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    env:
-      VITE_ACT_I_WG8: '1'
+    timeout-minutes: 12
     defaults:
       run:
         working-directory: web
@@ -74,9 +74,14 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm test -- tests/unit/Issue208Wg8Campaign.test.ts
+        env:
+          ACT_I_WG8_CAMPAIGN: '1'
       - run: npm run build
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test tests/e2e/issue208-wg8-launch.spec.ts --workers=1 --retries=0
+        env:
+          VITE_ACT_I_WG8: '1'
       - name: Save browser test diagnostics
         if: failure()
         uses: actions/upload-artifact@v7.0.2

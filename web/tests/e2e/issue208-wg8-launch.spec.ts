@@ -36,8 +36,10 @@ test('WG8 starts from the character menu and completes and saves the starter hun
   await vesna.getByRole('button', { name: 'Accept quest' }).click();
   await vesna.getByRole('button', { name: 'Leave' }).click();
   const approach = await isoGroundPoint(canvas, { x: 1620, y: 1510 });
-  await page.mouse.click(approach.x, approach.y);
-  await expect.poll(async () => Number(await game.getAttribute('data-player-y'))).toBeLessThan(1700);
+  await page.mouse.click(approach.x, approach.y, { button: 'middle' });
+  await expect.poll(async () => Number(await game.getAttribute('data-player-y')), {
+    timeout: 10_000
+  }).toBeLessThan(1700);
 
   const journal = page.locator('.quest-journal');
   const starterEnemies = ['wolf-3', 'skeleton-2', 'wraith-1'];

@@ -42,7 +42,7 @@ export function dungeonInteriorSeed(seed:number,id:unknown):number{
 export function planActIDungeonEntrances(world:WildernessRuntimeWorld):ActIDungeonEntrance[]{
   const {layout}=world;
   if(!validSeed(layout.seed))throw new RangeError('Invalid Act I world seed');
-  const navigation=createZoneNavigation(world.terrain);
+  const navigation=createZoneNavigation(world.terrain,layout.obstacles);
   const reachable=(p:Readonly<Point>)=>navigation.canOccupy(p,ACTOR_RADIUS,layout.obstacles)
     &&navigation.findMovementPath(layout.camp,p,ACTOR_RADIUS,layout.obstacles).length>0;
   const separated=(a:Readonly<Point>,b:Readonly<Point>)=>
