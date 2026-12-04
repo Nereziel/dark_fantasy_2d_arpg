@@ -30,10 +30,11 @@ test('starts a candidate region, walks and resumes the saved world on a narrow t
   expect(pageErrors).toEqual([]);
 });
 
-test('accepts the starter quest, defeats its pack and turns it in using touch controls', async ({ page }) => {
+test('turns in the starter quest and discovers the corruption site using touch controls', async ({ page }) => {
   await page.goto('region-playtest.html');
   await page.getByRole('button', { name: 'Spustit výpravu' }).tap();
   const quest = page.locator('#quest');
+  const trail = page.locator('#trail');
   await expect(quest).toHaveAttribute('data-state', 'available');
   await page.getByRole('button', { name: 'Přijmout úkol' }).tap();
   await expect(quest).toHaveAttribute('data-state', 'active');
@@ -51,8 +52,13 @@ test('accepts the starter quest, defeats its pack and turns it in using touch co
   await expect(hud).toHaveAttribute('data-state', 'won');
   await expect(hud).toContainText('nepřátelé 0');
   await expect(quest).toHaveAttribute('data-state', 'ready');
+  await expect(trail).toBeHidden();
   await page.getByRole('button', { name: 'Jít za Vesnou' }).tap();
   await page.getByRole('button', { name: 'Odevzdat úkol' }).tap({ timeout: 15_000 });
   await expect(quest).toHaveAttribute('data-state', 'completed');
   await expect(quest).toContainText('150 zlata a 100 XP');
+  await expect(trail).toHaveAttribute('data-state', 'active');
+  await page.getByRole('button', { name: 'Jít k ohnisku korupce' }).tap();
+  await expect(trail).toHaveAttribute('data-state', 'completed', { timeout: 30_000 });
+  await expect(trail).toContainText('45 zlata a 60 XP');
 });

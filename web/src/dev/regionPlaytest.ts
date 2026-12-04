@@ -23,6 +23,9 @@ const questText = element<HTMLElement>('quest-text');
 const questActions = element<HTMLElement>('quest-actions');
 const visitVesna = element<HTMLButtonElement>('visit-vesna');
 const talkToVesna = element<HTMLButtonElement>('talk-to-vesna');
+const trailPanel = element<HTMLElement>('trail');
+const trailText = element<HTMLElement>('trail-text');
+const visitCorruption = element<HTMLButtonElement>('visit-corruption');
 const canvas = element<HTMLCanvasElement>('map');
 const follow = element<HTMLInputElement>('follow');
 const status = element<HTMLElement>('status');
@@ -118,6 +121,17 @@ function render(state: RegionPlaytestCheckpoint, map: MapData, surface: CanvasRe
   const heightScale = canvas.height / discovery.height;
   surface.drawImage(background, view.x * scale, view.y * heightScale, view.width * scale,
     view.height * heightScale, 0, 0, canvas.width, canvas.height);
+  if (!trailPanel.hidden) {
+    const site = map.corruptionSite;
+    const cell = `fog/${Math.floor(site.x / discovery.cellSize)}/${Math.floor(site.y / discovery.cellSize)}`;
+    if (discovery.revealedCells.includes(cell)) {
+      const x = (site.x - view.x) / view.width * canvas.width;
+      const y = (site.y - view.y) / view.height * canvas.height;
+      surface.strokeStyle = '#e6a9ff';
+      surface.lineWidth = 2;
+      surface.strokeRect(x - 6, y - 6, 12, 12);
+    }
+  }
   surface.beginPath();
   surface.arc((hero.x - view.x) / view.width * canvas.width,
     (hero.y - view.y) / view.height * canvas.height, 6, 0, 2 * Math.PI);
@@ -161,6 +175,16 @@ function updateCombat(next: PlaytestCombatView | null) {
 function updateQuest(next: PlaytestQuestView | null, canSave = false) {
   questPanel.hidden = next === null;
   saveButton.disabled = !canSave;
+  const trail = next?.trail;
+  trailPanel.hidden = !trail;
+  if (trail) {
+    trailPanel.dataset.state = trail.status;
+    visitCorruption.hidden = trail.status !== 'active';
+    const message = trail.reward
+      ? `Ohnisko korupce prozkoumáno. Testovací odměna ${trail.reward.gold} zlata a ${trail.reward.xp} XP.`
+      : quest.actI.trail_of_black_ash.objective + '.';
+    if (trailText.textContent !== message) trailText.textContent = message;
+  }
   if (!next) return;
   questPanel.dataset.state = next.status;
   questActions.hidden = !next.canVisit;
@@ -297,6 +321,9 @@ visitVesna.addEventListener('click', () => {
   if (world) moveTo(world.vesna.approach);
 });
 talkToVesna.addEventListener('click', () => send({ kind: 'talk-to-vesna' }));
+visitCorruption.addEventListener('click', () => {
+  if (world) moveTo(world.corruptionSite);
+});
 loadButton.disabled = playtestSeed(readCheckpoint()) === undefined;
 follow.addEventListener('change', () => {
   if (checkpoint && world) render(checkpoint, world, ctx!);

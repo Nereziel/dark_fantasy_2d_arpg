@@ -59,10 +59,16 @@ describe('WG8 region playtest', () => {
     expect(world.questView()).toMatchObject({ status: 'available', defeated: 0, canVisit: false });
   });
 
-  it('accepts and turns in the real starter quest at Vesna after credited combat', () => {
+  it('turns in the starter quest and counts the generated corruption site only after the trail unlocks', () => {
     const world = createRegionPlaytest(manifest);
     if (!world) throw Error('Expected a WG8 session');
+    if (manifest.status !== 'planned') throw Error('Expected an owning region manifest');
+    const binding = manifest.story.story.find(site => site.contract.questId === 'trail_of_black_ash');
+    if (!binding) throw Error('Expected the generated corruption site');
     expect(world.questView()).toMatchObject({ status: 'available', defeated: 0, reward: null });
+    expect(world.moveTo(binding.position)).toBe(true);
+    while (world.step()) { /* Visit before the quest is active. */ }
+    expect(world.questView().trail).toBeNull();
     const village = world.landmarks.find(site => site.id === 'north-village');
     if (!village) throw Error('Missing north village');
     expect(world.moveTo(village.point)).toBe(true);
@@ -88,5 +94,15 @@ describe('WG8 region playtest', () => {
       status: 'completed', reward: { questId: FIRST_QUEST_ID, gold: QUEST_REWARD_GOLD, xp: QUEST_REWARD_XP }
     });
     expect(world.talkToVesna()).toBe(false);
+    expect(world.questView().trail).toEqual({ status: 'active', reward: null });
+    expect(world.corruptionSite).toEqual(binding.position);
+    expect(world.moveTo(world.corruptionSite)).toBe(true);
+    while (world.step()) { /* Reach the owning corruption site. */ }
+    const completed = {
+      status: 'completed', reward: { questId: 'trail_of_black_ash', gold: 45, xp: 60 }
+    };
+    expect(world.questView().trail).toEqual(completed);
+    for (let frame = 0; frame < 5; frame++) world.step();
+    expect(world.questView().trail).toEqual(completed);
   });
 });

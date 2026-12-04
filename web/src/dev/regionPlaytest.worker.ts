@@ -17,6 +17,7 @@ export type PlaytestRequest =
 
 export type PlaytestResponse =
   | { kind: 'ready'; terrain: ReadyPlaytest['terrain']; landmarks: ReadyPlaytest['landmarks']; vesna: ReadyPlaytest['vesna'];
+      corruptionSite: Point;
       state: RegionPlaytestCheckpoint; quest: PlaytestQuestView; generationMs: number; startupMs: number; attempt: number }
   | { kind: 'state'; state: RegionPlaytestCheckpoint; moving: boolean; combat: PlaytestCombatView | null;
       quest: PlaytestQuestView; canSave: boolean }
@@ -65,7 +66,7 @@ self.onmessage = ({ data }: MessageEvent<PlaytestRequest>) => {
       world = createRegionPlaytest(manifest, data.saved);
       if (!world) throw Error(data.saved === undefined ? 'Region nelze spustit.' : 'Uložená výprava nepatří k tomuto regionu.');
       send({ kind: 'ready', terrain: world.terrain, landmarks: world.landmarks, vesna: world.vesna,
-        state: world.checkpoint(), quest: world.questView(),
+        corruptionSite: world.corruptionSite, state: world.checkpoint(), quest: world.questView(),
         generationMs, startupMs: Math.round(performance.now() - started),
         attempt: manifest.sites.selectedAttempt + 1 });
     } else if (data.kind === 'move' && world) {

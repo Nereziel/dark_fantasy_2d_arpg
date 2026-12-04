@@ -1,8 +1,9 @@
-// MIT — isolated WG8 movement, starter quest and world-scoped checkpoint playtest.
+// MIT — isolated WG8 movement, Act I quest and world-scoped checkpoint playtest.
 import type { Point } from '../game/core/types';
+import { ACT_I_QUEST_CATALOG } from '../game/quests/actIQuestChain';
 import { FIRST_QUEST_ID, WARDEN_ID } from '../game/quests/firstQuest';
 import { acceptQuest, advanceObjective, createQuestLedger, turnInQuest, type QuestRewardPlan } from '../game/quests/questDialogue';
-import { STARTER_QUEST_CATALOG, firstQuestFromLedger } from '../game/quests/starterQuestRegistry';
+import { firstQuestFromLedger } from '../game/quests/starterQuestRegistry';
 import type { ActIRegionManifest } from '../game/world/actIRegionManifest';
 import { createActIRegionSession } from '../game/world/actIRegionSession';
 import { playtestSeed, type RegionPlaytestCheckpoint } from './regionPlaytestCheckpoint';
@@ -11,6 +12,7 @@ import { createPlaytestCombat } from './regionPlaytestCombat';
 export const PLAYTEST_FRAME_MS = 50;
 const REVEAL_RADIUS = 180;
 const STEP_DISTANCE = 13;
+const TRAIL_QUEST_ID = 'trail_of_black_ash';
 
 export function createRegionPlaytest(manifest: ActIRegionManifest, saved?: unknown) {
   if (manifest.status !== 'planned') return null;
@@ -18,8 +20,13 @@ export function createRegionPlaytest(manifest: ActIRegionManifest, saved?: unkno
   const runtime = createActIRegionSession(manifest, `wg8-${seed}`, REVEAL_RADIUS);
   if (runtime.status !== 'ready') return null;
   const vesna = manifest.story.residents.find(resident => resident.id === WARDEN_ID);
-  const initialQuest = createQuestLedger(STARTER_QUEST_CATALOG);
-  if (!vesna || !initialQuest) return null;
+  const trail = manifest.story.story.find(binding => binding.contract.questId === TRAIL_QUEST_ID);
+  const corruption = manifest.story.features.find(feature => feature.id === trail?.targetId);
+  const initialQuest = createQuestLedger(ACT_I_QUEST_CATALOG);
+  if (!vesna || !trail || !corruption || !initialQuest) return null;
+  const corruptionSite = trail.position;
+  const discoveryRange = corruption.radius + 18;
+  const trailOccurrence = `feature_${seed}_${terrainSeed}_${corruption.id.replaceAll('.', '_')}`;
   const { travel } = runtime;
   const { map, camp, input, terrain, initial } = runtime.map;
   let position = camp;
@@ -29,6 +36,8 @@ export function createRegionPlaytest(manifest: ActIRegionManifest, saved?: unkno
   let combat: ReturnType<typeof createPlaytestCombat> | undefined;
   let ledger = initialQuest;
   let reward: QuestRewardPlan | null = null;
+  let trailReward: QuestRewardPlan | null = null;
+  const trailStatus = () => ledger.quests.find(quest => quest.questId === TRAIL_QUEST_ID)?.status;
 
   if (saved !== undefined) {
     if (playtestSeed(saved) !== seed) return null;
@@ -68,6 +77,7 @@ export function createRegionPlaytest(manifest: ActIRegionManifest, saved?: unkno
       if (!reveal.ok) { route = []; break; }
       position = next;
       discovery = reveal.value;
+      discoverTrail();
       remaining -= Math.min(remaining, distance);
       if (reached) nextWaypoint++;
     }
@@ -83,29 +93,46 @@ export function createRegionPlaytest(manifest: ActIRegionManifest, saved?: unkno
   }
 
   function questView() {
-    const quest = firstQuestFromLedger(ledger)!;
+    const quest = firstQuestFromLedger({ quests: ledger.quests.slice(0, 1) })!;
     const canVisit = (quest.status === 'available' && !combat) || quest.status === 'ready';
     const canTalk = canVisit && Math.hypot(position.x - warden.position.x, position.y - warden.position.y)
       <= warden.interactionRange && travel.canMove(position, warden.position);
-    return { ...quest, reward, canVisit, canTalk };
+    const status = trailStatus();
+    const trail = status === 'active' || status === 'completed' ? { status, reward: trailReward } : null;
+    return { ...quest, reward, canVisit, canTalk, trail };
   }
 
   function talkToVesna(): boolean {
     const quest = questView();
     if (!quest.canTalk) return false;
     const change = quest.status === 'available'
-      ? acceptQuest(STARTER_QUEST_CATALOG, ledger, FIRST_QUEST_ID)
-      : turnInQuest(STARTER_QUEST_CATALOG, ledger, FIRST_QUEST_ID);
+      ? acceptQuest(ACT_I_QUEST_CATALOG, ledger, FIRST_QUEST_ID)
+      : turnInQuest(ACT_I_QUEST_CATALOG, ledger, FIRST_QUEST_ID);
     if (!change?.changed) return false;
     ledger = change.ledger;
     reward = change.rewardPlan;
+    if (reward) {
+      const next = acceptQuest(ACT_I_QUEST_CATALOG, ledger, TRAIL_QUEST_ID);
+      if (next) ledger = next.ledger;
+    }
     return true;
+  }
+
+  function discoverTrail() {
+    if (trailStatus() !== 'active' ||
+      Math.hypot(position.x - corruptionSite.x, position.y - corruptionSite.y) > discoveryRange) return;
+    const progress = advanceObjective(ACT_I_QUEST_CATALOG, ledger, TRAIL_QUEST_ID, trailEventId, trailOccurrence);
+    if (!progress?.changed) return;
+    const completion = turnInQuest(ACT_I_QUEST_CATALOG, progress.ledger, TRAIL_QUEST_ID);
+    if (!completion?.changed) return;
+    ledger = completion.ledger;
+    trailReward = completion.rewardPlan;
   }
 
   function attack(): boolean {
     if (!combat?.attack(position)) return false;
     for (const id of readyRuntime.population.questCredits(ledger).starter) {
-      const change = advanceObjective(STARTER_QUEST_CATALOG, ledger, FIRST_QUEST_ID, 'enemy_defeated', id);
+      const change = advanceObjective(ACT_I_QUEST_CATALOG, ledger, FIRST_QUEST_ID, 'enemy_defeated', id);
       if (change) ledger = change.ledger;
     }
     return true;
@@ -114,12 +141,13 @@ export function createRegionPlaytest(manifest: ActIRegionManifest, saved?: unkno
   const plannedManifest = manifest;
   const readyRuntime = runtime;
   const warden = vesna;
+  const trailEventId = trail.contract.eventId;
   const starter = manifest.population.starter;
   const landmarks = manifest.sites.sitePlan.sites
     .filter(site => site.kind === 'settlement')
     .map(({ id, point }) => ({ id, point }));
   return {
-    landmarks, terrain, vesna, moveTo, step, beginCombat, attack, questView, talkToVesna,
+    landmarks, terrain, vesna, corruptionSite, moveTo, step, beginCombat, attack, questView, talkToVesna,
     canSave: () => !combat && ledger.quests[0]?.status === 'available',
     combatView: () => combat?.view(position) ?? null,
     checkpoint: (): RegionPlaytestCheckpoint => ({

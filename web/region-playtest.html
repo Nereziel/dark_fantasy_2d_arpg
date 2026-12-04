@@ -24,7 +24,7 @@
 <body>
   <main>
     <h1>Aether &amp; Ruin · zkouška regionu WG8</h1>
-    <p class="muted">Rozehraj první úkol Aktu I v novém regionu. Uložit lze průzkum před přijetím úkolu nebo zahájením střetu.</p>
+    <p class="muted">Zahraj si úvod Aktu I v novém regionu. Uložit lze průzkum před přijetím úkolu nebo zahájením střetu.</p>
     <form id="start">
       <label>Seed světa <input id="seed" type="number" min="0" max="4294967295" step="1" value="2246822507" required></label>
       <button type="submit">Spustit výpravu</button>
@@ -43,6 +43,11 @@
         <button id="visit-vesna" type="button">Jít za Vesnou</button>
         <button id="talk-to-vesna" type="button">Přijmout úkol</button>
       </nav>
+    </section>
+    <section id="trail" aria-labelledby="trail-title" hidden>
+      <h2 id="trail-title">Stopa černého popela</h2>
+      <p id="trail-text" aria-live="polite"></p>
+      <button id="visit-corruption" type="button">Jít k ohnisku korupce</button>
     </section>
     <nav id="combat-controls" aria-label="Zkouška boje">
       <button id="fight" type="button" disabled>Zkusit první střet</button>
