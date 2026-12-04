@@ -1,6 +1,6 @@
 // MIT — #208 WG1d1: shared region/interior spatial services.
 import type { Point } from '../core/types';
-import { createZoneNavigation, type ZoneBounds } from './navigation';
+import { createZoneNavigation, type Obstacle, type ZoneBounds } from './navigation';
 import { createZoneChunkStreaming } from './chunkStreaming';
 import { createZoneMapDiscovery } from './mapDiscovery';
 
@@ -8,8 +8,8 @@ import { createZoneMapDiscovery } from './mapDiscovery';
  * Omitting generatorVersion preserves the historical region fingerprint
  * when dimensions and camp match the original fixture. */
 export function createRegionSpatialContext(dimensions: ZoneBounds, camp: Readonly<Point>,
-  generatorVersion?: number) {
-  const navigation = createZoneNavigation(dimensions);
+  generatorVersion?: number, obstacles?: readonly Obstacle[]) {
+  const navigation = createZoneNavigation(dimensions, obstacles);
   const bounds = navigation.bounds;
   return Object.freeze({
     bounds, navigation,

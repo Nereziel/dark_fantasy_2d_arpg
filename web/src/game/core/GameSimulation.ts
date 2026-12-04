@@ -648,7 +648,8 @@ export class GameSimulation {
     });
     this.regionalTownEntries = villageTownEntries(world.villages);
     this.villageSafeZones = villageSanctuaries(world);
-    const spatial = createRegionSpatialContext(world.terrain, world.layout.camp,world.regionManifest?.sites.version);
+    const spatial = createRegionSpatialContext(world.terrain, world.layout.camp,
+      world.regionManifest?.sites.version, world.layout.obstacles);
     const index = spatial.chunks.createChunkIndex(world);
     const input = this.mapInput(world);
     const initial = spatial.map.createMapDiscovery(input, world.layout.camp, WILDERNESS_REVEAL_RADIUS);
@@ -5413,7 +5414,7 @@ export class GameSimulation {
     try { restoredWilderness = this.worldForSeed(s.worldSeed); }
     catch(error) { if(error instanceof RangeError)return false; throw error; }
     const restoredSpatial = createRegionSpatialContext(restoredWilderness.terrain, restoredWilderness.layout.camp,
-      restoredWilderness.regionManifest?.sites.version);
+      restoredWilderness.regionManifest?.sites.version, restoredWilderness.layout.obstacles);
     let restoredPopulation:ActIWildernessSession|null=null;
     if(s.wildernessPopulation!==undefined){
       if(!s.wildernessPopulation||typeof s.wildernessPopulation.sessionId!=='string'

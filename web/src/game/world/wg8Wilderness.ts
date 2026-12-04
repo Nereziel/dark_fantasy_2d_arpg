@@ -54,6 +54,9 @@ export function installWg8Wilderness(manifest: ActIRegionManifest): WildernessRu
       ...structures.map(structure => structure.obstacle)],
     encounterPositions:population.starter.members.map(member => ({...member.spawn}))
   };
+  // The installed simulation and renderer can index these shared static walls.
+  layout.obstacles.forEach(Object.freeze);
+  Object.freeze(layout.obstacles);
   return {
     layout, structures, villages, campResidents, regionManifest:manifest, usedFeatureFallback:false,
     environmentObjects:planWg8EnvironmentObjects(manifest,layout),

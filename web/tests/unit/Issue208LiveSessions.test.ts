@@ -16,6 +16,8 @@ describe('live character sessions',()=>{
     expect(live.createLiveCharacter('WARRIOR',a)).toBe(true);
     const world=live.wildernessPresentation();
     expect(world.terrain).toMatchObject({width:8580,height:5460});
+    expect(Object.isFrozen(world.layout.obstacles)).toBe(true);
+    expect(world.layout.obstacles.every(Object.isFrozen)).toBe(true);
     expect(live.snapshot().player).toMatchObject({x:1540,y:1820});
     expect(live.snapshot().enemies.length).toBeGreaterThan(100);
     expect(live.snapshot().interactables.some(o=>o.position.x>2200||o.position.y>1400)).toBe(true);
