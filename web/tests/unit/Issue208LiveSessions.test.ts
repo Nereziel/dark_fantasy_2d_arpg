@@ -68,6 +68,13 @@ describe('live character sessions',()=>{
     expect(next.snapshot().player).toMatchObject(world.layout.camp);
     expect(next.character().quest.status).toBe('active');
   },60000);
+  it('starts and restores a WG8 region with more barriers than the original world budget',()=>{
+    const seed=2226111526;
+    const live=new GameBridge({region:'wg8',nextSeed:()=>seed,nextSessionId:()=> 'wg8-dense'});
+    expect(live.createLiveCharacter('PALADIN',a)).toBe(true);
+    expect(live.wildernessPresentation().layout.obstacles.length).toBeGreaterThan(512);
+    expect(live.restore(live.snapshot())).toBe(true);
+  },60000);
   it('switches between actual live finite worlds without reseeding',()=>{
     const g=bridge([42,1]);
     expect(g.createLiveCharacter('WARRIOR',a)).toBe(true);

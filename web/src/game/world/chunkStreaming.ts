@@ -12,7 +12,7 @@ import type { WildernessRuntimeWorld } from './wildernessRuntime';
 export const CHUNK_SIZE = 400;
 const TILE_SIZE = 80;
 const MAX_FEATURES = 512;
-const MAX_WALLS = 512;
+const LEGACY_MAX_WALLS = 512;
 const LEGACY_MAX_ROADS = 128;
 const LEGACY_CHUNK_COUNT = Math.ceil(WORLD_WIDTH / CHUNK_SIZE) * Math.ceil(WORLD_HEIGHT / CHUNK_SIZE);
 const MAX_ROAD_POINTS = 512;
@@ -118,9 +118,10 @@ export function createZoneChunkStreaming(dimensions: ZoneBounds, campPosition: R
   const { width, height } = bounds;
   const COLUMNS = Math.ceil(width / CHUNK_SIZE);
   const ROWS = Math.ceil(height / CHUNK_SIZE);
-  // Keep the original resource limit on the classic map and scale it with
-  // area for larger road networks at comparable density.
-  const maxRoads = Math.max(LEGACY_MAX_ROADS, Math.ceil(LEGACY_MAX_ROADS * COLUMNS * ROWS / LEGACY_CHUNK_COUNT));
+  // Keep the classic limits and admit the same density in a larger region.
+  const areaScale = Math.max(1, COLUMNS * ROWS / LEGACY_CHUNK_COUNT);
+  const maxRoads = Math.ceil(LEGACY_MAX_ROADS * areaScale);
+  const maxWalls = Math.ceil(LEGACY_MAX_WALLS * areaScale);
   const camp = { ...campPosition };
   const trustedIndexes = new WeakSet<ChunkIndex>();
   function uint32(value: unknown): value is number {
@@ -312,7 +313,7 @@ export function createZoneChunkStreaming(dimensions: ZoneBounds, campPosition: R
       || !Array.isArray(layout.obstacles) || !Array.isArray(layout.encounterPositions)
       || !Array.isArray(terrain.layout.obstacles) || !Array.isArray(terrain.layout.encounterPositions)
       || !Array.isArray(terrain.tiles) || !Array.isArray(terrain.roads)
-      || layout.obstacles.length > MAX_WALLS || layout.encounterPositions.length !== 3
+      || layout.obstacles.length > maxWalls || layout.encounterPositions.length !== 3
       || world.features.length < MANDATORY_FEATURE_IDS.length || world.features.length > MAX_FEATURES
       || terrain.tiles.length !== Math.ceil(width / TILE_SIZE) * Math.ceil(height / TILE_SIZE)
       || terrain.roads.length > maxRoads
@@ -487,7 +488,7 @@ export function createZoneChunkStreaming(dimensions: ZoneBounds, campPosition: R
         || chunk.seed !== chunkSeed(input.seed, chunk.id)
         || !Array.isArray(chunk.tiles) || chunk.tiles.length > 100
         || !Array.isArray(chunk.roads) || chunk.roads.length > maxRoads * MAX_ROAD_POINTS
-        || !Array.isArray(chunk.obstacles) || chunk.obstacles.length > MAX_WALLS
+        || !Array.isArray(chunk.obstacles) || chunk.obstacles.length > maxWalls
         || !Array.isArray(chunk.encounters) || chunk.encounters.length > 3
         || !Array.isArray(chunk.featureIds) || chunk.featureIds.length > MAX_FEATURES
         || !Array.isArray(chunk.anchors) || chunk.anchors.length > 128) return false;
