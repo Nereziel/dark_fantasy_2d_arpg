@@ -340,7 +340,12 @@ export class GameSimulation {
     kind: 'pulse' | 'teleport'; position: Point; radius: number;
     multiplier: number; damageType: 'fire' | 'poison' }> = [];
   private effects: ActiveEffects = emptyEffects();
-  private world: WorldLayout = buildWilderness(0).layout;
+  private world!: WorldLayout;
+  private wilderness!: WildernessRuntimeWorld;
+  private exterior!: Readonly<Pick<WildernessRuntimeWorld, 'layout' | 'terrain' | 'structures' | 'villages'> & {
+    dungeonEntrances: readonly ActIDungeonEntrance[];
+    campResidents: readonly TownEntry[];
+  }>;
   private zone: ZoneId = 'wilderness';
   private dungeonStage: 0 | 1 = 0;
   private dungeonCleared = false;
@@ -485,7 +490,7 @@ export class GameSimulation {
     let session:ActIWildernessSession;
     let dungeons:ActIDungeonPopulation;
     try{
-      session=new ActIWildernessSession(buildWilderness(this.world.seed),this.level,sessionId);
+      session=new ActIWildernessSession(this.wilderness,this.level,sessionId);
       dungeons=new ActIDungeonPopulation(this.world.seed,this.level);
     }catch{return false;}
     this.finiteDungeons=dungeons;
@@ -609,7 +614,12 @@ export class GameSimulation {
   }
 
   private initWorldSystems(world: WildernessRuntimeWorld): void {
+    this.wilderness = world;
     this.dungeonEntrances = planActIDungeonEntrances(world);
+    this.exterior = Object.freeze({
+      layout: world.layout, terrain: world.terrain, structures: world.structures, villages: world.villages,
+      dungeonEntrances: this.dungeonEntrances, campResidents: getTownManifest()
+    });
     this.regionalTownEntries = villageTownEntries(world.villages);
     this.villageSafeZones = villageSanctuaries(world);
     const spatial = createRegionSpatialContext(world.terrain, world.layout.camp);
@@ -627,6 +637,11 @@ export class GameSimulation {
     this.environmentPlan = planEnvironmentObjects(world.layout.seed,world.layout,world.features);
     this.pendingEnvironmentId = null;
     this.activeWorldEventId = null;
+  }
+
+  /** Stable for the installed world, including while its hero is underground. */
+  wildernessPresentation() {
+    return this.exterior;
   }
 
   /** World facts are idempotent historical observations, not a second reward executor. */
@@ -1670,7 +1685,7 @@ export class GameSimulation {
     this.archiveDungeonCombat();
     this.archiveWildernessCombat();
     const seed = this.world.seed;
-    const wilderness = buildWilderness(seed);
+    const wilderness = this.wilderness;
     const checkpoint = this.respawnAt ?? chooseRespawnDestination(
       this.zone, this.player, [...this.activatedCheckpointIds], wilderness.layout
     );
@@ -3971,7 +3986,7 @@ export class GameSimulation {
     if (this.player.health === 0) {
       this.player.alive = false;
       this.respawnAt = chooseRespawnDestination(this.zone, this.player,
-        [...this.activatedCheckpointIds], buildWilderness(this.world.seed).layout);
+        [...this.activatedCheckpointIds], this.wilderness.layout);
       this.respawnProtectionSeconds = 0;
       this.paused = false;
       this.warriorPending = null;
@@ -4357,7 +4372,7 @@ export class GameSimulation {
     if (distance(this.player,this.portalPosition) > (optional || this.optionalVisit ? 72 : 78)) return false;
     if (optional) {
       if (!this.areaNavigation.hasLineOfSight(this.player,optional.position,this.world.obstacles)) return false;
-      const visit = planOptionalDungeonEntry(buildWilderness(this.world.seed),optional.id,this.player);
+      const visit = planOptionalDungeonEntry(this.wilderness,optional.id,this.player);
       if (!visit) { this.pendingPortal=false; this.pendingDungeonEntrance=null; return false; }
       this.changeZone(visit);
     } else {
@@ -4371,7 +4386,7 @@ export class GameSimulation {
   private changeZone(visit: OptionalDungeonVisit | null = null): void {
     const destination: ZoneId = this.zone === 'wilderness' ? 'crypt' : 'wilderness';
     const seed = this.world.seed;
-    const wilderness = destination === 'wilderness' ? buildWilderness(seed) : null;
+    const wilderness = destination === 'wilderness' ? this.wilderness : null;
     const returnPosition = wilderness && this.optionalVisit
       ? planOptionalDungeonExit(wilderness, this.optionalVisit.identity, this.player) : null;
     if (wilderness && this.optionalVisit && !returnPosition) { this.pendingPortal = false; this.pendingDungeonEntrance = null; return; }

@@ -12,10 +12,14 @@ describe('live character sessions',()=>{
     const g=bridge([42,1]);
     expect(g.createLiveCharacter('WARRIOR',a)).toBe(true);
     const first=g.snapshot(),progress=g.character();
+    const firstWilderness=g.wildernessPresentation();
+    expect(firstWilderness.layout.seed).toBe(first.worldSeed);
     expect(first.wildernessPopulation?.sessionId).toBe('instance-1');
     expect(g.createLiveCharacter('MAGE',b)).toBe(true);
     expect(g.snapshot().worldSeed).toBe(1);
+    expect(g.wildernessPresentation().layout.seed).toBe(1);
     expect(g.openLiveCharacter(progress)).toBe(true);
+    expect(g.wildernessPresentation()).toBe(firstWilderness);
     expect(g.snapshot().worldSeed).toBe(42);
     expect(g.snapshot().wildernessPopulation).toEqual(first.wildernessPopulation);
     expect(g.character().characterId).toBe(a);
