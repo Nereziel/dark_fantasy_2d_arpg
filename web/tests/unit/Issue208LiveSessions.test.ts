@@ -2,6 +2,7 @@
 import {describe,it,expect} from 'vitest';
 import {GameBridge} from '../../src/game/bridge/GameBridge';
 import {ENVIRONMENT_IDS} from '../../src/game/world/environmentInteractions';
+import {createZoneNavigation} from '../../src/game/world/navigation';
 const a='char-'+'a'.repeat(32),b='char-'+'b'.repeat(32);
 function bridge(seeds:number[]){
   let i=0;
@@ -9,6 +10,25 @@ function bridge(seeds:number[]){
     nextSessionId:()=> 'instance-'+i});
 }
 describe('live character sessions',()=>{
+  it('lets a WG8 melee enemy pursue beyond its spawn clearing and return to its own spawn',()=>{
+    const live=new GameBridge({region:'wg8',nextSeed:()=>2246822507,nextSessionId:()=> 'wg8-pursuit'});
+    expect(live.createLiveCharacter('WARRIOR',a)).toBe(true);
+    const world=live.wildernessPresentation();
+    const initial=live.snapshot();
+    const skeleton=()=>live.snapshot().enemies.find(unit=>unit.actor.id==='skeleton-2')!.actor;
+    const origin=skeleton();
+    const approach={x:1620,y:1210};
+    const nav=createZoneNavigation(world.terrain,world.layout.obstacles);
+    expect(nav.movementSegmentClear(origin,approach,world.layout.obstacles)).toBe(true);
+    expect(live.restore({...initial,player:{...initial.player,...approach}})).toBe(true);
+    for(let i=0;i<120;i++)live.tick(1000/60);
+    expect(skeleton().y).toBeLessThan(1284);
+    const pursuing=live.snapshot();
+    expect(live.restore(pursuing)).toBe(true);
+    expect(live.restore({...pursuing,player:initial.player})).toBe(true);
+    for(let i=0;i<180;i++)live.tick(1000/60);
+    expect(Math.hypot(skeleton().x-origin.x,skeleton().y-origin.y)).toBeLessThan(2);
+  },60000);
   it('creates and reopens a character through the opt-in WG8 game launch',()=>{
     const seed=2246822507;
     const launch=()=>new GameBridge({region:'wg8',nextSeed:()=>seed,nextSessionId:()=> 'wg8-live'});

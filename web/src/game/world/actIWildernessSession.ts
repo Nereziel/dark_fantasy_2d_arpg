@@ -27,7 +27,7 @@ export class ActIWildernessSession {
     this.regional=null;
     if(world.regionManifest){
       const {population}=world.regionManifest;
-      const result=RegionPopulationSession.fromManifest(world.regionManifest,sessionId,level);
+      const result=RegionPopulationSession.fromManifest(world.regionManifest,sessionId,level,{livePursuit:true});
       if(result.status!=='ready')throw new RangeError('WG8 population could not be installed: '+result.reason);
       this.regional=result.session;
       this.ordinary={seed:world.layout.seed,groups:population.ordinaryGroups.map(group=>({
@@ -42,9 +42,10 @@ export class ActIWildernessSession {
       };
       const policies=new Map<string,PopulationCombatPolicy>();
       for(const group of this.manifest.groups){
-        const home=this.regional.policyFor(group.members[0]!.id)!;
+        const home=session.policyFor(group.members[0]!.id)!;
+        const radius=session.leashRadius(home);
         const policy={groupId:group.id,anchor:home.anchor,starter:group.id===population.starter.id,
-          engageRadius:home.territoryRadius,leashRadius:home.territoryRadius};
+          engageRadius:radius,leashRadius:radius};
         for(const member of group.members)policies.set(member.id,policy);
       }
       this.combatIndex=policies;
