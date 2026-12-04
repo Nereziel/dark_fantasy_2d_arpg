@@ -52,10 +52,17 @@ generation and session startup, and uses the candidate's actual road routing,
 collision checks and fog. Tap the map to walk or use a settlement test target.
 Save and reload to verify the exact position and explored area for that seed.
 The checkpoint is separate from the game's character and world repositories.
-There is no quest, combat, inventory, or dungeon gameplay in this exploration
-build.
+The playtest covers exploration and the first starter encounter.
 
 Seed `2246822507` is a first-attempt reference. Seed `2322765007` exercises
 a later terrain attempt. Record the displayed generation and startup times on
 each target device. The browser test is in
 `tests/region-preview/region-playtest.spec.ts`.
+
+The separate **Zkusit první střet** control routes to the candidate's finite
+starter group. In that trial, the test hero can attack the nearest reachable
+starter enemy once per cooldown. The encounter controller supplies AI,
+collision-checked attacks and projectile hits. The trial reports hero health
+and remaining starter enemies. It uses a fixed test hero and does not commit
+combat progress to exploration checkpoints. Start a new expedition or load a
+saved exploration checkpoint to leave the trial.

@@ -29,3 +29,22 @@ test('starts a candidate region, walks and resumes the saved world on a narrow t
   await expect(position).toHaveAttribute('data-revealed', String(saved.discovery.revealedCells.length));
   expect(pageErrors).toEqual([]);
 });
+
+test('defeats the actual starter pack using touch controls', async ({ page }) => {
+  await page.goto('region-playtest.html');
+  await page.getByRole('button', { name: 'Spustit výpravu' }).tap();
+  const fight = page.getByRole('button', { name: 'Zkusit první střet' });
+  await expect(fight).toBeEnabled();
+  await fight.tap();
+  const hud = page.locator('#combat');
+  const attack = page.getByRole('button', { name: 'Zaútočit' });
+  await expect(hud).toHaveAttribute('data-state', 'active');
+  await expect(page.getByRole('button', { name: 'Uložit výpravu' })).toBeDisabled();
+  for (let hits = 0; hits < 18 && await hud.getAttribute('data-state') === 'active'; hits++) {
+    const health = await hud.getAttribute('data-enemy-health');
+    await attack.tap({ timeout: 15_000 });
+    await expect(hud).not.toHaveAttribute('data-enemy-health', health ?? '');
+  }
+  await expect(hud).toHaveAttribute('data-state', 'won');
+  await expect(hud).toContainText('nepřátelé 0');
+});

@@ -37,4 +37,24 @@ describe('WG8 region playtest', () => {
     expect(createRegionPlaytest(manifest, { ...initial, position: { x: 0, y: 0 } })).toBeNull();
     expect(createRegionPlaytest(manifest, { ...initial, discovery: null })).toBeNull();
   });
+
+  it('resolves the finite starter fight and dispatches no attack beyond reach', () => {
+    const world = createRegionPlaytest(manifest);
+    if (!world) throw Error('Expected a WG8 session');
+    expect(world.attack()).toBe(false);
+    expect(world.beginCombat()).toBe(true);
+    expect(world.attack()).toBe(false);
+    const opening = world.combatView()!;
+    expect(opening.remaining).toBeGreaterThan(0);
+    expect(world.beginCombat()).toBe(false);
+    for (let frame = 0; frame < 1000 && world.combatView()?.status === 'active'; frame++) {
+      world.step();
+      world.attack();
+    }
+    const result = world.combatView();
+    expect(result).toMatchObject({ status: 'won', remaining: 0 });
+    expect(result!.health).toBeLessThan(opening.health);
+    expect(world.attack()).toBe(false);
+  });
+
 });

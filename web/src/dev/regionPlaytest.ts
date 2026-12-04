@@ -4,6 +4,7 @@ import { REGION_BIOME_COLORS } from '../game/world/regionBiomePalette';
 import { playtestSeed, type RegionPlaytestCheckpoint } from './regionPlaytestCheckpoint';
 import RegionPlaytestWorker from './regionPlaytest.worker?worker&inline';
 import type { PlaytestRequest, PlaytestResponse } from './regionPlaytest.worker';
+import type { PlaytestCombatView } from './regionPlaytestCombat';
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const form = element<HTMLFormElement>('start');
@@ -11,6 +12,9 @@ const seedInput = element<HTMLInputElement>('seed');
 const startButton = form.querySelector<HTMLButtonElement>('[type=submit]')!;
 const loadButton = element<HTMLButtonElement>('load');
 const saveButton = element<HTMLButtonElement>('save');
+const fightButton = element<HTMLButtonElement>('fight');
+const attackButton = element<HTMLButtonElement>('attack');
+const combatHud = element<HTMLElement>('combat');
 const canvas = element<HTMLCanvasElement>('map');
 const follow = element<HTMLInputElement>('follow');
 const status = element<HTMLElement>('status');
@@ -26,6 +30,7 @@ type MapData = Extract<PlaytestResponse, { kind: 'ready' }>;
 let worker: Worker | undefined;
 let world: MapData | undefined;
 let checkpoint: RegionPlaytestCheckpoint | undefined;
+let combat: PlaytestCombatView | null = null;
 let previousFog = -1;
 const background = document.createElement('canvas');
 const ground = background.getContext('2d')!;
@@ -107,10 +112,37 @@ function render(state: RegionPlaytestCheckpoint, map: MapData, surface: CanvasRe
   surface.strokeStyle = '#111611';
   surface.lineWidth = 2;
   surface.stroke();
+  if (combat) {
+    const revealed = new Set(discovery.revealedCells);
+    for (const enemy of combat.enemies) {
+      const cell = `fog/${Math.floor(enemy.x / discovery.cellSize)}/${Math.floor(enemy.y / discovery.cellSize)}`;
+      if (!revealed.has(cell)) continue;
+      const x = (enemy.x - view.x) / view.width * canvas.width;
+      const y = (enemy.y - view.y) / view.height * canvas.height;
+      surface.fillStyle = '#f09679';
+      surface.fillRect(x - 4, y - 4, 8, 8);
+      surface.fillRect(x - 8, y - 9, 16 * enemy.health / enemy.maxHealth, 2);
+    }
+  }
   position.textContent = `Pozice ${Math.round(hero.x)}, ${Math.round(hero.y)} · odkryto ${discovery.revealedCells.length} polí`;
   position.dataset.x = String(hero.x);
   position.dataset.y = String(hero.y);
   position.dataset.revealed = String(discovery.revealedCells.length);
+}
+
+function updateCombat(next: PlaytestCombatView | null) {
+  combat = next;
+  combatHud.hidden = next === null;
+  attackButton.disabled = !next?.attackReady;
+  fightButton.disabled = !world || next !== null;
+  saveButton.disabled = !world || next !== null;
+  if (!next) return;
+  combatHud.dataset.state = next.status;
+  combatHud.dataset.enemyHealth = String(next.enemies.reduce((total, enemy) => total + enemy.health, 0));
+  const result = next.status === 'won' ? 'První střet vyhrán.' :
+    next.status === 'lost' ? 'Postava padla. Spusť novou výpravu nebo načti průzkum.' :
+    'Cíl výcviku: porazit hlídku. Během zkoušky je ukládání vypnuté.';
+  combatHud.textContent = `Život ${next.health}/${next.maxHealth} · nepřátelé ${next.remaining} · ${result}`;
 }
 
 const send = (request: PlaytestRequest) => worker?.postMessage(request);
@@ -123,6 +155,7 @@ function start(seed: number, saved?: unknown) {
   worker?.terminate();
   world = undefined;
   checkpoint = undefined;
+  updateCombat(null);
   previousFog = -1;
   canvas.hidden = true;
   destinations.replaceChildren();
@@ -139,7 +172,8 @@ function start(seed: number, saved?: unknown) {
     startButton.disabled = false;
     seedInput.disabled = false;
     loadButton.disabled = playtestSeed(readCheckpoint()) === undefined;
-    saveButton.disabled = world === undefined;
+    saveButton.disabled = world === undefined || combat !== null;
+    fightButton.disabled = world === undefined || combat !== null;
   };
   current.onmessage = ({ data }: MessageEvent<PlaytestResponse>) => {
     if (worker !== current) return;
@@ -163,6 +197,7 @@ function start(seed: number, saved?: unknown) {
       setStatus('ready', saved === undefined ? 'Výprava připravena. Klepnutím na mapu zvol cíl.' : 'Výprava obnovena.');
       enableControls();
     } else if (data.kind === 'state' && world) {
+      updateCombat(data.combat);
       render(data.state, world, ctx!);
       if (status.dataset.state === 'routing' || status.dataset.state === 'moving') {
         setStatus(data.moving ? 'moving' : 'ready', data.moving ? 'Výprava je na cestě.' : 'Pohyb dokončen.');
@@ -187,6 +222,7 @@ function start(seed: number, saved?: unknown) {
   current.onerror = () => {
     if (worker !== current) return;
     world = undefined;
+    updateCombat(null);
     canvas.hidden = true;
     destinations.replaceChildren();
     setStatus('error', 'Testovací region se nepodařilo spustit.');
@@ -207,6 +243,11 @@ loadButton.addEventListener('click', () => {
   start(seed, saved);
 });
 saveButton.addEventListener('click', () => send({ kind: 'save' }));
+fightButton.addEventListener('click', () => {
+  setStatus('routing', 'Hledám cestu k prvnímu střetu…');
+  send({ kind: 'fight' });
+});
+attackButton.addEventListener('click', () => send({ kind: 'attack' }));
 loadButton.disabled = playtestSeed(readCheckpoint()) === undefined;
 follow.addEventListener('change', () => {
   if (checkpoint && world) render(checkpoint, world, ctx!);

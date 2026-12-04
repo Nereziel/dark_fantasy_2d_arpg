@@ -3,6 +3,7 @@ import type { Point } from '../game/core/types';
 import type { ActIRegionManifest } from '../game/world/actIRegionManifest';
 import { createActIRegionSession } from '../game/world/actIRegionSession';
 import { playtestSeed, type RegionPlaytestCheckpoint } from './regionPlaytestCheckpoint';
+import { createPlaytestCombat } from './regionPlaytestCombat';
 
 export const PLAYTEST_FRAME_MS = 50;
 const REVEAL_RADIUS = 180;
@@ -19,6 +20,7 @@ export function createRegionPlaytest(manifest: ActIRegionManifest, saved?: unkno
   let discovery = initial;
   let route: readonly Readonly<Point>[] = [];
   let nextWaypoint = 0;
+  let combat: ReturnType<typeof createPlaytestCombat> | undefined;
 
   if (saved !== undefined) {
     if (playtestSeed(saved) !== seed) return null;
@@ -34,6 +36,7 @@ export function createRegionPlaytest(manifest: ActIRegionManifest, saved?: unkno
   }
 
   function moveTo(goal: Readonly<Point>): boolean {
+    if (combat?.status() === 'lost') return false;
     const next = travel.plan(position, goal);
     route = next.points;
     nextWaypoint = 0;
@@ -60,14 +63,27 @@ export function createRegionPlaytest(manifest: ActIRegionManifest, saved?: unkno
       remaining -= Math.min(remaining, distance);
       if (reached) nextWaypoint++;
     }
+    combat?.step(position);
+    if (combat?.status() === 'lost') route = [];
     return route[nextWaypoint] !== undefined;
   }
 
+  function beginCombat(): boolean {
+    if (combat || !moveTo(starter.anchor)) return false;
+    combat = createPlaytestCombat(readyRuntime, plannedManifest, PLAYTEST_FRAME_MS / 1000);
+    return true;
+  }
+
+  const plannedManifest = manifest;
+  const readyRuntime = runtime;
+  const starter = manifest.population.starter;
   const landmarks = manifest.sites.sitePlan.sites
     .filter(site => site.kind === 'settlement')
     .map(({ id, point }) => ({ id, point }));
   return {
-    landmarks, terrain, moveTo, step,
+    landmarks, terrain, moveTo, step, beginCombat,
+    attack: () => combat?.attack(position) ?? false,
+    combatView: () => combat?.view(position) ?? null,
     checkpoint: (): RegionPlaytestCheckpoint => ({
       version: 1, seed, terrainSeed, position: { ...position }, discovery
     })
