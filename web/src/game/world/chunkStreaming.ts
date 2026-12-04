@@ -13,7 +13,8 @@ export const CHUNK_SIZE = 400;
 const TILE_SIZE = 80;
 const MAX_FEATURES = 512;
 const MAX_WALLS = 512;
-const MAX_ROADS = 128;
+const LEGACY_MAX_ROADS = 128;
+const LEGACY_CHUNK_COUNT = Math.ceil(WORLD_WIDTH / CHUNK_SIZE) * Math.ceil(WORLD_HEIGHT / CHUNK_SIZE);
 const MAX_ROAD_POINTS = 512;
 const MAX_LEDGER_FACTS = 10000;
 const ID_PATTERN = /^[a-z][a-z0-9._-]{0,63}$/;
@@ -111,14 +112,16 @@ export interface WorldFactApplyResult {
   readonly changed: boolean;
   readonly state: WorldFactLedger;
 }
-/** Scoped spatial index. Legacy authored story anchors are retained for
- * this migration slice; a future regional manifest will supply them.
- * All coordinate, index, stream and fact validation shares the same bounds. */
-export function createZoneChunkStreaming(dimensions: ZoneBounds) {
+/** Coordinate, index, stream and fact validation share the owning region. */
+export function createZoneChunkStreaming(dimensions: ZoneBounds, campPosition: Readonly<Point> = CAMP) {
   const bounds = createZoneNavigation(dimensions).bounds;
   const { width, height } = bounds;
   const COLUMNS = Math.ceil(width / CHUNK_SIZE);
   const ROWS = Math.ceil(height / CHUNK_SIZE);
+  // Keep the original resource limit on the classic map and scale it with
+  // area for larger road networks at comparable density.
+  const maxRoads = Math.max(LEGACY_MAX_ROADS, Math.ceil(LEGACY_MAX_ROADS * COLUMNS * ROWS / LEGACY_CHUNK_COUNT));
+  const camp = { ...campPosition };
   const trustedIndexes = new WeakSet<ChunkIndex>();
   function uint32(value: unknown): value is number {
     return typeof value === 'number' && Number.isInteger(value)
@@ -304,15 +307,15 @@ export function createZoneChunkStreaming(dimensions: ZoneBounds) {
       || terrain.tileSize !== TILE_SIZE || !record(terrain.validation)
       || terrain.validation.valid !== true
       || !record(terrain.layout) || terrain.layout.seed !== layout.seed
-      || !point(layout.camp) || !equalPoint(layout.camp, CAMP)
-      || !point(terrain.layout.camp) || !equalPoint(terrain.layout.camp, CAMP)
+      || !inWorld(layout.camp) || !equalPoint(layout.camp, camp)
+      || !inWorld(terrain.layout.camp) || !equalPoint(terrain.layout.camp, camp)
       || !Array.isArray(layout.obstacles) || !Array.isArray(layout.encounterPositions)
       || !Array.isArray(terrain.layout.obstacles) || !Array.isArray(terrain.layout.encounterPositions)
       || !Array.isArray(terrain.tiles) || !Array.isArray(terrain.roads)
       || layout.obstacles.length > MAX_WALLS || layout.encounterPositions.length !== 3
       || world.features.length < MANDATORY_FEATURE_IDS.length || world.features.length > MAX_FEATURES
       || terrain.tiles.length !== Math.ceil(width / TILE_SIZE) * Math.ceil(height / TILE_SIZE)
-      || terrain.roads.length > MAX_ROADS
+      || terrain.roads.length > maxRoads
       || terrain.layout.obstacles.length !== layout.obstacles.length
       || terrain.layout.encounterPositions.length !== layout.encounterPositions.length) {
       throw new RangeError('Invalid world geometry or size');
@@ -369,7 +372,7 @@ export function createZoneChunkStreaming(dimensions: ZoneBounds) {
     const campResidents = world.campResidents ?? getTownManifest();
     const cryptGate = world.dungeonEntrances?.find(entry => entry.id === 'crypt')?.position ?? CRYPT_GATE;
     const anchors: ChunkAnchor[] = [
-      { id: 'camp', kind: 'camp', position: copyPoint(CAMP), radius: 0 },
+      { id: 'camp', kind: 'camp', position: copyPoint(camp), radius: 0 },
       { id: 'crypt_gate', kind: 'cryptGate', position: copyPoint(cryptGate), radius: 30 },
       ...campResidents.map(town => ({
         id: town.id, kind: 'town' as const,
@@ -386,7 +389,7 @@ export function createZoneChunkStreaming(dimensions: ZoneBounds) {
       if (!coord) throw new RangeError('Invalid world fact target');
       factTargets.push(Object.freeze({ kind, entityId: id, homeChunkId: chunkId(coord) }));
     };
-    includeFact('landmarkDiscovered', 'camp', CAMP);
+    includeFact('landmarkDiscovered', 'camp', camp);
     includeFact('landmarkDiscovered', 'crypt_gate', cryptGate);
     for (const feature of world.features) {
       includeFact('landmarkDiscovered', feature.id, feature.position);
@@ -482,7 +485,7 @@ export function createZoneChunkStreaming(dimensions: ZoneBounds) {
         || JSON.stringify(chunk.bounds) !== JSON.stringify(chunkBounds(expected))
         || chunk.seed !== chunkSeed(input.seed, chunk.id)
         || !Array.isArray(chunk.tiles) || chunk.tiles.length > 100
-        || !Array.isArray(chunk.roads) || chunk.roads.length > MAX_ROADS * MAX_ROAD_POINTS
+        || !Array.isArray(chunk.roads) || chunk.roads.length > maxRoads * MAX_ROAD_POINTS
         || !Array.isArray(chunk.obstacles) || chunk.obstacles.length > MAX_WALLS
         || !Array.isArray(chunk.encounters) || chunk.encounters.length > 3
         || !Array.isArray(chunk.featureIds) || chunk.featureIds.length > MAX_FEATURES
@@ -515,6 +518,7 @@ export function createZoneChunkStreaming(dimensions: ZoneBounds) {
           || !inWorld(anchor.position) || typeof anchor.radius !== 'number'
           || !Number.isFinite(anchor.radius) || anchor.radius < 0
           || typeof anchor.kind !== 'string' || !['camp', 'cryptGate', 'town', 'worldObject'].includes(anchor.kind)
+          || (anchor.kind === 'camp' && !equalPoint(anchor.position, camp))
           || !circleTouchesChunk(anchor.position, anchor.radius, chunk.bounds)) return false;
         anchorIds.add(anchor.id);
       }
@@ -524,6 +528,8 @@ export function createZoneChunkStreaming(dimensions: ZoneBounds) {
     for (const target of input.factTargets) {
       if (!record(target) || !FACT_KINDS.includes(target.kind)
         || !idString(target.entityId) || !parseChunk(target.homeChunkId)
+        || (target.kind === 'landmarkDiscovered' && target.entityId === 'camp'
+          && (!inWorld(camp) || target.homeChunkId !== chunkId(chunkForPoint(camp)!)))
         || seen.has(target.kind + '/' + target.entityId)) return false;
       seen.add(target.kind + '/' + target.entityId);
     }

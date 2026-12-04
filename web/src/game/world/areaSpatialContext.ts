@@ -13,7 +13,7 @@ export function createRegionSpatialContext(dimensions: ZoneBounds, camp: Readonl
   const bounds = navigation.bounds;
   return Object.freeze({
     bounds, navigation,
-    chunks: createZoneChunkStreaming(bounds),
+    chunks: createZoneChunkStreaming(bounds, camp),
     map: createZoneMapDiscovery(bounds, { camp, ...(generatorVersion === undefined ? {} : { generatorVersion }) })
   });
 }

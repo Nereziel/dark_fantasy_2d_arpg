@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { buildWilderness, type WildernessRuntimeWorld } from '../../src/game/world/wildernessRuntime';
 import { chunkId, chunkSeed, createChunkIndex, createZoneChunkStreaming, validateChunkIndex } from '../../src/game/world/chunkStreaming';
 import type { TerrainTile } from '../../src/game/world/wildernessTerrain';
+import { createRegionSpatialContext } from '../../src/game/world/areaSpatialContext';
 
 const bounds={width:6600,height:4200};
 const nav=createZoneChunkStreaming(bounds);
@@ -27,6 +28,22 @@ beforeAll(()=>{
     features:world.features.map(f=>f.id===poiId?{...f,position:{x:6500,y:4100}}:f)};
 });
 describe('#208 independent chunk geometry',()=>{
+  it('indexes a relocated regional camp and a 426-edge road network',()=>{
+    const camp={x:1540,y:1820};
+    const layout={...expanded.layout,camp};
+    const roads=Array.from({length:426},(_,i)=>{
+      const from={x:1000+40*(i%40),y:1200+40*Math.floor(i/40)};
+      const to={x:from.x+40,y:from.y};
+      return {id:'road-fixture-'+i,from,to,points:[from,to],width:20};
+    });
+    const scoped=createRegionSpatialContext(bounds,camp).chunks;
+    const index=scoped.createChunkIndex({...expanded,layout,terrain:{...expanded.terrain,layout,roads}});
+    expect(index.chunks.flatMap(c=>c.anchors).find(anchor=>anchor.id==='camp')?.position).toEqual(camp);
+    expect(index.factTargets.find(fact=>fact.entityId==='camp')?.homeChunkId).toBe('wilderness/3/4');
+    expect(new Set(index.chunks.flatMap(c=>c.roads.map(road=>road.roadId))).size).toBe(roads.length);
+    expect(scoped.validateChunkIndex(structuredClone(index))).toBe(true);
+    expect(()=>nav.createChunkIndex({...expanded,layout,terrain:{...expanded.terrain,layout,roads}})).toThrow();
+  });
   it('preserves legacy coordinates and hash while supporting partial far edges',()=>{
     expect(nav.columns).toBe(17);expect(nav.rows).toBe(11);
     expect(nav.chunkId({cx:16,cy:10})).toBe('wilderness/16/10');
