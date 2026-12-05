@@ -58,6 +58,7 @@ export interface RegionOrdinaryGroup {
 export interface RegionRouteCoverageRequest {
   readonly baseline:readonly RegionOrdinaryGroup[];
   readonly protectedHomes:readonly RegionReservedFootprint[];
+  readonly protectedCenters:readonly Readonly<Point>[];
 }
 export interface RegionRouteCoveragePilot {
   readonly groups:readonly RegionOrdinaryGroup[];
@@ -65,6 +66,8 @@ export interface RegionRouteCoveragePilot {
   readonly coveredBefore:number;
   readonly coveredAfter:number;
   readonly budget:number;
+  readonly longestGapBefore:number;
+  readonly longestGapAfter:number;
   readonly status:'measured'|'route-unavailable';
   readonly moves:readonly {readonly fromId:string;readonly toId:string;readonly gain:number}[];
 }
@@ -246,7 +249,7 @@ export function planRegionOrdinaryPopulation(c:ActIRegionSiteCandidate,roads:Reg
     const candidates=bins.flat().filter(a=>!homes.has(a.id)&&dist(a.point,camp.point)>1800&&
       graph.componentBySample[a.id]===component);
     routeCoveragePilot=refineRouteCoverage(baseline,routeCoverage.protectedHomes,
-      candidates,makeGroup,pilotNav,pilotWalls,sites,camp.point,h);
+      candidates,makeGroup,pilotNav,pilotWalls,sites,camp.point,h,routeCoverage.protectedCenters);
   }
   const coverage=Object.freeze(stats.map(r=>Object.freeze({...r,shortfall:r.targetGroups-r.placedGroups})));
   return Object.freeze({status:'planned',seed:c.worldSeed,terrainSeed:c.terrainSeed,density,
@@ -258,19 +261,24 @@ export function planRegionOrdinaryPopulation(c:ActIRegionSiteCandidate,roads:Reg
 // Working experimental limits, not release balance settings. Measure a
 // conservative near-home engagement proxy along the actual walking route.
 const ROUTE_SAMPLE_STEP=80,ROUTE_COVERAGE_RADIUS=180,ROUTE_MAX_SAMPLES=1024;
+// Second pilot: prioritize a single long gap over adding repeated combat.
+const ROUTE_MOVE_BUDGET=3,ROUTE_MIN_GAP_SAMPLES=12,ROUTE_MIN_SPLIT_GAIN=3;
+const ROUTE_HOME_SEPARATION=440,ROUTE_SPECIAL_SEPARATION=600;
 const ROUTE_IDS=['camp','act1.corruption_site','act1.tainted_beasts','act1.abandoned_graveyard',
   'act1.grave_warden','act1.evidence_lead','act1.crypt_entrance','camp'] as const;
 function refineRouteCoverage(baseline:readonly RegionOrdinaryGroup[],protectedHomes:readonly RegionReservedFootprint[],
   candidates:readonly HomeCandidate[],makeGroup:(a:HomeCandidate)=>RegionOrdinaryGroup|null,
   nav:ReturnType<typeof createZoneNavigation>,walls:readonly Obstacle[],
   sites:Extract<ActIRegionSiteCandidate,{status:'accepted'}>['sitePlan']['sites'],
-  camp:Readonly<Point>,h:number):RegionRouteCoveragePilot{
-  const budget=Math.min(12,Math.floor(baseline.length*.08));
+  camp:Readonly<Point>,h:number,protectedCenters:readonly Readonly<Point>[]):RegionRouteCoveragePilot{
+  const budget=Math.min(ROUTE_MOVE_BUDGET,Math.floor(baseline.length*.08));
   const result=(groups:readonly RegionOrdinaryGroup[],samples:number,before:number,after:number,
-    moves:RegionRouteCoveragePilot['moves'],status:RegionRouteCoveragePilot['status']):RegionRouteCoveragePilot=>
+    moves:RegionRouteCoveragePilot['moves'],status:RegionRouteCoveragePilot['status'],
+    longestGapBefore=0,longestGapAfter=0):RegionRouteCoveragePilot=>
     Object.freeze({groups:Object.freeze([...groups].sort((a,b)=>a.homeSampleId-b.homeSampleId)),
-      routeSamples:samples,coveredBefore:before,coveredAfter:after,budget,status,moves:Object.freeze([...moves])});
-  const byId=new Map(sites.map(s=>[s.id,s])),samples:Point[]=[];
+      routeSamples:samples,coveredBefore:before,coveredAfter:after,budget,status,
+      longestGapBefore,longestGapAfter,moves:Object.freeze([...moves])});
+  const byId=new Map(sites.map(s=>[s.id,s])),samples:(Point&{leg:number;ordinal:number})[]=[];
   const sanctuaries=sites.flatMap(s=>s.kind==='settlement'&&s.settlementPads?
     [{center:s.point,radius:s.id==='camp'?CAMP_RADIUS:
       Math.min(s.settlementPads.halfWidth,s.settlementPads.halfHeight)}]:[]);
@@ -279,7 +287,7 @@ function refineRouteCoverage(baseline:readonly RegionOrdinaryGroup[],protectedHo
     const path=nav.findMovementPath(from,to,ACTOR_RADIUS);
     if(!path.length||dist(path.at(-1)!,to)>1e-8)
       return result(baseline,0,0,0,[],'route-unavailable');
-    let previous=from,carry=0;
+    let previous=from,carry=0,ordinal=0;
     for(const next of path){
       if(!nav.movementSegmentClear(previous,next,walls,ACTOR_RADIUS))
         return result(baseline,0,0,0,[],'route-unavailable');
@@ -288,7 +296,8 @@ function refineRouteCoverage(baseline:readonly RegionOrdinaryGroup[],protectedHo
         for(let d=ROUTE_SAMPLE_STEP-carry;d<=length;d+=ROUTE_SAMPLE_STEP){
           const p={x:previous.x+(next.x-previous.x)*d/length,
             y:previous.y+(next.y-previous.y)*d/length};
-          if(!sanctuaries.some(s=>dist(s.center,p)<=s.radius))samples.push(p);
+          ordinal++;
+          if(!sanctuaries.some(s=>dist(s.center,p)<=s.radius))samples.push({...p,leg,ordinal});
           if(samples.length>ROUTE_MAX_SAMPLES)return result(baseline,0,0,0,[],'route-unavailable');
         }
         carry=(carry+length)%ROUTE_SAMPLE_STEP;
@@ -309,7 +318,23 @@ function refineRouteCoverage(baseline:readonly RegionOrdinaryGroup[],protectedHo
     for(const i of hits)covered.add(i);
     if(!hits.length&&dist(g.anchor,camp)>1800)donors.set(g.id,g);
   }
-  const before=covered.size,uncovered=indices.filter(i=>!covered.has(i));
+  // Gaps cannot cross a leg boundary or an excluded sanctuary sample.
+  function gaps():number[][]{
+    const runs:number[][]=[];
+    let current:number[]=[];
+    for(const i of indices){
+      const p=samples[i]!,last=current.length?samples[current[current.length-1]!]!:undefined;
+      if(covered.has(i)||(last&&(p.leg!==last.leg||p.ordinal!==last.ordinal+1))){
+        if(current.length)runs.push(current);
+        current=[];
+      }
+      if(!covered.has(i))current.push(i);
+    }
+    if(current.length)runs.push(current);
+    return runs.sort((a,b)=>b.length-a.length||a[0]!-b[0]!);
+  }
+  const before=covered.size,uncovered=indices.filter(i=>!covered.has(i)),
+    longestBefore=gaps()[0]?.length??0;
   const composition=(g:RegionOrdinaryGroup)=>[g.biome,g.affinity,g.threat,
     g.members.map(m=>m.type).sort().join(',')].join('|');
   const donorKinds=new Set([...donors.values()].map(composition));
@@ -320,7 +345,8 @@ function refineRouteCoverage(baseline:readonly RegionOrdinaryGroup[],protectedHo
   const available:{g:RegionOrdinaryGroup;hits:number[];rank:number;kind:string}[]=[];
   for(const a of candidates){
     const nearby=uncovered.filter(i=>dist(samples[i]!,a.point)<=ROUTE_COVERAGE_RADIUS);
-    if(!nearby.length||!nav.canOccupy(a.point,h))continue;
+    if(!nearby.length||!nav.canOccupy(a.point,h)||
+      protectedCenters.some(p=>dist(p,a.point)<ROUTE_SPECIAL_SEPARATION))continue;
     const g=makeGroup(a);
     if(!g||protectedHomes.some(f=>gap(f,g.homeFootprint)<REGION_POPULATION_GROUP_GAP))continue;
     const kind=composition(g);
@@ -328,29 +354,54 @@ function refineRouteCoverage(baseline:readonly RegionOrdinaryGroup[],protectedHo
     const hits=cover(g,nearby);
     if(hits.length)available.push({g,hits,rank:a.rank,kind});
   }
-  const moves:{fromId:string;toId:string;gain:number}[]=[];
+  const moves:{fromId:string;toId:string;gain:number}[]=[],usedLegs=new Set<number>();
+  // Split a long uncovered run instead of maximizing total combat exposure.
+  // Never introduce overlapping ordinary live leash circles (2 * 220),
+  // never place a new home near a special encounter and at most one moved
+  // group per affected leg. Fewer than three safe moves is acceptable.
   while(moves.length<budget){
-    let best:{candidate:typeof available[number];donor:RegionOrdinaryGroup;gain:number}|undefined;
-    for(const candidate of available){
-      const {g,hits,kind}=candidate,gain=hits.filter(i=>!covered.has(i)).length;
-      if(!gain||groups.some(x=>x.id===g.id))continue;
-      if(best&&(gain<best.gain||gain===best.gain&&
-        (candidate.rank>best.candidate.rank||candidate.rank===best.candidate.rank&&
-          g.homeSampleId>=best.candidate.g.homeSampleId)))continue;
-      const conflicts=groups.filter(x=>gap(x.homeFootprint,g.homeFootprint)<REGION_POPULATION_GROUP_GAP);
-      if(conflicts.length>1)continue;
-      const eligible=[...donors.values()].filter(d=>composition(d)===kind&&
-        (!conflicts.length||d.id===conflicts[0]!.id));
-      eligible.sort((a,b)=>a.homeSampleId-b.homeSampleId);
-      const donor=eligible[0];
-      if(donor)best={candidate,donor,gain};
+    let best:{candidate:typeof available[number];donor:RegionOrdinaryGroup;gain:number;
+      split:number;affectedLegs:number[]}|undefined;
+    for(const run of gaps()){
+      if(run.length<ROUTE_MIN_GAP_SAMPLES)break;
+      if(usedLegs.has(samples[run[0]!]!.leg))continue;
+      for(const candidate of available){
+        const {g,hits,kind}=candidate,added=hits.filter(i=>!covered.has(i)),gain=added.length;
+        if(!gain||groups.some(x=>x.id===g.id))continue;
+        const affectedLegs=[...new Set(hits.map(i=>samples[i]!.leg))];
+        if(affectedLegs.some(leg=>usedLegs.has(leg)))continue;
+        const hitSet=new Set(added);
+        let longest=0,remaining=0,insideHits=0;
+        for(const i of run){
+          if(hitSet.has(i)){insideHits++;remaining=0;}
+          else {remaining++;longest=Math.max(longest,remaining);}
+        }
+        const split=run.length-longest;
+        if(!insideHits||split<ROUTE_MIN_SPLIT_GAIN)continue;
+        const conflicts=groups.filter(x=>gap(x.homeFootprint,g.homeFootprint)<REGION_POPULATION_GROUP_GAP||
+          dist(x.anchor,g.anchor)<ROUTE_HOME_SEPARATION);
+        if(conflicts.length>1)continue;
+        const eligible=[...donors.values()].filter(d=>composition(d)===kind&&
+          (!conflicts.length||d.id===conflicts[0]!.id));
+        eligible.sort((a,b)=>a.homeSampleId-b.homeSampleId);
+        const donor=eligible[0];
+        if(!donor)continue;
+        // First split the selected longest gap as evenly as possible. On
+        // ties prefer fewer incidental exposures, then deterministic rank.
+        if(best&&(split<best.split||split===best.split&&(gain>best.gain||
+          gain===best.gain&&(candidate.rank>best.candidate.rank||candidate.rank===best.candidate.rank&&
+            g.homeSampleId>=best.candidate.g.homeSampleId))))continue;
+        best={candidate,donor,gain,split,affectedLegs};
+      }
+      if(best)break;
     }
     if(!best)break;
-    const {candidate,donor,gain}=best;
+    const {candidate,donor,gain,affectedLegs}=best;
     groups.splice(groups.findIndex(g=>g.id===donor.id),1,candidate.g);
     donors.delete(donor.id);
     for(const i of candidate.hits)covered.add(i);
+    for(const leg of affectedLegs)usedLegs.add(leg);
     moves.push(Object.freeze({fromId:donor.id,toId:candidate.g.id,gain}));
   }
-  return result(groups,samples.length,before,covered.size,moves,'measured');
+  return result(groups,samples.length,before,covered.size,moves,'measured',longestBefore,gaps()[0]?.length??0);
 }
