@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { GameSimulation } from '../../src/game/core/GameSimulation';
 import type { GameSnapshot, Point } from '../../src/game/core/types';
 import { buildWg8Wilderness, installWg8Wilderness } from '../../src/game/world/wg8Wilderness';
-import { refineActIRegionRouteCoverage } from '../../src/game/world/actIRegionManifest';
+import { refineActIRegionRouteCoverage, routeCoverageEliteLineage } from '../../src/game/world/actIRegionManifest';
 import type { RegionOrdinaryGroup } from '../../src/game/world/regionOrdinaryPopulation';
 import { createWorldRecord, readWorldRecord } from '../../src/persistence/WorldProgressRepository';
 import { RegionPopulationSession } from '../../src/game/world/regionPopulationSession';
@@ -116,6 +116,17 @@ function harness(seed:number,mode:string){
     console.log('WG8_ELITE_DRIFT '+JSON.stringify({seed,mode,retainedGroups:retained.length,
       changedRetainedGroups:changes.length,changedRetainedMembers:changes.reduce((n,g)=>n+g.changed.length,0),
       eliteBefore:eliteCount(a),eliteAfter:eliteCount(b),examples:changes.slice(0,8)}));
+    expect(changes).toEqual([]);
+    expect(eliteCount(b)).toBe(eliteCount(a));
+    const lineage=routeCoverageEliteLineage(region);
+    const signatures=(g:RegionOrdinaryGroup,values:Map<string,string>)=>g.members.map(m=>{
+      expect(values.has(m.id)).toBe(true);
+      return m.type+'|'+values.get(m.id);
+    }).sort();
+    if(lineage){
+      expect(lineage).toHaveLength(base.population.ordinaryGroups.length);
+      for(const row of lineage)expect(signatures(row.target,b)).toEqual(signatures(row.source,a));
+    }else expect(region).toBe(base);
   }
   const owners=new Map<string,string>();
   for(const g of region.population.manifest.groups)for(const m of g.members)owners.set(m.id,g.id);

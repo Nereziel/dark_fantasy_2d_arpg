@@ -1,7 +1,7 @@
-name: WG8 expanded pacing and elite identity audit (branch only)
+name: WG8 isolated gap split with preserved elite identity (branch only)
 on:
   push:
-    branches: [test/wg8-gap-split-expanded-diagnostics]
+    branches: [feat/wg8-gap-split-elite-identity-diagnostics]
   workflow_dispatch:
   pull_request:
     branches: [main]
@@ -29,24 +29,6 @@ jobs:
       matrix:
         include:
           - mode: route
-            variant: baseline
-            seed: '3926761642'
-          - mode: route
-            variant: gap-split
-            seed: '3926761642'
-          - mode: route
-            variant: baseline
-            seed: '376644455'
-          - mode: route
-            variant: gap-split
-            seed: '376644455'
-          - mode: route
-            variant: baseline
-            seed: '1121494564'
-          - mode: route
-            variant: gap-split
-            seed: '1121494564'
-          - mode: route
             variant: gap-split
             seed: '2246822507'
           - mode: route
@@ -55,7 +37,16 @@ jobs:
           - mode: route
             variant: gap-split
             seed: '2322765007'
-          - mode: dungeons
+          - mode: route
+            variant: gap-split
+            seed: '3926761642'
+          - mode: route
+            variant: gap-split
+            seed: '376644455'
+          - mode: route
+            variant: gap-split
+            seed: '1121494564'
+          - mode: route
             variant: baseline
             seed: '2246822507'
           - mode: dungeons
