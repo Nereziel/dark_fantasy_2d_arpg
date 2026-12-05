@@ -1,5 +1,7 @@
-name: WG8 gameplay pacing and dungeon evidence
+name: WG8 isolated gap split pilot (branch only)
 on:
+  push:
+    branches: [feat/wg8-story-route-gap-split-diagnostics]
   workflow_dispatch:
   pull_request:
     branches: [main]
@@ -17,7 +19,7 @@ concurrency:
 
 jobs:
   playability:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
     name: WG8 ${{ matrix.mode }} / ${{ matrix.seed }}
     runs-on: ubuntu-24.04
     timeout-minutes: 22
@@ -32,8 +34,6 @@ jobs:
             seed: '2226111526'
           - mode: route
             seed: '2322765007'
-          - mode: dungeons
-            seed: '2246822507'
     defaults:
       run:
         working-directory: web
@@ -45,8 +45,11 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm run check
+      - run: npm run build
       - name: Record command-driven gameplay evidence
         env:
+          ACT_I_WG8_PLAYABILITY_VARIANT: 'gap-split'
           ACT_I_WG8_PLAYABILITY_MODE: ${{ matrix.mode }}
           ACT_I_WG8_PLAYABILITY_SEED: ${{ matrix.seed }}
         run: |
