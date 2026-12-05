@@ -2855,7 +2855,7 @@ export class GameSimulation {
         this.player.health = resolveHealing(this.player.health, this.player.maxHealth, tick.magnitude).health;
       } else if (tick.statusId === 'burning' || tick.statusId === 'poisoned' || tick.statusId === 'bleeding') {
         this.dealPlayerDamage(tick.magnitude,
-          tick.statusId === 'burning' ? 'fire' : tick.statusId === 'poisoned' ? 'poison' : 'physical', tick.sourceId);
+          tick.statusId === 'burning' ? 'fire' : tick.statusId === 'poisoned' ? 'poison' : 'physical', tick.sourceId, 'status-tick');
       }
     }
     for (const unit of this.units) {
@@ -3781,7 +3781,8 @@ export class GameSimulation {
     );
   }
 
-  private dealPlayerDamage(base: number, type: DamageType, sourceId: string): boolean {
+  private dealPlayerDamage(base: number, type: DamageType, sourceId: string,
+    delivery: 'hit' | 'status-tick' = 'hit'): boolean {
     if (!this.player.alive || this.respawnProtectionSeconds > 0 || this.inVillageSafety()
       || (this.classId==='ROGUE' && this.rogueStealthSeconds>0)) return false;
     const stats = this.currentStats();
@@ -3808,7 +3809,10 @@ export class GameSimulation {
     this.shield = result.shieldRemaining;
     this.publishDamage(sourceId, this.player.id, type, result);
     if (result.damage > 0) this.hitPlayer(result.damage);
-    const elite = this.units.find(unit => unit.actor.id === sourceId)?.elite;
+    // Periodic status damage retains attribution and mitigation but is not a
+    // new landed enemy strike. Re-running on-hit procs here would let an elite
+    // poison tick stack/refresh its own status indefinitely, even after death.
+    const elite = delivery === 'hit' ? this.units.find(unit => unit.actor.id === sourceId)?.elite : undefined;
     if (elite) {
       for (const action of eliteOnHitPlan(elite.modifiers, {
         sourceId, targetId: this.player.id, hit: result.damage > 0,
