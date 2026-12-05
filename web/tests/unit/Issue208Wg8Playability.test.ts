@@ -37,7 +37,7 @@ const point=(p:Readonly<Point>):Point=>({x:Math.round(p.x),y:Math.round(p.y)});
 function harness(seed:number,mode:string){
   const original=buildWg8Wilderness(seed);
   let world=original;
-  if(variant==='route-coverage'){
+  if(variant==='gap-split'){
     const base=original.regionManifest!,pilot=refineActIRegionRouteCoverage(base),p=pilot.manifest.population,
       evidence=pilot.evidence;
     const composition=(groups:readonly RegionOrdinaryGroup[])=>groups.map(g=>[
@@ -56,16 +56,27 @@ function harness(seed:number,mode:string){
     expect(p.bosses).toBe(base.population.bosses);
     expect(p.ordinaryShortfall).toBe(base.population.ordinaryShortfall);
     expect(composition(p.ordinaryGroups)).toEqual(composition(base.population.ordinaryGroups));
+    expect(evidence.budget).toBeLessThanOrEqual(3);
     expect(evidence.moves.length).toBeLessThanOrEqual(evidence.budget);
+    expect(evidence.longestGapAfter).toBeLessThanOrEqual(evidence.longestGapBefore);
     expect(evidence.coveredAfter).toBeGreaterThanOrEqual(evidence.coveredBefore);
     expect(evidence.coveredAfter-evidence.coveredBefore).toBe(evidence.moves.reduce((n,m)=>n+m.gain,0));
     const retained=new Map(p.ordinaryGroups.map(g=>[g.id,g]));
     const moved=new Set(evidence.moves.map(m=>m.fromId));
+    const special=[p.starter.anchor,p.hunt.anchor,p.morrow.spawn,...p.bosses.map(b=>b.spawn),
+      ...base.events.events.map(e=>e.event.position)];
+    for(const move of evidence.moves){
+      const g=retained.get(move.toId)!;
+      expect(g).toBeDefined();
+      expect(special.every(point=>distance(point,g.anchor)>=600)).toBe(true);
+      expect(p.ordinaryGroups.every(other=>other===g||distance(other.anchor,g.anchor)>=440)).toBe(true);
+    }
     for(const g of base.population.ordinaryGroups){
       if(!moved.has(g.id))expect(retained.get(g.id)).toEqual(g);
     }
     console.log('WG8_ROUTE_PILOT '+JSON.stringify({seed,status:evidence.status,budget:evidence.budget,
       samples:evidence.routeSamples,coveredBefore:evidence.coveredBefore,coveredAfter:evidence.coveredAfter,
+      longestGapBefore:evidence.longestGapBefore,longestGapAfter:evidence.longestGapAfter,
       moves:evidence.moves,ordinaryGroups:p.ordinaryGroups.length}));
     expect(evidence.status).toBe('measured');
     world=installWg8Wilderness(pilot.manifest);
@@ -130,6 +141,10 @@ function harness(seed:number,mode:string){
     longestQuiet=0,longestQuietDistance=0,maxGroups5s=0,maxEnemies5s=0,maxWindupGroups=0,
     firstHostileSeconds:number|null=null,firstHostileDistance:number|null=null,lowestHealth=1,
     deaths=0,loot=0,pickups=0,damage=0,firstAccepted:number|null=null;
+  type DamageCue={seconds:number;sourceId:string;damage:number;type:string;groupId:string|null};
+  const recentDamage:DamageCue[]=[];
+  const deathEvidence:{stage:string;seconds:number;player:Point;healthBefore:number;maxHealth:number;
+    healingCharges:number;healingCooldown:number;recentDamage:DamageCue[]}[]=[];
   let previous=game.snapshot(false);
   const read=()=>game.snapshot(false);
   const story=(id:string)=>game.character().questLedger?.quests.find(q=>q.questId===id);
@@ -141,11 +156,16 @@ function harness(seed:number,mode:string){
     for(let i=0;i<15;i++)game.advance(1000/60);
     ticks++;
     const now=read(),events=game.drainEvents(),time=ticks/4;
+    while(recentDamage.length&&time-recentDamage[0]!.seconds>10)recentDamage.shift();
     for(const e of events){
       if(e.type==='playerDeath')deaths++;
       if(e.type==='loot')loot++;
       if(e.type==='pickup')pickups++;
-      if(e.type==='damageResolved'&&e.targetId===now.player.id)damage+=e.damage;
+      if(e.type==='damageResolved'&&e.targetId===now.player.id){
+        damage+=e.damage;
+        if(e.damage>0)recentDamage.push({seconds:time,sourceId:e.sourceId,damage:e.damage,
+          type:e.damageType,groupId:now.zone==='wilderness'?owners.get(e.sourceId)??null:null});
+      }
       // Hostile cues, not all active/resident enemies. Scope group metrics to wilderness.
       const id=e.type==='enemyWindup'||e.type==='enemyAttack'?e.enemyId:
         e.type==='projectileLaunch'?e.sourceId:
@@ -160,6 +180,10 @@ function harness(seed:number,mode:string){
         }
       }
     }
+    if(events.some(e=>e.type==='playerDeath'))deathEvidence.push({stage,seconds:time,player:point(now.player),
+      healthBefore:previous.player.health,maxHealth:now.player.maxHealth,
+      healingCharges:now.potions?.charges.healing??0,healingCooldown:now.paladinCooldowns?.healingLight??0,
+      recentDamage:[...recentDamage]});
     for(const [id,t] of recent)if(time-t>=5||now.zone!=='wilderness')recent.delete(id);
     const windup=now.zone==='wilderness'?now.enemies.filter(u=>u.actor.alive&&u.intent&&owners.has(u.actor.id)):[];
     const groups=new Set([...recent.keys()].map(id=>owners.get(id)!));
@@ -348,7 +372,7 @@ function harness(seed:number,mode:string){
     expect(loaded.character()).toEqual(progress);
     expect(loaded.worldProgress()?.optionalDungeonRewardIds).toEqual(facts.optionalDungeonRewardIds);
     finishQuiet();quietRun=0;quietRunDistance=0;
-    game=loaded;previous=read();recent.clear();
+    game=loaded;previous=read();recent.clear();recentDamage.splice(0);
     for(const id of ['mine','cave'] as const){
       const entry=enter(id);
       clear(id,true);leave(id,entry.returnPosition);
@@ -371,7 +395,7 @@ function harness(seed:number,mode:string){
       longestQuiet,longestQuietDistance:Math.round(longestQuietDistance),maxGroups5s,maxEnemies5s,maxWindupGroups,
       groupsSeen:seenGroups.size,enemiesSeen:seenEnemies.size,lowestHealth,deaths,damage,loot,pickups,
       level:s.level,kills:s.kills,gold:s.gold,quests:s.questLedger?.quests.map(q=>({id:q.questId,status:q.status})),
-      dungeonResults,stages}));
+      dungeonResults,deathEvidence,stages}));
   }
   return {campaign,dungeons,summary};
 }
