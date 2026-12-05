@@ -19,7 +19,7 @@ const mode=process.env.ACT_I_WG8_PLAYABILITY_MODE;
 const variant=process.env.ACT_I_WG8_PLAYABILITY_VARIANT??'baseline';
 function readDiagnosticClass():ClassId{
   const value=process.env.ACT_I_WG8_PLAYABILITY_CLASS??'PALADIN';
-  if(!isClassId(value)||!['PALADIN','WARRIOR','MAGE'].includes(value))
+  if(!isClassId(value))
     throw new RangeError('Unsupported diagnostic class');
   return value;
 }
@@ -193,6 +193,8 @@ function harness(seed:number,mode:string){
   const recentDamage:DamageCue[]=[];
   const deathEvidence:{stage:string;seconds:number;player:Point;healthBefore:number;maxHealth:number;
     healingCharges:number;healingCooldown:number;recentDamage:DamageCue[]}[]=[];
+  const skillCasts=new Map<string,number>();
+  let peakSummons=0;
   let previous=game.snapshot(false);
   const read=()=>game.snapshot(false);
   const story=(id:string)=>game.character().questLedger?.quests.find(q=>q.questId===id);
@@ -205,7 +207,9 @@ function harness(seed:number,mode:string){
     ticks++;
     const now=read(),events=game.drainEvents(),time=ticks/4;
     while(recentDamage.length&&time-recentDamage[0]!.seconds>10)recentDamage.shift();
+    peakSummons=Math.max(peakSummons,now.summons?.length??0);
     for(const e of events){
+      if(e.type==='cast')skillCasts.set(e.skillId,(skillCasts.get(e.skillId)??0)+1);
       if(e.type==='playerDeath')deaths++;
       if(e.type==='loot')loot++;
       if(e.type==='pickup')pickups++;
@@ -304,7 +308,46 @@ function harness(seed:number,mode:string){
       if(range<=310&&s.resource>=30&&!(s.mageCooldowns?.chainLightning??0)){
         game.command({type:'mageAbility',id:'chainLightning',targetId});return;
       }
+    }else if(classId==='ROGUE'){
+      if(s.classAction&&s.classAction.kind!=='basic')return;
+      if(range<=145&&s.resource>=32&&!(s.rogueCooldowns?.fanOfKnives??0)&&
+        s.enemies.filter(e=>e.actor.alive&&distance(e.actor,s.player)<=145).length>=2){
+        game.command({type:'rogueAbility',id:'fanOfKnives'});
+        if((game.snapshot(false).rogueCooldowns?.fanOfKnives??0)>0)return;
+      }else if(range<=94&&s.resource>=24&&!(s.rogueCooldowns?.backstab??0)){
+        game.command({type:'rogueAbility',id:'backstab',targetId});
+        if((game.snapshot(false).rogueCooldowns?.backstab??0)>0)return;
+      }
+    }else if(classId==='NECROMANCER'){
+      if(s.classAction&&s.classAction.kind!=='basic')return;
+      if(range<=255&&s.player.health/s.player.maxHealth<.85&&s.resource>=19&&
+        !(s.necroCooldowns?.bloodDrain??0)){
+        game.command({type:'necroAbility',id:'bloodDrain',targetId});
+        if((game.snapshot(false).necroCooldowns?.bloodDrain??0)>0)return;
+      }else if(range<=280&&s.resource>=56&&!(s.necroCooldowns?.summonGolem??0)&&
+        !(s.summons??[]).some(a=>a.kind==='golem')){
+        game.command({type:'necroAbility',id:'summonGolem'});
+        if((game.snapshot(false).necroCooldowns?.summonGolem??0)>0)return;
+      }else if(range<=300&&s.resource>=25&&!(s.cooldowns.rmb??0)){
+        game.command({type:'cast',slot:'rmb',targetId});
+        if((game.snapshot(false).cooldowns.rmb??0)>0)return;
+      }
+    }else if(classId==='WARLOCK'){
+      if(s.classAction&&s.classAction.kind!=='basic')return;
+      if(range<=275&&s.player.health/s.player.maxHealth<.85&&s.resource>=15&&!(s.cooldowns.rmb??0)){
+        game.command({type:'cast',slot:'rmb',targetId});
+        if((game.snapshot(false).cooldowns.rmb??0)>0)return;
+      }else if(range<=275&&s.resource>=43&&!(s.warlockCooldowns?.demonSummoning??0)&&
+        !(s.summons??[]).some(a=>a.kind==='demon')){
+        game.command({type:'warlockAbility',id:'demonSummoning'});
+        if((game.snapshot(false).warlockCooldowns?.demonSummoning??0)>0)return;
+      }else if(range<=305&&s.resource>=14&&!(s.warlockCooldowns?.shadowBolt??0)){
+        game.command({type:'warlockAbility',id:'shadowBolt',targetId});
+        if((game.snapshot(false).warlockCooldowns?.shadowBolt??0)>0)return;
+      }
     }
+    // A rejected special cast (e.g. line of sight) must not prevent
+    // normal navigation/attack from making progress.
     game.command({type:'attack',targetId});
   }
   function walk(label:string,to:Readonly<Point>){
@@ -467,7 +510,8 @@ function harness(seed:number,mode:string){
       longestQuiet,longestQuietDistance:Math.round(longestQuietDistance),maxGroups5s,maxEnemies5s,maxWindupGroups,
       groupsSeen:seenGroups.size,enemiesSeen:seenEnemies.size,lowestHealth,deaths,damage,loot,pickups,
       level:s.level,kills:s.kills,gold:s.gold,quests:s.questLedger?.quests.map(q=>({id:q.questId,status:q.status})),
-      dungeonResults,deathEvidence,stages}));
+      dungeonResults,deathEvidence,skillCasts:Object.fromEntries([...skillCasts].sort(([a],[b])=>a.localeCompare(b))),
+      peakSummons,stages}));
   }
   return {campaign,dungeons,summary};
 }
