@@ -1,7 +1,7 @@
 name: WG8 cross-class paired route candidate validation (branch only)
 on:
   push:
-    branches: [test/wg8-gap-split-release-validation]
+    branches: [test/wg8-gap-split-cross-class-retry]
   workflow_dispatch:
   pull_request:
     branches: [main]

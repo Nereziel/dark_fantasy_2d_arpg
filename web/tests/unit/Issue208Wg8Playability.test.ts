@@ -3,7 +3,7 @@
 import { expect, it } from 'vitest';
 import { GameSimulation } from '../../src/game/core/GameSimulation';
 import type { GameSnapshot, Point } from '../../src/game/core/types';
-import { isClassId } from '../../src/game/data/classes';
+import { isClassId, type ClassId } from '../../src/game/data/classes';
 import type { EnemyUnit } from '../../src/game/enemies/enemies';
 import { buildWg8Wilderness, installWg8Wilderness } from '../../src/game/world/wg8Wilderness';
 import { refineActIRegionRouteCoverage, routeCoverageEliteLineage } from '../../src/game/world/actIRegionManifest';
@@ -17,8 +17,13 @@ import { ENEMY_DEFINITIONS } from '../../src/game/enemies/enemies';
 
 const mode=process.env.ACT_I_WG8_PLAYABILITY_MODE;
 const variant=process.env.ACT_I_WG8_PLAYABILITY_VARIANT??'baseline';
-const classId=process.env.ACT_I_WG8_PLAYABILITY_CLASS??'PALADIN';
-if(!isClassId(classId)||!['PALADIN','WARRIOR','MAGE'].includes(classId))throw new RangeError('Unsupported diagnostic class');
+function readDiagnosticClass():ClassId{
+  const value=process.env.ACT_I_WG8_PLAYABILITY_CLASS??'PALADIN';
+  if(!isClassId(value)||!['PALADIN','WARRIOR','MAGE'].includes(value))
+    throw new RangeError('Unsupported diagnostic class');
+  return value;
+}
+const classId=readDiagnosticClass();
 const seed=Number(process.env.ACT_I_WG8_PLAYABILITY_SEED ?? 2246822507);
 const characterId='char-'+'b'.repeat(32);
 const distance=(a:Readonly<Point>,b:Readonly<Point>)=>Math.hypot(a.x-b.x,a.y-b.y);
