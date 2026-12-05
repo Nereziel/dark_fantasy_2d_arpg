@@ -89,6 +89,34 @@ function harness(seed:number,mode:string){
   let game=new GameSimulation(seed,()=>world);
   game.command({type:'createCharacter',seed,classId:'PALADIN',characterId});
   expect(game.startFinitePopulation('wg8-pacing')).toBe(true);
+  // Relocation preserves ordinary group species, not necessarily the actual
+  // elite assignment: the current live installer ranks homes by distance.
+  // Compare initial live actors on retained IDs before any combat/commands.
+  if(variant==='gap-split'){
+    const before=new GameSimulation(seed,()=>original);
+    before.command({type:'createCharacter',seed,classId:'PALADIN',characterId});
+    expect(before.startFinitePopulation('wg8-pacing')).toBe(true);
+    const signature=(s:GameSnapshot)=>{
+      const result=new Map<string,string>();
+      for(const u of s.enemies)result.set(u.actor.id,JSON.stringify(u.elite?{
+        modifiers:[...u.elite.modifiers].sort(),maxHealth:u.actor.maxHealth,
+        shield:u.elite.shield,damageMultiplier:u.elite.damageMultiplier,
+        speedMultiplier:u.elite.speedMultiplier}:null));
+      return result;
+    };
+    const a=signature(before.snapshot(false)),b=signature(game.snapshot(false));
+    const base=original.regionManifest!,retained=region.population.ordinaryGroups.filter(g=>
+      base.population.ordinaryGroups.some(old=>old.id===g.id));
+    const changes=retained.flatMap(g=>{
+      const changed=g.members.filter(m=>a.get(m.id)!==b.get(m.id)).map(m=>({
+        id:m.id,before:a.get(m.id),after:b.get(m.id)}));
+      return changed.length?[{id:g.id,changed}]:[];
+    });
+    const eliteCount=(s:Map<string,string>)=>[...s.values()].filter(v=>v!=='null').length;
+    console.log('WG8_ELITE_DRIFT '+JSON.stringify({seed,mode,retainedGroups:retained.length,
+      changedRetainedGroups:changes.length,changedRetainedMembers:changes.reduce((n,g)=>n+g.changed.length,0),
+      eliteBefore:eliteCount(a),eliteAfter:eliteCount(b),examples:changes.slice(0,8)}));
+  }
   const owners=new Map<string,string>();
   for(const g of region.population.manifest.groups)for(const m of g.members)owners.set(m.id,g.id);
   // A separate read-only policy observer uses the actual live leash contract.
