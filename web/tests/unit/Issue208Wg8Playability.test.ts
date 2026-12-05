@@ -5,6 +5,11 @@ import { GameSimulation } from '../../src/game/core/GameSimulation';
 import type { GameSnapshot, Point } from '../../src/game/core/types';
 import { buildWg8Wilderness } from '../../src/game/world/wg8Wilderness';
 import { createWorldRecord, readWorldRecord } from '../../src/persistence/WorldProgressRepository';
+import { RegionPopulationSession } from '../../src/game/world/regionPopulationSession';
+import { ACTOR_RADIUS, createZoneNavigation } from '../../src/game/world/navigation';
+import { CAMP_RADIUS } from '../../src/game/world/generator';
+import { villageSanctuaries, inVillageSanctuary } from '../../src/game/world/villageSanctuary';
+import { ENEMY_DEFINITIONS } from '../../src/game/enemies/enemies';
 
 const mode=process.env.ACT_I_WG8_PLAYABILITY_MODE;
 const seed=Number(process.env.ACT_I_WG8_PLAYABILITY_SEED ?? 2246822507);
@@ -12,6 +17,19 @@ const characterId='char-'+'b'.repeat(32);
 const distance=(a:Readonly<Point>,b:Readonly<Point>)=>Math.hypot(a.x-b.x,a.y-b.y);
 const QUARTERS=4800; // 4 samples/s × 1200 simulated seconds = 20 minutes.
 class TimeBudget extends Error {}
+type QuietReason='sanctuary'|'no-leash-coverage'|'cleared'|'outside-actor-range'|'blocked-segment'|'geometrically-eligible';
+type QuietEvidence={startSeconds:number;endSeconds:number;startStage:string;endStage:string;
+  from:Point;to:Point;seconds:number;distance:number;nearRoadSeconds:number;maxLivingLeashGap:number|null;
+  reasons:Record<QuietReason,number>};
+const emptyReasons=():Record<QuietReason,number>=>({
+  sanctuary:0,'no-leash-coverage':0,cleared:0,'outside-actor-range':0,'blocked-segment':0,'geometrically-eligible':0
+});
+function segmentGap(p:Readonly<Point>,a:Readonly<Point>,b:Readonly<Point>){
+  const dx=b.x-a.x,dy=b.y-a.y,den=dx*dx+dy*dy;
+  const t=den?Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/den)):0;
+  return Math.hypot(p.x-a.x-dx*t,p.y-a.y-dy*t);
+}
+const point=(p:Readonly<Point>):Point=>({x:Math.round(p.x),y:Math.round(p.y)});
 
 function harness(seed:number,mode:string){
   const world=buildWg8Wilderness(seed),region=world.regionManifest!;
@@ -20,6 +38,49 @@ function harness(seed:number,mode:string){
   expect(game.startFinitePopulation('wg8-pacing')).toBe(true);
   const owners=new Map<string,string>();
   for(const g of region.population.manifest.groups)for(const m of g.members)owners.set(m.id,g.id);
+  // A separate read-only policy observer uses the actual live leash contract.
+  // Never refresh or step it, and never modify the real game's units.
+  const observer=RegionPopulationSession.fromManifest(region,'wg8-quiet-observer',1,{livePursuit:true});
+  if(observer.status!=='ready')throw Error('Missing installed population policy');
+  const policy=observer.session;
+  const groupPolicies=region.population.manifest.groups.map(g=>{
+    const p=policy.policyFor(g.members[0]!.id)!;
+    return {id:g.id,anchor:p.anchor,radius:policy.leashRadius(p)};
+  });
+  const nav=createZoneNavigation(world.terrain,world.layout.obstacles),sanctuaries=villageSanctuaries(world);
+  const roadSegments=world.terrain.roads.flatMap(r=>r.points.slice(1).map((b,i)=>({a:r.points[i]!,b})));
+  const quietTotals=emptyReasons(),quietStretches:QuietEvidence[]=[];
+  let quietEvidence:QuietEvidence|null=null,quietNearRoad=0;
+  function classifyQuiet(s:GameSnapshot):{reason:QuietReason;nearRoad:boolean;livingGap:number|null}{
+    const p=s.player;
+    const living=s.enemies.filter(u=>u.actor.alive&&owners.has(u.actor.id));
+    const liveGroups=new Set(living.map(u=>owners.get(u.actor.id)!));
+    const covering=new Set(groupPolicies.filter(g=>distance(g.anchor,p)<=g.radius+1e-8).map(g=>g.id));
+    let livingGap=Infinity;
+    for(const g of groupPolicies)if(liveGroups.has(g.id))
+      livingGap=Math.min(livingGap,Math.max(0,distance(g.anchor,p)-g.radius));
+    const nearRoad=roadSegments.some(seg=>segmentGap(p,seg.a,seg.b)<=80);
+    let reason:QuietReason;
+    if(distance(p,world.layout.camp)<=CAMP_RADIUS||inVillageSanctuary(s.zone,p,sanctuaries))reason='sanctuary';
+    else if(!covering.size)reason='no-leash-coverage';
+    else if(!living.some(u=>covering.has(owners.get(u.actor.id)!)))reason='cleared';
+    else {
+      const inRange=living.filter(u=>{
+        const home=policy.policyFor(u.actor.id)!;
+        return covering.has(home.groupId)&&distance(u.actor,home.anchor)<=policy.leashRadius(home)+1e-8&&
+          distance(u.actor,p)<=ENEMY_DEFINITIONS[u.actor.type].aggro;
+      });
+      reason=!inRange.length?'outside-actor-range':
+        inRange.some(u=>nav.movementSegmentClear(u.actor,p,world.layout.obstacles,ACTOR_RADIUS))?
+          'geometrically-eligible':'blocked-segment';
+    }
+    return {reason,nearRoad,livingGap:Number.isFinite(livingGap)?livingGap:null};
+  }
+  function finishQuiet(){
+    if(!quietEvidence)return;
+    quietStretches.push(quietEvidence);
+    quietEvidence=null;
+  }
   const stages:{label:string;seconds:number;distance:number;result:string}[]=[];
   const dungeonResults:{id:string;gold:number;xpBefore:number;xpAfter:number;levelBefore:number;level:number;claims:string[];loot:number}[]=[];
   const seenGroups=new Set<string>(),seenEnemies=new Set<string>(),recent=new Map<string,number>();
@@ -71,8 +132,18 @@ function harness(seed:number,mode:string){
         quietTravel+=d;quietSeconds+=.25;quietRun+=.25;quietRunDistance+=d;
         longestQuiet=Math.max(longestQuiet,quietRun);
         longestQuietDistance=Math.max(longestQuietDistance,quietRunDistance);
-      }else{quietRun=0;quietRunDistance=0;}
-    }else{quietRun=0;quietRunDistance=0;}
+        const sample=classifyQuiet(now);
+        quietTotals[sample.reason]+=.25;
+        if(sample.nearRoad)quietNearRoad+=.25;
+        quietEvidence??={startSeconds:time-.25,endSeconds:time,startStage:stage,endStage:stage,
+          from:point(previous.player),to:point(now.player),seconds:0,distance:0,nearRoadSeconds:0,
+          maxLivingLeashGap:null,reasons:emptyReasons()};
+        quietEvidence.endSeconds=time;quietEvidence.endStage=stage;quietEvidence.to=point(now.player);
+        quietEvidence.seconds+=.25;quietEvidence.distance+=d;quietEvidence.reasons[sample.reason]+=.25;
+        if(sample.nearRoad)quietEvidence.nearRoadSeconds+=.25;
+        if(sample.livingGap!==null)quietEvidence.maxLivingLeashGap=Math.max(quietEvidence.maxLivingLeashGap??0,sample.livingGap);
+      }else{finishQuiet();quietRun=0;quietRunDistance=0;}
+    }else{finishQuiet();quietRun=0;quietRunDistance=0;}
     lowestHealth=Math.min(lowestHealth,now.player.health/now.player.maxHealth);
     previous=now;
     return now;
@@ -234,6 +305,7 @@ function harness(seed:number,mode:string){
     expect(loaded.restoreWorldProgress(record!)).toBe(true);
     expect(loaded.character()).toEqual(progress);
     expect(loaded.worldProgress()?.optionalDungeonRewardIds).toEqual(facts.optionalDungeonRewardIds);
+    finishQuiet();quietRun=0;quietRunDistance=0;
     game=loaded;previous=read();recent.clear();
     for(const id of ['mine','cave'] as const){
       const entry=enter(id);
@@ -241,7 +313,15 @@ function harness(seed:number,mode:string){
     }
   }
   function summary(result:string){
+    finishQuiet();
     const s=read();
+    // Reasons are geometric evidence, not proof of AI failure. The near-road
+    // distance is an 80-unit centerline diagnostic, not a balance threshold.
+    expect(Object.values(quietTotals).reduce((a,b)=>a+b,0)).toBeCloseTo(quietSeconds);
+    console.log('WG8_QUIET_ROUTE '+JSON.stringify({seed,mode,quietSeconds,quietNearRoad,quietTotals,
+      longest:quietStretches.sort((a,b)=>b.seconds-a.seconds||a.startSeconds-b.startSeconds).slice(0,5)
+        .map(q=>({...q,distance:Math.round(q.distance),
+          maxLivingLeashGap:q.maxLivingLeashGap===null?null:Math.round(q.maxLivingLeashGap)}))}));
     console.log('WG8_PLAYABILITY '+JSON.stringify({seed,mode,result,stage,simSeconds:ticks/4,
       firstAccepted,firstHostileSeconds,firstHostileDistance,terrainSeed:region.sites.terrainSeed,
       attempts:region.sites.attempts.length,selectedAttempt:region.sites.selectedAttempt+1,roster:region.population.manifest.groups.reduce((n,g)=>n+g.members.length,0),
