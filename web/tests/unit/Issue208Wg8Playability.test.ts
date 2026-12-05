@@ -3,6 +3,8 @@
 import { expect, it } from 'vitest';
 import { GameSimulation } from '../../src/game/core/GameSimulation';
 import type { GameSnapshot, Point } from '../../src/game/core/types';
+import { isClassId } from '../../src/game/data/classes';
+import type { EnemyUnit } from '../../src/game/enemies/enemies';
 import { buildWg8Wilderness, installWg8Wilderness } from '../../src/game/world/wg8Wilderness';
 import { refineActIRegionRouteCoverage, routeCoverageEliteLineage } from '../../src/game/world/actIRegionManifest';
 import type { RegionOrdinaryGroup } from '../../src/game/world/regionOrdinaryPopulation';
@@ -15,6 +17,8 @@ import { ENEMY_DEFINITIONS } from '../../src/game/enemies/enemies';
 
 const mode=process.env.ACT_I_WG8_PLAYABILITY_MODE;
 const variant=process.env.ACT_I_WG8_PLAYABILITY_VARIANT??'baseline';
+const classId=process.env.ACT_I_WG8_PLAYABILITY_CLASS??'PALADIN';
+if(!isClassId(classId)||!['PALADIN','WARRIOR','MAGE'].includes(classId))throw new RangeError('Unsupported diagnostic class');
 const seed=Number(process.env.ACT_I_WG8_PLAYABILITY_SEED ?? 2246822507);
 const characterId='char-'+'b'.repeat(32);
 const distance=(a:Readonly<Point>,b:Readonly<Point>)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -87,14 +91,14 @@ function harness(seed:number,mode:string){
   }else expect(variant).toBe('baseline');
   const region=world.regionManifest!;
   let game=new GameSimulation(seed,()=>world);
-  game.command({type:'createCharacter',seed,classId:'PALADIN',characterId});
+  game.command({type:'createCharacter',seed,classId,characterId});
   expect(game.startFinitePopulation('wg8-pacing')).toBe(true);
   // Relocation preserves ordinary group species, not necessarily the actual
   // elite assignment: the current live installer ranks homes by distance.
   // Compare initial live actors on retained IDs before any combat/commands.
   if(variant==='gap-split'){
     const before=new GameSimulation(seed,()=>original);
-    before.command({type:'createCharacter',seed,classId:'PALADIN',characterId});
+    before.command({type:'createCharacter',seed,classId,characterId});
     expect(before.startFinitePopulation('wg8-pacing')).toBe(true);
     const signature=(s:GameSnapshot)=>{
       const result=new Map<string,string>();
@@ -275,8 +279,28 @@ function harness(seed:number,mode:string){
   function defend(s:GameSnapshot){
     const hp=s.player.health/s.player.maxHealth;
     if(hp<.7&&(s.potions?.charges.healing??0)>0)game.command({type:'usePotion'});
-    if(hp>=.8||(s.paladinCooldowns?.healingLight??0)>0)return false;
+    if(classId==='MAGE'&&hp<.8&&s.shield===0&&s.resource>=28&&!(s.mageCooldowns?.arcaneBarrier??0)){
+      game.command({type:'mageAbility',id:'arcaneBarrier'});return true;
+    }
+    if(classId!=='PALADIN'||hp>=.8||(s.paladinCooldowns?.healingLight??0)>0)return false;
     game.command({type:'paladinAbility',id:'healingLight'});return true;
+  }
+  // A fixed normal-command policy for each class, identical in both
+  // variants. It is not a full build, gear or skill-tree optimization.
+  function combat(s:GameSnapshot,u:EnemyUnit){
+    const targetId=u.actor.id,range=distance(s.player,u.actor);
+    if(classId==='WARRIOR'){
+      if(s.warriorAction&&s.warriorAction.id!=='basicAttack')return;
+      if(range<=90&&s.resource>=15&&!(s.warriorCooldowns?.cleave??0)){
+        game.command({type:'warriorAbility',id:'cleave',targetId});return;
+      }
+    }else if(classId==='MAGE'){
+      if(s.classAction&&s.classAction.kind!=='basic')return;
+      if(range<=310&&s.resource>=30&&!(s.mageCooldowns?.chainLightning??0)){
+        game.command({type:'mageAbility',id:'chainLightning',targetId});return;
+      }
+    }
+    game.command({type:'attack',targetId});
   }
   function walk(label:string,to:Readonly<Point>){
     let target:string|null=null,issued=false;
@@ -287,10 +311,12 @@ function harness(seed:number,mode:string){
       const threat=current??s.enemies.filter(u=>u.actor.alive&&distance(u.actor,s.player)<=300&&
         (u.intent!==null||recent.has(u.actor.id))).sort((a,b)=>distance(a.actor,s.player)-distance(b.actor,s.player)||
           a.actor.id.localeCompare(b.actor.id))[0];
+      if(classId!=='PALADIN'&&((s.warriorAction&&s.warriorAction.id!=='basicAttack')||
+        (s.classAction&&s.classAction.kind!=='basic'))){issued=false;return;}
       if(defend(s)){issued=false;return;}
       if(threat){
         target=threat.actor.id;issued=false;
-        game.command({type:'attack',targetId:target});return;
+        combat(s,threat);return;
       }
       target=null;
       if(!issued||s.status==='ready'){game.command({type:'move',destination:{...to}});issued=true;}
@@ -299,7 +325,9 @@ function harness(seed:number,mode:string){
   function fight(id:string){
     expect(read().enemies.some(u=>u.actor.id===id),id).toBe(true);
     until('fight '+id,s=>s.enemies.some(u=>u.actor.id===id&&!u.actor.alive),s=>{
-      if(!defend(s))game.command({type:'attack',targetId:id});
+      if(classId!=='PALADIN'&&((s.warriorAction&&s.warriorAction.id!=='basicAttack')||
+        (s.classAction&&s.classAction.kind!=='basic')))return;
+      if(!defend(s)){const u=s.enemies.find(u=>u.actor.id===id&&u.actor.alive);if(u)combat(s,u);}
     });
   }
   function collectOne(){
@@ -427,7 +455,7 @@ function harness(seed:number,mode:string){
       longest:quietStretches.sort((a,b)=>b.seconds-a.seconds||a.startSeconds-b.startSeconds).slice(0,5)
         .map(q=>({...q,distance:Math.round(q.distance),
           maxLivingLeashGap:q.maxLivingLeashGap===null?null:Math.round(q.maxLivingLeashGap)}))}));
-    console.log('WG8_PLAYABILITY '+JSON.stringify({seed,mode,variant,result,stage,simSeconds:ticks/4,
+    console.log('WG8_PLAYABILITY '+JSON.stringify({seed,mode,variant,classId,result,stage,simSeconds:ticks/4,
       firstAccepted,firstHostileSeconds,firstHostileDistance,terrainSeed:region.sites.terrainSeed,
       attempts:region.sites.attempts.length,selectedAttempt:region.sites.selectedAttempt+1,roster:region.population.manifest.groups.reduce((n,g)=>n+g.members.length,0),
       distance:Math.round(travel),quietTravel:Math.round(quietTravel),quietSeconds,
