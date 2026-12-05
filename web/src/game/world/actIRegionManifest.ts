@@ -141,7 +141,9 @@ export function refineActIRegionRouteCoverage(baseline: ActIRegionManifest): {
   const proposal = planRegionOrdinaryPopulation(baseline.sites, baseline.roads, baseline.context,
     baseline.field, baseline.events, {
       baseline: p.ordinaryGroups,
-      protectedHomes: [p.starter.homeFootprint, ...p.bosses.map(b => b.footprint)]
+      protectedHomes: [p.starter.homeFootprint, ...p.bosses.map(b => b.footprint)],
+      protectedCenters: [p.starter.anchor, p.hunt.anchor, p.morrow.spawn,
+        ...p.bosses.map(b => b.spawn), ...baseline.events.events.map(e => e.event.position)]
     });
   if (proposal.status !== 'planned' || !proposal.routeCoveragePilot)
     throw new RangeError('Route coverage baseline could not be reproduced');
