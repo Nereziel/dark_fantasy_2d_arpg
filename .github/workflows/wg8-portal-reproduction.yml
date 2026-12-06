@@ -1,7 +1,7 @@
-name: WG8 portal failed-seed comparison (branch only)
+name: WG8 visible portal body comparison (branch only)
 on:
   push:
-    branches: [test/wg8-portal-failure-reproduction]
+    branches: [test/wg8-portal-visible-body-reproduction]
   workflow_dispatch:
 permissions:
   contents: read

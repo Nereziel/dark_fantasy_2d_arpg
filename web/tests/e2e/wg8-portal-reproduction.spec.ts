@@ -56,12 +56,30 @@ test('canvas portal picking enters the crypt and returns to camp', async ({ page
   await expect(page.locator('.dungeon-panel')).toContainText('The Hollow King');
   // Wait for the zone-specific ground rebuild rather than clicking the old camera.
   await expect(canvas).toHaveAttribute('data-render-zone', 'crypt');
-  const exit = await isoGroundPoint(canvas, CRYPT_EXIT);
-  await evidence('before exit hover',exit);
-  await page.mouse.move(exit.x, exit.y);
-  await expect(canvas).toHaveCSS('cursor', 'pointer');
-  await evidence('exit hover',exit);
-  await page.mouse.click(exit.x, exit.y);
+  // Probe the visible upright arch (54x59 projected units), rather than
+  // assuming its foot cannot be overlapped by a nearer enemy or wall.
+  // Read the actual resolved focus, not merely a generic pointer cursor.
+  // No extra commands, hidden simulation inspection or repeated clicks.
+  let exit:{x:number;y:number}|undefined;
+  const samples=[{dx:0,height:0},{dx:0,height:25},{dx:0,height:42},
+    {dx:-15,height:30},{dx:15,height:30},{dx:-15,height:12},{dx:15,height:12}];
+  for(const sample of samples){
+    const world={x:CRYPT_EXIT.x-sample.height+sample.dx/2,
+      y:CRYPT_EXIT.y-sample.height-sample.dx/2};
+    const point=await isoGroundPoint(canvas,world);
+    await page.mouse.move(point.x,point.y);
+    // Focus is emitted by the production label update at <=100ms intervals.
+    // Wait for that observation, not for the enemy or player to move.
+    await page.waitForTimeout(300);
+    await evidence('probe '+JSON.stringify(sample),point);
+    if(await canvas.getAttribute('data-focused-world-object')==='object/crypt-portal'&&
+      await canvas.evaluate(node=>(node as HTMLElement).style.cursor)==='pointer'){
+      exit=point;
+      break;
+    }
+  }
+  expect(exit,'visible portal arch has no selectable point').toBeDefined();
+  await page.mouse.click(exit!.x,exit!.y);
   try{
     await expect(game).toHaveAttribute('data-zone', 'wilderness', { timeout: 20000 });
   }finally{
