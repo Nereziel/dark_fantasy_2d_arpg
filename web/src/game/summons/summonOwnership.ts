@@ -7,6 +7,7 @@
 import { ACTOR_RADIUS, canOccupy, hasLineOfSight, moveActor, WORLD_WIDTH, WORLD_HEIGHT,
   type Obstacle, type ZoneBounds, type createZoneNavigation } from '../world/navigation';
 const LEGACY_BOUNDS:ZoneBounds=Object.freeze({width:WORLD_WIDTH,height:WORLD_HEIGHT});
+export const SUMMON_OWNER_ENGAGE_RADIUS=400;
 export type SummonKind = 'skeleton' | 'golem' | 'demon';
 export type SummonZone = 'wilderness' | 'crypt';
 export interface SummonPoint { readonly x:number; readonly y:number }
@@ -57,7 +58,12 @@ const zone=(v:unknown):v is SummonZone=>v==='wilderness'||v==='crypt';
 const kind=(v:unknown):v is SummonKind=>v==='skeleton'||v==='golem'||v==='demon';
 const dist=(a:SummonPoint,b:SummonPoint)=>Math.hypot(a.x-b.x,a.y-b.y);
 function obstaclesValid(value:unknown,bounds:ZoneBounds):value is readonly Obstacle[]{
-  if(!Array.isArray(value)||value.length>600)return false;
+  // Preserve the legacy per-area validation budget for larger navigation
+  // zones instead of treating a valid WG8 wall array as corrupt. Geometry
+  // still undergoes all existing ID, duplicate and rectangle checks.
+  const limit=600*Math.max(1,Math.ceil(bounds.width/WORLD_WIDTH))*
+    Math.max(1,Math.ceil(bounds.height/WORLD_HEIGHT));
+  if(!Array.isArray(value)||value.length>limit)return false;
   const seen=new Set<string>();
   for(const o of value as Obstacle[]){
     if(!o||!ident(o.id)||seen.has(o.id)||!point(o,bounds)
@@ -154,7 +160,7 @@ export function stepOwnedSummons(input:unknown,ctx:SummonTick,
     const candidate={...original,remaining:original.remaining-ctx.dt,
       attackTimer:Math.max(0,original.attackTimer-ctx.dt)};
     // Keep the ally near its owner, never aggro remote undiscovered enemies.
-    const possible=ctx.enemies.filter(e=>e.alive&&dist(e,ctx.ownerPosition)<400
+    const possible=ctx.enemies.filter(e=>e.alive&&dist(e,ctx.ownerPosition)<SUMMON_OWNER_ENGAGE_RADIUS
       &&dist(e,candidate)<420
       &&lineOfSight(candidate,e,ctx.obstacles))
       .sort((a,b)=>dist(candidate,a)-dist(candidate,b)||a.id.localeCompare(b.id));

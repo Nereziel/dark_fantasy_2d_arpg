@@ -194,7 +194,7 @@ function harness(seed:number,mode:string){
   const deathEvidence:{stage:string;seconds:number;player:Point;healthBefore:number;maxHealth:number;
     healingCharges:number;healingCooldown:number;recentDamage:DamageCue[]}[]=[];
   const skillCasts=new Map<string,number>();
-  let peakSummons=0;
+  let peakSummons=0,summonDamageHits=0,summonDamage=0;
   let previous=game.snapshot(false);
   const read=()=>game.snapshot(false);
   const story=(id:string)=>game.character().questLedger?.quests.find(q=>q.questId===id);
@@ -210,6 +210,8 @@ function harness(seed:number,mode:string){
     peakSummons=Math.max(peakSummons,now.summons?.length??0);
     for(const e of events){
       if(e.type==='cast')skillCasts.set(e.skillId,(skillCasts.get(e.skillId)??0)+1);
+      if(e.type==='damageResolved'&&e.sourceId.startsWith('summon.hero.')&&
+        e.targetId!==now.player.id&&e.damage>0){summonDamageHits++;summonDamage+=e.damage;}
       if(e.type==='playerDeath')deaths++;
       if(e.type==='loot')loot++;
       if(e.type==='pickup')pickups++;
@@ -511,7 +513,11 @@ function harness(seed:number,mode:string){
       groupsSeen:seenGroups.size,enemiesSeen:seenEnemies.size,lowestHealth,deaths,damage,loot,pickups,
       level:s.level,kills:s.kills,gold:s.gold,quests:s.questLedger?.quests.map(q=>({id:q.questId,status:q.status})),
       dungeonResults,deathEvidence,skillCasts:Object.fromEntries([...skillCasts].sort(([a],[b])=>a.localeCompare(b))),
-      peakSummons,stages}));
+      peakSummons,summonDamageHits,summonDamage,stages}));
+    if(result==='route-complete'&&(classId==='NECROMANCER'||classId==='WARLOCK')){
+      expect(peakSummons,'live owned ally never appeared').toBeGreaterThan(0);
+      expect(summonDamageHits,'live owned ally never landed damage').toBeGreaterThan(0);
+    }
   }
   return {campaign,dungeons,summary};
 }

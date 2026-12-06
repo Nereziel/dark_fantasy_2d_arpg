@@ -1,7 +1,7 @@
-name: WG8 remaining classes paired route validation (branch only)
+name: WG8 paired summoner routes with live ally proof (branch only)
 on:
   push:
-    branches: [test/wg8-gap-split-remaining-classes]
+    branches: [test/wg8-gap-split-live-summons]
   workflow_dispatch:
   pull_request:
     branches: [main]
@@ -28,22 +28,6 @@ jobs:
       max-parallel: 6
       matrix:
         include:
-          - mode: route
-            class: ROGUE
-            variant: baseline
-            seed: '2246822507'
-          - mode: route
-            class: ROGUE
-            variant: gap-split
-            seed: '2246822507'
-          - mode: route
-            class: ROGUE
-            variant: baseline
-            seed: '376644455'
-          - mode: route
-            class: ROGUE
-            variant: gap-split
-            seed: '376644455'
           - mode: route
             class: NECROMANCER
             variant: baseline
@@ -90,7 +74,7 @@ jobs:
       - run: npm run check
       - run: npm run build
       - name: Verify elite status delivery regression
-        run: npm test -- tests/unit/Issue208EliteStatusTickProcs.test.ts --reporter=verbose
+        run: npm test -- tests/unit/Issue208EliteStatusTickProcs.test.ts tests/unit/Issue208Wg8OwnedSummons.test.ts --reporter=verbose
       - name: Record command-driven gameplay evidence
         env:
           ACT_I_WG8_PLAYABILITY_VARIANT: ${{ matrix.variant }}

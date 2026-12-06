@@ -28,7 +28,7 @@ import { getWarlockSpell, planWarlockCast, advanceWarlockCooldowns,
   validWarlockCooldowns, type WarlockExtraSpellId, type WarlockCooldowns } from '../skills/warlockKit';
 import { createOwnedSummon, stepOwnedSummons, addCorpseToken, stepCorpseTokens,
   chooseCorpseToken, consumeCorpseToken, validOwnedSummons, validCorpseTokens,
-  type OwnedSummon, type CorpseToken } from '../summons/summonOwnership';
+  SUMMON_OWNER_ENGAGE_RADIUS, type OwnedSummon, type CorpseToken } from '../summons/summonOwnership';
 import { planMageChain, planMageTeleport, planMageBarrier, createMageZone,
   stepMageZone, validMageZone, type MageTimedZone } from '../skills/mageCombatPlans';
 import { projectEquippedSkill, type SkillProjection } from '../skills/skillModifiers';
@@ -3463,8 +3463,12 @@ export class GameSimulation {
     const result=stepOwnedSummons(this.summons,{
       dt,ownerId:this.player.id,ownerPosition:this.player,
       ownerAlive:this.player.alive,zone:this.zone,
+      // WG8 owns the whole finite roster, not just the current encounter.
+      // The summon planner has a bounded local input contract. Only living
+      // enemies already inside its existing owner range can ever be targets.
       enemies: this.inSettlementSafety() ? []
-        : this.units.map(u=>({
+        : this.units.filter(u=>u.actor.alive&&
+          distance(u.actor,this.player)<SUMMON_OWNER_ENGAGE_RADIUS).map(u=>({
           id:u.actor.id,x:u.actor.x,y:u.actor.y,alive:u.actor.alive
         })),obstacles:this.world.obstacles
     },this.areaNavigation);
