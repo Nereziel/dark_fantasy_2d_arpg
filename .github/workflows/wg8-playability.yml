@@ -1,4 +1,4 @@
-name: WG8 gameplay pacing and dungeon evidence
+name: WG8 released route pacing and dungeon evidence
 on:
   workflow_dispatch:
   pull_request:
@@ -6,6 +6,11 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'web/tests/unit/Issue208Wg8Playability.test.ts'
+      - 'web/tests/unit/Issue208Wg8RouteRelease.test.ts'
+      - 'web/src/game/world/wg8Wilderness.ts'
+      - 'web/src/game/world/actIRegionManifest.ts'
+      - 'web/src/game/world/regionOrdinaryPopulation.ts'
+      - 'web/src/game/summons/summonOwnership.ts'
       - '.github/workflows/wg8-playability.yml'
 
 permissions:
@@ -18,7 +23,7 @@ concurrency:
 jobs:
   playability:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
-    name: WG8 ${{ matrix.mode }} / ${{ matrix.seed }}
+    name: WG8 ${{ matrix.class }} / ${{ matrix.mode }} / ${{ matrix.seed }}
     runs-on: ubuntu-24.04
     timeout-minutes: 22
     strategy:
@@ -27,12 +32,31 @@ jobs:
       matrix:
         include:
           - mode: route
+            class: PALADIN
             seed: '2246822507'
           - mode: route
+            class: PALADIN
             seed: '2226111526'
           - mode: route
+            class: PALADIN
             seed: '2322765007'
           - mode: dungeons
+            class: PALADIN
+            seed: '2246822507'
+          - mode: route
+            class: WARRIOR
+            seed: '2246822507'
+          - mode: route
+            class: MAGE
+            seed: '2246822507'
+          - mode: route
+            class: ROGUE
+            seed: '2246822507'
+          - mode: route
+            class: NECROMANCER
+            seed: '2246822507'
+          - mode: route
+            class: WARLOCK
             seed: '2246822507'
     defaults:
       run:
@@ -48,6 +72,8 @@ jobs:
       - name: Record command-driven gameplay evidence
         env:
           ACT_I_WG8_PLAYABILITY_MODE: ${{ matrix.mode }}
+          ACT_I_WG8_PLAYABILITY_VARIANT: 'gap-split'
+          ACT_I_WG8_PLAYABILITY_CLASS: ${{ matrix.class }}
           ACT_I_WG8_PLAYABILITY_SEED: ${{ matrix.seed }}
         run: |
           set -o pipefail
@@ -56,7 +82,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: wg8-${{ matrix.mode }}-${{ matrix.seed }}
+          name: wg8-${{ matrix.class }}-${{ matrix.mode }}-${{ matrix.seed }}
           path: web/wg8-playability.log
           if-no-files-found: warn
           retention-days: 14
