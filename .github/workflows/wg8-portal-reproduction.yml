@@ -1,0 +1,60 @@
+name: WG8 portal failed-seed comparison (branch only)
+on:
+  push:
+    branches: [test/wg8-portal-failure-reproduction]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Portal ${{ matrix.subject.name }} / ${{ matrix.seed }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        subject:
+          - name: main
+            ref: 7d24e3f98acfbef20183c3f9c9916f64f4b1d11a
+          - name: summons-fix
+            ref: 2f3093126fea1209948be2ae0e093e5bf54a6ec7
+        seed: ['3197815476', '42']
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          path: diagnostics
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ matrix.subject.ref }}
+          path: subject
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: subject/web/package-lock.json
+      - name: Install same browser diagnostic on exact subject source
+        run: cp diagnostics/web/tests/e2e/wg8-portal-reproduction.spec.ts subject/web/tests/e2e/wg8-portal-reproduction.spec.ts
+      - run: npm ci --prefer-offline --no-audit --no-fund
+        working-directory: subject/web
+      - run: npm run build
+        working-directory: subject/web
+        env:
+          VITE_ACT_I_WG8: '0'
+      - run: npx playwright install --only-shell chromium
+        working-directory: subject/web
+      - name: Replay one real canvas click per portal
+        working-directory: subject/web
+        env:
+          ACT_I_PORTAL_REPRO_SEED: ${{ matrix.seed }}
+        run: |
+          set -o pipefail
+          npx playwright test tests/e2e/wg8-portal-reproduction.spec.ts --workers=1 --retries=0 --reporter=list 2>&1 | tee portal-repro.log
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: portal-${{ matrix.subject.name }}-${{ matrix.seed }}
+          path: |
+            subject/web/portal-repro.log
+            subject/web/test-results/
+          if-no-files-found: warn
+          retention-days: 7
