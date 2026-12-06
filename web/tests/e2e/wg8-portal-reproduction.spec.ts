@@ -56,34 +56,33 @@ test('canvas portal picking enters the crypt and returns to camp', async ({ page
   await expect(page.locator('.dungeon-panel')).toContainText('The Hollow King');
   // Wait for the zone-specific ground rebuild rather than clicking the old camera.
   await expect(canvas).toHaveAttribute('data-render-zone', 'crypt');
-  // Probe the visible upright arch (54x59 projected units), rather than
-  // assuming its foot cannot be overlapped by a nearer enemy or wall.
-  // Read the actual resolved focus, not merely a generic pointer cursor.
-  // No extra commands, hidden simulation inspection or repeated clicks.
-  let exit:{x:number;y:number}|undefined;
-  const samples=[{dx:0,height:0},{dx:0,height:25},{dx:0,height:42},
-    {dx:-15,height:30},{dx:15,height:30},{dx:-15,height:12},{dx:15,height:12}];
-  for(const sample of samples){
-    const world={x:CRYPT_EXIT.x-sample.height+sample.dx/2,
-      y:CRYPT_EXIT.y-sample.height-sample.dx/2};
-    const point=await isoGroundPoint(canvas,world);
-    await page.mouse.move(point.x,point.y);
-    // Focus is emitted by the production label update at <=100ms intervals.
-    // Wait for that observation, not for the enemy or player to move.
-    await page.waitForTimeout(300);
-    await evidence('probe '+JSON.stringify(sample),point);
-    if(await canvas.getAttribute('data-focused-world-object')==='object/crypt-portal'&&
-      await canvas.evaluate(node=>(node as HTMLElement).style.cursor)==='pointer'){
-      exit=point;
-      break;
-    }
-  }
-  expect(exit,'visible portal arch has no selectable point').toBeDefined();
-  await page.mouse.click(exit!.x,exit!.y);
+  // Target the centre of the painted luminous arch, 25 projected units
+  // above the foot. The original ground anchor is on the body boundary.
+  // Read one stable viewport measurement after the area's HUD has settled.
+  // A single real pointer click; no fallback command or retry.
+  const metrics=()=>canvas.evaluate(node=>{
+    const e=node as HTMLCanvasElement;
+    const r=e.getBoundingClientRect();
+    return JSON.stringify([r.x,r.y,r.width,r.height,e.width,e.height,
+      e.dataset.cameraViewOrigin,e.dataset.cameraZoom,e.dataset.renderZone]);
+  });
+  let before=await metrics(),stable=0;
+  await expect.poll(async()=>{
+    const now=await metrics();
+    stable=now===before?stable+1:0;before=now;
+    return stable;
+  },{timeout:8000,intervals:[100,100,100]}).toBeGreaterThanOrEqual(3);
+  const exit=await isoGroundPoint(canvas,{x:CRYPT_EXIT.x-25,y:CRYPT_EXIT.y-25});
+  await evidence('arch before hover',exit);
+  await page.mouse.move(exit.x,exit.y);
   try{
+    await expect(canvas).toHaveAttribute('data-focused-world-object','object/crypt-portal');
+    await expect(canvas).toHaveCSS('cursor','pointer');
+    await evidence('arch hover',exit);
+    await page.mouse.click(exit.x,exit.y);
     await expect(game).toHaveAttribute('data-zone', 'wilderness', { timeout: 20000 });
   }finally{
-    await evidence('exit result',exit);
+    await evidence('arch result',exit);
   }
   await expect(game).toHaveAttribute('data-world-seed', seed!);
   await expect(canvas).toHaveAttribute('data-render-zone', 'wilderness');

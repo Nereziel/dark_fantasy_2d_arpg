@@ -1,7 +1,7 @@
-name: WG8 visible portal body comparison (branch only)
+name: WG8 stable viewport portal arch comparison (branch only)
 on:
   push:
-    branches: [test/wg8-portal-visible-body-reproduction]
+    branches: [test/wg8-portal-arch-center-reproduction]
   workflow_dispatch:
 permissions:
   contents: read
