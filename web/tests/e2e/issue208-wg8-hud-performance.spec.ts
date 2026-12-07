@@ -2,7 +2,7 @@
 // No direct GameBridge calls, snapshots, teleport, or timing-based FPS gate.
 import {expect,test,type Locator,type Page} from '@playwright/test';
 import {campMovementTarget,heroPoint,isoGroundPoint} from './iso-input';
-import {enterWorld,openCharacterCreation,openSystemMenu,returnToMenu} from './character-menu';
+import {openCharacterCreation,openSystemMenu,returnToMenu} from './character-menu';
 
 const enabled=process.env.VITE_ACT_I_WG8==='1'&&process.env.ACT_I_WG8_BROWSER_OBSERVATION==='1';
 const seed=Number(process.env.ACT_I_WG8_BROWSER_SEED??2246822507);
@@ -27,11 +27,22 @@ async function ready(page:Page){
   return canvas;
 }
 
-async function sample(canvas:Locator,duration:number){
-  return canvas.evaluate((node,duration)=>new Promise<{
+// The ordinary character menu's 10s action timeout can expire while the
+// synchronous cold region generator is still running on a shared runner.
+// Keep a finite launch-specific budget and record the actual duration.
+async function enterObservedWorld(page:Page,gesture:'tap'|'click'){
+  const started=Date.now();
+  await page.getByRole('button',{name:'Enter the world',exact:true})[gesture]({timeout:30000});
+  await expect(page.locator('.main-menu')).toBeHidden({timeout:30000});
+  const canvas=await ready(page);
+  return {canvas,startupMs:Date.now()-started};
+}
+
+async function sample(canvas:Locator,duration:number,from?:{x:number;y:number}){
+  return canvas.evaluate((node,{duration,from})=>new Promise<{
     elapsedMs:number;frames:number;effectiveFps:number;medianFrameMs:number;p95FrameMs:number;
     maxFrameMs:number;over50ms:number;heapStartBytes:number|null;heapEndBytes:number|null;
-    maxDisplacement:number;domNodes:number;rosterButtons:number;
+    maxDisplacement:number;motionObservationDelayMs:number|null;domNodes:number;rosterButtons:number;
     ranges:Record<string,{min:number;max:number}>
   }>((resolve,reject)=>{
     const game=node.closest('.game-screen');
@@ -42,13 +53,26 @@ async function sample(canvas:Locator,duration:number){
     for(const name of names)ranges[name]={min:Infinity,max:-Infinity};
     const heap=()=> (performance as Performance&{memory?:{usedJSHeapSize:number}}).memory?.usedJSHeapSize??null;
     const at=()=>({x:Number(game.getAttribute('data-player-x')),y:Number(game.getAttribute('data-player-y'))});
-    let startTime:number|undefined,last:number|undefined,start=at(),maxDisplacement=0,heapStartBytes=heap();
+    let startTime:number|undefined,last:number|undefined,start=from??at(),maxDisplacement=0,heapStartBytes=heap();
+    let firstObservation:number|undefined,motionObservationDelayMs:number|null=null;
     const intervals:number[]=[];
     const frame=(now:number)=>{
       if(!node.isConnected||!game.isConnected){reject(new Error('Scene detached during sample'));return;}
-      if(startTime===undefined){startTime=now;start=at();heapStartBytes=heap();}
+      firstObservation??=now;
+      const p=at();
+      // Start the moving/settling sample on actual observed displacement
+      // from the pre-click position, not when the driver schedules evaluate.
+      // A late pointer event can no longer consume the entire sample window.
+      if(startTime===undefined){
+        if(from&&Math.hypot(p.x-from.x,p.y-from.y)<=.5){
+          if(now-firstObservation>10000){reject(new Error('No observed movement within 10s sampling budget'));return;}
+          requestAnimationFrame(frame);return;
+        }
+        startTime=now;start=from??p;heapStartBytes=heap();
+        if(from)motionObservationDelayMs=now-firstObservation;
+      }
       if(last!==undefined)intervals.push(now-last);last=now;
-      const p=at();maxDisplacement=Math.max(maxDisplacement,Math.hypot(p.x-start.x,p.y-start.y));
+      maxDisplacement=Math.max(maxDisplacement,Math.hypot(p.x-start.x,p.y-start.y));
       const values=names.map(name=>{
         const attr=node.getAttribute('data-'+name);
         return attr===null?NaN:Number(attr);
@@ -67,11 +91,11 @@ async function sample(canvas:Locator,duration:number){
       resolve({elapsedMs,frames:intervals.length,effectiveFps:intervals.length*1000/elapsedMs,
         medianFrameMs:q(.5),p95FrameMs:q(.95),maxFrameMs:sorted.at(-1)!,
         over50ms:intervals.filter(ms=>ms>50).length,heapStartBytes,heapEndBytes:heap(),
-        maxDisplacement,domNodes:document.querySelectorAll('*').length,
+        maxDisplacement,motionObservationDelayMs,domNodes:document.querySelectorAll('*').length,
         rosterButtons:game.querySelectorAll('.enemy-roster [data-enemy-id]').length,ranges});
     };
     requestAnimationFrame(frame);
-  }),duration);
+  }),{duration,from});
 }
 type Sample=Awaited<ReturnType<typeof sample>>;
 function verify(s:Sample){
@@ -104,8 +128,7 @@ test('WG8 live camp anchor, desktop/touch residency and restart',async({page,bro
   await page.evaluate(()=>localStorage.removeItem('aether-ruin-world-hud-v2'));
   await page.getByRole('button',{name:/Paladin/}).click();
   const gesture=touch?'tap':'click';
-  const launchStart=Date.now();await enterWorld(page,gesture);
-  const canvas=await ready(page),startupMs=Date.now()-launchStart;
+  const {canvas,startupMs}=await enterObservedWorld(page,gesture);
   const game=page.locator('.game-screen'),camp=await position(page);
   const session=await game.getAttribute('data-world-session');
   expect(session).toBeTruthy();
@@ -130,7 +153,7 @@ test('WG8 live camp anchor, desktop/touch residency and restart',async({page,bro
   console.log('WG8_BROWSER_SAMPLE '+JSON.stringify({seed,touch,stage:'assisted',...assisted}));
 
   const target=await campMovementTarget(page,canvas),before=await position(page);
-  const movingPromise=sample(canvas,2500);
+  const movingPromise=sample(canvas,2500,before);
   if(touch)await page.touchscreen.tap(target.x,target.y);
   else await page.mouse.click(target.x,target.y);
   const moving=await movingPromise;verify(moving);
@@ -162,15 +185,14 @@ test('WG8 live camp anchor, desktop/touch residency and restart',async({page,bro
   await expect(page.locator('canvas')).toHaveCount(0);
   await page.setViewportSize(viewport);
   await openCharacterCreation(page,'Regional restart hero');
-  await enterWorld(page,gesture);
-  const restarted=await ready(page);
+  const {canvas:restarted,startupMs:restartStartupMs}=await enterObservedWorld(page,gesture);
   await expect(game).not.toHaveAttribute('data-world-session',session!);
   await expect(page.locator('.zone-name')).toHaveText('Emberwatch Camp');
   await expect(page.locator('.camp-services button')).toHaveCount(5);
   const restart=await sample(restarted,1500);verify(restart);
   expect(errors).toEqual([]);
   const report={seed,touch,viewport,browser:browser.version(),commit:process.env.GITHUB_SHA??null,
-    startupMs,camp,session,minimal,assisted,moving,resized,restart,
+    startupMs,restartStartupMs,camp,session,minimal,assisted,moving,resized,restart,
     caveat:'Headless rAF cadence, not GPU draw FPS. Optional JS heap is not GPU memory. Touch emulation is not a physical device.'};
   console.log('WG8_BROWSER_OBSERVATION '+JSON.stringify(report));
   await testInfo.attach('wg8-browser-observation',{body:JSON.stringify(report,null,2),contentType:'application/json'});

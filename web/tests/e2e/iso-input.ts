@@ -30,21 +30,42 @@ export async function isoGroundPoint(canvas: Locator, world: { x: number; y: num
   return point;
 }
 
-/** The projected point must settle in CSS pixels, not in exact floating
- * point camera coordinates (lerped follow can approach a limit forever).
- * Read the current rendered point for each observation. Never retry clicks. */
-export async function settledIsoGroundPoint(canvas:Locator,world:{x:number;y:number}){
-  let anchor:{x:number;y:number}|undefined,stable=0;
-  let latest:{x:number;y:number}|undefined;
-  await expect.poll(async()=>{
-    const point=await isoGroundPoint(canvas,world);
-    latest=point;
-    if(!anchor||Math.hypot(anchor.x-point.x,anchor.y-point.y)>.75){
-      anchor=point;stable=1;
-    }else stable++;
-    return stable;
-  },{timeout:8000,intervals:[100,100,100]}).toBeGreaterThanOrEqual(3);
-  return latest!;
+/** Acquire the visible body using the real pointer and current camera,
+ * even while follow interpolation or HUD layout changes the viewport.
+ * This only retries hover observations, never a gameplay click.
+ * Require both the actual resolved object and a fresh projection that
+ * remains within a small interior margin of the originally aimed point. */
+export async function focusedIsoPoint(page:Page,canvas:Locator,world:{x:number;y:number},
+  focusId:string,cursor:string){
+  let selected:{x:number;y:number}|undefined;
+  const evidence:unknown[]=[];
+  try{
+    await expect.poll(async()=>{
+      try{
+        const point=await isoGroundPoint(canvas,world);
+        await page.mouse.move(point.x,point.y);
+        const live=await canvas.evaluate(node=>({
+          focus:(node as HTMLCanvasElement).dataset.focusedWorldObject,
+          cursor:(node as HTMLCanvasElement).style.cursor
+        }));
+        const current=await isoGroundPoint(canvas,world);
+        const drift=Math.hypot(current.x-point.x,current.y-point.y);
+        evidence.push({point,current,drift,...live});
+        if(evidence.length>8)evidence.shift();
+        if(live.focus===focusId&&live.cursor===cursor&&drift<=5){
+          selected=point;return true;
+        }
+        return false;
+      }catch(error){
+        if(error instanceof Error&&error.message.startsWith('Projected ground is not exposed'))return false;
+        throw error;
+      }
+    },{timeout:8000,intervals:[100,100,100]}).toBe(true);
+  }catch(error){
+    console.log('ISO_FOCUS_EVIDENCE '+JSON.stringify({world,focusId,evidence}));
+    throw error;
+  }
+  return selected!;
 }
 
 export async function heldIsoMoveEast(page: Page, canvas: Locator) {

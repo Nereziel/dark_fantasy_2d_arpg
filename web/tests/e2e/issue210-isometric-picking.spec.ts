@@ -3,7 +3,7 @@ import { openCharacterCreation, enterWorld, nearestOrdinaryEnemy } from './chara
 import { test, expect } from '@playwright/test';
 import { WARDEN_POSITION } from '../../src/game/world/npcs';
 import { CRYPT_GATE, CRYPT_EXIT } from '../../src/game/world/generator';
-import { isoGroundPoint, settledIsoGroundPoint } from './iso-input';
+import { isoGroundPoint, focusedIsoPoint } from './iso-input';
 
 test('canvas NPC picking opens the Warden dialogue', async ({ page }) => {
   await page.goto('./?view=iso');
@@ -48,19 +48,15 @@ test('canvas portal picking enters the crypt and returns to camp'+
   // The actual luminous portal body spans y=-58..0 in projected units.
   // Click its centre, not the boundary of its ground footprint. Movement
   // and portal authorization are still exercised through real pointer input.
-  const entrance = await settledIsoGroundPoint(canvas, {x:CRYPT_GATE.x-25,y:CRYPT_GATE.y-25});
-  await page.mouse.move(entrance.x, entrance.y);
-  await expect(canvas).toHaveAttribute('data-focused-world-object','object/crypt-portal');
-  await expect(canvas).toHaveCSS('cursor', 'pointer');
+  const entrance = await focusedIsoPoint(page,canvas,{x:CRYPT_GATE.x-25,y:CRYPT_GATE.y-25},
+    'object/crypt-portal','pointer');
   await page.mouse.click(entrance.x, entrance.y);
   await expect(game).toHaveAttribute('data-zone', 'crypt', { timeout: 20000 });
   await expect(page.locator('.dungeon-panel')).toContainText('The Hollow King');
   // Wait for the zone-specific ground rebuild rather than clicking the old camera.
   await expect(canvas).toHaveAttribute('data-render-zone', 'crypt');
-  const exit = await settledIsoGroundPoint(canvas, {x:CRYPT_EXIT.x-25,y:CRYPT_EXIT.y-25});
-  await page.mouse.move(exit.x, exit.y);
-  await expect(canvas).toHaveAttribute('data-focused-world-object','object/crypt-portal');
-  await expect(canvas).toHaveCSS('cursor', 'pointer');
+  const exit = await focusedIsoPoint(page,canvas,{x:CRYPT_EXIT.x-25,y:CRYPT_EXIT.y-25},
+    'object/crypt-portal','pointer');
   await page.mouse.click(exit.x, exit.y);
   await expect(game).toHaveAttribute('data-zone', 'wilderness', { timeout: 20000 });
   await expect(game).toHaveAttribute('data-world-seed', seed!);
