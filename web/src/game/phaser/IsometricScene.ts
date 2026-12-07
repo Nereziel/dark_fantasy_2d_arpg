@@ -653,7 +653,9 @@ export class IsometricScene extends Phaser.Scene {
       this.actors.set(key, g);
     }
     const p = project(point);
-    g.clear().setPosition(p.x, p.y).setDepth(isometricDepth(point) + 0.5);
+    g.clear().setPosition(p.x, p.y);
+    const depth = isometricDepth(point) + 0.5;
+    if (g.depth !== depth) g.setDepth(depth);
     g.fillStyle(0x0a1011, 0.55).fillEllipse(0, 0, upright ? 38 : 24, 12);
     if (key==='INTERACTABLE/crypt-portal'||key.startsWith('INTERACTABLE/dungeon-portal:')) {
       this.portalArt(g,color);
@@ -677,7 +679,10 @@ export class IsometricScene extends Phaser.Scene {
     if(!sprite){sprite=this.add.sprite(0,0,texture).setOrigin(.5,56/64);this.sprites.set(key,sprite);}
     else if(sprite.texture.key!==texture)sprite.setTexture(texture);
     const p=project(point);
-    sprite.setPosition(p.x,p.y).setDepth(isometricDepth(point)+.5).setVisible(true);
+    sprite.setPosition(p.x,p.y);
+    const depth = isometricDepth(point) + .5;
+    if (sprite.depth !== depth) sprite.setDepth(depth);
+    sprite.setVisible(true);
   }
 
   private renderNpc(id:string,point:Readonly<Point>):NpcVisualPreset {
@@ -695,7 +700,10 @@ export class IsometricScene extends Phaser.Scene {
       this.sprites.set(key,sprite);
     }else if(sprite.texture.key!==texture)sprite.setTexture(texture);
     const p=project(point);
-    sprite.setPosition(p.x,p.y).setDepth(isometricDepth(point)+.5).setVisible(true);
+    sprite.setPosition(p.x,p.y);
+    const depth = isometricDepth(point) + .5;
+    if (sprite.depth !== depth) sprite.setDepth(depth);
+    sprite.setVisible(true);
     return preset;
   }
 
@@ -728,8 +736,12 @@ export class IsometricScene extends Phaser.Scene {
     } else if (sprite.texture.key !== texture) sprite.setTexture(texture);
     sprite.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
     const p = project(point);
-    sprite.setPosition(p.x, p.y).setDepth(isometricDepth(point) + 0.5)
-      .setFlipX(flipX).setFrame(pixelFrame(pose, frame)).setVisible(true);
+    sprite.setPosition(p.x, p.y);
+    // Avoid requesting a painter-order update for an unchanged depth.
+    // Changed positions and all frame/facing/visibility updates are unchanged.
+    const depth = isometricDepth(point) + 0.5;
+    if (sprite.depth !== depth) sprite.setDepth(depth);
+    sprite.setFlipX(flipX).setFrame(pixelFrame(pose, frame)).setVisible(true);
   }
 
   private combatArea(points: readonly Point[], color: number, alpha: number): void {
