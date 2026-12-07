@@ -1,5 +1,5 @@
 // MIT — install one accepted WG8 manifest into the main game's world contracts.
-import { ACT_I_WG8_CANDIDATE_OPTIONS, generateActIRegionManifest, ownsActIRegionManifest,
+import { ACT_I_WG8_CANDIDATE_OPTIONS, generateActIRegionManifest, ownsActIRegionManifest, refineActIRegionRouteCoverage,
   type ActIRegionManifest } from './actIRegionManifest';
 import { createActIRegionMap } from './actIRegionMap';
 import { getTownManifest } from './townManifest';
@@ -19,7 +19,7 @@ const groundMaterial: Partial<Record<MapTerrainId,TerrainId>> = {
 export function buildWg8Wilderness(seed: number): WildernessRuntimeWorld {
   const manifest = generateActIRegionManifest(seed, 1, ACT_I_WG8_CANDIDATE_OPTIONS);
   if (manifest.status === 'rejected') throw new RangeError(`WG8 ${manifest.stage}: ${manifest.reason}`);
-  return installWg8Wilderness(manifest);
+  return installWg8Wilderness(refineActIRegionRouteCoverage(manifest).manifest);
 }
 
 export function installWg8Wilderness(manifest: ActIRegionManifest): WildernessRuntimeWorld {
