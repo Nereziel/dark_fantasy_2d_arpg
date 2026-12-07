@@ -30,6 +30,23 @@ export async function isoGroundPoint(canvas: Locator, world: { x: number; y: num
   return point;
 }
 
+/** The projected point must settle in CSS pixels, not in exact floating
+ * point camera coordinates (lerped follow can approach a limit forever).
+ * Read the current rendered point for each observation. Never retry clicks. */
+export async function settledIsoGroundPoint(canvas:Locator,world:{x:number;y:number}){
+  let anchor:{x:number;y:number}|undefined,stable=0;
+  let latest:{x:number;y:number}|undefined;
+  await expect.poll(async()=>{
+    const point=await isoGroundPoint(canvas,world);
+    latest=point;
+    if(!anchor||Math.hypot(anchor.x-point.x,anchor.y-point.y)>.75){
+      anchor=point;stable=1;
+    }else stable++;
+    return stable;
+  },{timeout:8000,intervals:[100,100,100]}).toBeGreaterThanOrEqual(3);
+  return latest!;
+}
+
 export async function heldIsoMoveEast(page: Page, canvas: Locator) {
   const before = await heroPoint(page);
   const first = await isoGroundPoint(canvas, { x: before.x + 70, y: before.y });

@@ -3,7 +3,7 @@ import { openCharacterCreation, enterWorld, nearestOrdinaryEnemy } from './chara
 import { test, expect } from '@playwright/test';
 import { WARDEN_POSITION } from '../../src/game/world/npcs';
 import { CRYPT_GATE, CRYPT_EXIT } from '../../src/game/world/generator';
-import { isoGroundPoint } from './iso-input';
+import { isoGroundPoint, settledIsoGroundPoint } from './iso-input';
 
 test('canvas NPC picking opens the Warden dialogue', async ({ page }) => {
   await page.goto('./?view=iso');
@@ -19,8 +19,19 @@ test('canvas NPC picking opens the Warden dialogue', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: 'Warden Vesna' })).toBeVisible({ timeout: 10000 });
 });
 
-test('canvas portal picking enters the crypt and returns to camp', async ({ page }) => {
+// Keep an ordinary random root and the exact reproduced root. No repeated
+// click, injected position, or portal command can satisfy this test.
+for(const root of [undefined,3197815476,42]){
+test('canvas portal picking enters the crypt and returns to camp'+
+  (root===undefined?'':' (seed '+root+')'), async ({ page }) => {
   test.setTimeout(60000);
+  if(root!==undefined)await page.addInitScript(seed=>{
+    const random=crypto.getRandomValues.bind(crypto);
+    crypto.getRandomValues=(buffer=>{
+      if(buffer instanceof Uint32Array&&buffer.length===1){buffer[0]=seed;return buffer;}
+      return random(buffer);
+    }) as typeof crypto.getRandomValues;
+  },root);
   await page.goto('./?view=iso');
   await page.locator('#menu-language').selectOption('en');
   await openCharacterCreation(page);
@@ -28,21 +39,27 @@ test('canvas portal picking enters the crypt and returns to camp', async ({ page
   const canvas = page.locator('canvas[data-renderer="isometric-preview"]');
   const game = page.locator('.game-screen');
   const seed = await game.getAttribute('data-world-seed');
+  if(root!==undefined)expect(seed).toBe(String(root));
   // Approach via an exposed waypoint before selecting the portal, since
   // the side HUD may cover the entrance from the original camp spawn.
   const approach = await isoGroundPoint(canvas, { x: 545, y: 430 });
   await page.mouse.click(approach.x, approach.y, { button: 'middle' });
   await expect.poll(async () => Number(await game.getAttribute('data-player-x')), { timeout: 8000 }).toBeGreaterThan(520);
-  const entrance = await isoGroundPoint(canvas, CRYPT_GATE);
+  // The actual luminous portal body spans y=-58..0 in projected units.
+  // Click its centre, not the boundary of its ground footprint. Movement
+  // and portal authorization are still exercised through real pointer input.
+  const entrance = await settledIsoGroundPoint(canvas, {x:CRYPT_GATE.x-25,y:CRYPT_GATE.y-25});
   await page.mouse.move(entrance.x, entrance.y);
+  await expect(canvas).toHaveAttribute('data-focused-world-object','object/crypt-portal');
   await expect(canvas).toHaveCSS('cursor', 'pointer');
   await page.mouse.click(entrance.x, entrance.y);
   await expect(game).toHaveAttribute('data-zone', 'crypt', { timeout: 20000 });
   await expect(page.locator('.dungeon-panel')).toContainText('The Hollow King');
   // Wait for the zone-specific ground rebuild rather than clicking the old camera.
   await expect(canvas).toHaveAttribute('data-render-zone', 'crypt');
-  const exit = await isoGroundPoint(canvas, CRYPT_EXIT);
+  const exit = await settledIsoGroundPoint(canvas, {x:CRYPT_EXIT.x-25,y:CRYPT_EXIT.y-25});
   await page.mouse.move(exit.x, exit.y);
+  await expect(canvas).toHaveAttribute('data-focused-world-object','object/crypt-portal');
   await expect(canvas).toHaveCSS('cursor', 'pointer');
   await page.mouse.click(exit.x, exit.y);
   await expect(game).toHaveAttribute('data-zone', 'wilderness', { timeout: 20000 });
@@ -50,6 +67,7 @@ test('canvas portal picking enters the crypt and returns to camp', async ({ page
   await expect(canvas).toHaveAttribute('data-render-zone', 'wilderness');
   await expect(canvas).toHaveAttribute('data-ground-chunks', '24');
 });
+}
 
 test('canvas loot picking collects a naturally defeated enemy drop', async ({ page }) => {
   test.setTimeout(85000);

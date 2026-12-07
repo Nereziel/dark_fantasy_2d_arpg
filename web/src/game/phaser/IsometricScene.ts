@@ -435,6 +435,11 @@ export class IsometricScene extends Phaser.Scene {
     const id=label?'loot/'+label:context.kind==='NPC'?'npc/'+context.id:context.kind==='LOOT'?'loot/'+context.id:context.kind==='INTERACTABLE'?'object/'+context.id:context.kind==='ENEMY'?'enemy/'+context.id:'';
     if(id!==this.focusedWorldId){this.focusedWorldId=id;this.nextLabelUpdate=0;}
     this.focusUntil=touch?this.time.now+1800:Infinity;
+    // Focus, cursor and the actual pick must describe the same context.
+    // Stationary mouse refreshes use this same path as pointer movement.
+    const cursors = { move: 'crosshair', hostile: 'crosshair', talk: 'pointer', loot: 'grab',
+      interact: 'pointer', blocked: 'not-allowed', ui: 'default' } as const;
+    this.game.canvas.style.cursor = label ? 'grab' : cursors[cursorForContext(context)];
   }
 
   private hover(pointer: Phaser.Input.Pointer): void {
@@ -442,9 +447,6 @@ export class IsometricScene extends Phaser.Scene {
     const label = this.lootLabelAt(pointer);
     this.focusTarget(context,pointer.wasTouch,label);
     this.bridge.setPointerAim(aim, context.kind === 'ENEMY' ? context.id : null);
-    const cursors = { move: 'crosshair', hostile: 'crosshair', talk: 'pointer', loot: 'grab',
-      interact: 'pointer', blocked: 'not-allowed', ui: 'default' } as const;
-    this.game.canvas.style.cursor = label ? 'grab' : cursors[cursorForContext(context)];
     if (!pointer.isDown || this.captured() || !this.bridge.presentationSnapshot().player.alive) {
       this.release(); return;
     }
@@ -529,8 +531,10 @@ export class IsometricScene extends Phaser.Scene {
       const x=rect.left+pointer.x*rect.width/Math.max(1,this.scale.width);
       const y=rect.top+pointer.y*rect.height/Math.max(1,this.scale.height);
       if(document.elementFromPoint(x,y)===this.game.canvas){
-        this.focusTarget(this.pick(pointer).context,false,this.lootLabelAt(pointer));
-      }else{this.focusedWorldId='';this.focusUntil=0;}
+        const {context,aim}=this.pick(pointer);
+        this.focusTarget(context,false,this.lootLabelAt(pointer));
+        this.bridge.setPointerAim(aim,context.kind==='ENEMY'?context.id:null);
+      }else{this.focusedWorldId='';this.focusUntil=0;this.game.canvas.style.cursor='default';}
     }
     const t=get(translate),camera=this.cameras.main;
     const specs:{id:string;point:Readonly<Point>;elevation:number;text:string;color:string;marker?:string}[]=[];
