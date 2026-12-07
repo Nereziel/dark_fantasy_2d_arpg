@@ -74,6 +74,7 @@ import {
   type WorldLayout
 } from '../world/generator';
 import { buildWilderness, type WildernessCampResident, type WildernessRuntimeWorld } from '../world/wildernessRuntime';
+import { routeCoverageEliteLineage } from '../world/actIRegionManifest';
 import { villageSanctuaries, inVillageSanctuary, type VillageSanctuary } from '../world/villageSanctuary';
 import { buildCryptWorld, CRYPT_RUNTIME_BOSS_POSITIONS } from '../world/dungeonRuntime';
 import { planOptionalDungeonEntry, planOptionalDungeonExit, type OptionalDungeonVisit } from '../world/optionalDungeonVisit';
@@ -4862,14 +4863,24 @@ export class GameSimulation {
    * Every second remaining group gets one elite; distant elites may have two
    * modifiers. This is an initial balance policy, not a runtime spawn rule. */
   private seedFiniteElites(session:ActIWildernessSession):void{
-    const groups=[...session.ordinary.groups].sort((a,b)=>
-      distance(a.anchor,this.world.camp)-distance(b.anchor,this.world.camp)||a.id.localeCompare(b.id));
+    const region=this.wilderness.regionManifest;
+    const lineage=region?routeCoverageEliteLineage(region):undefined;
+    const groups=[...(lineage??session.ordinary.groups.map(group=>({source:group,target:group})))].sort((a,b)=>
+      distance(a.source.anchor,this.world.camp)-distance(b.source.anchor,this.world.camp)||
+      a.source.id.localeCompare(b.source.id));
     for(let i=2;i<groups.length;i+=2){
-      const group=groups[i]!;
+      const {source,target}=groups[i]!;
       let hash=(session.manifest.seed^0x454c4954)>>>0;
-      for(const ch of group.id)hash=Math.imul(hash^ch.charCodeAt(0),16777619)>>>0;
+      for(const ch of source.id)hash=Math.imul(hash^ch.charCodeAt(0),16777619)>>>0;
       const rng=new SeededRng(hash||1);
-      const member=group.members[rng.index(group.members.length)]!;
+      const index=rng.index(source.members.length),original=source.members[index]!;
+      // A relocated group has the same species multiset but can have a
+      // different member order. Keep the original elite species and RNG
+      // state by matching the chosen occurrence of that species.
+      const occurrence=source.members.slice(0,index).filter(m=>m.type===original.type).length;
+      const member=source.id===target.id?target.members[index]:
+        target.members.filter(m=>m.type===original.type)[occurrence];
+      if(!member)throw new RangeError('Missing elite lineage member');
       const unit=this.units.find(u=>u.actor.id===member.id);
       if(unit)this.decorateElite(unit,i>=6?2:1,rng);
     }
