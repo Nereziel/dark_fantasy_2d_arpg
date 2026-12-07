@@ -44,3 +44,35 @@ export function occluderDepthAt(point: Readonly<Point>, occluders: readonly Isom
   }
   return depth;
 }
+
+/** Bounded memo for repeated label queries over scene-owned, static faces.
+ * Keep the exact polygon algorithm, including its edge tolerance. This is
+ * intentionally NOT used for pointer picking or simulation collision.
+ * Call reset on geometry rebuild; changed opaque membership invalidates
+ * every point before any subsequent query. No camera or hero assumptions.
+ */
+export class LabelOcclusionMemo {
+  private opaque:readonly IsometricOccluder[]=[];
+  private readonly depths=new Map<string,number>();
+  reset():void {
+    this.opaque=[];
+    this.depths.clear();
+  }
+  setOpaque(next:readonly IsometricOccluder[]):void {
+    if(next.length===this.opaque.length&&next.every((wall,i)=>wall===this.opaque[i]))return;
+    // The scene supplies a fresh array of its own static wall objects.
+    // Copy membership so changing an external list cannot conceal a change.
+    this.opaque=[...next];
+    this.depths.clear();
+  }
+  depthAt(point:Readonly<Point>):number {
+    if(!Number.isFinite(point.x)||!Number.isFinite(point.y))return -Infinity;
+    const key=point.x+','+point.y;
+    const previous=this.depths.get(key);
+    if(previous!==undefined)return previous;
+    const depth=occluderDepthAt(point,this.opaque);
+    if(this.depths.size>=256)this.depths.clear();
+    this.depths.set(key,depth);
+    return depth;
+  }
+}

@@ -8,7 +8,7 @@ import { VILLAGE_QUESTS } from '../quests/villageQuests';
 import { presentedNpcQuest, questOfferMarker } from '../quests/npcQuestPresentation';
 import { itemDisplayName } from '../items/itemName';
 import { layoutWorldLabels, getWorldHud, worldLabelVisible, npcWorldLabel, roleMarker, skillCueStyle } from '../ui/worldReadability';
-import { occluderDepthAt } from './isometricOcclusion';
+import { LabelOcclusionMemo } from './isometricOcclusion';
 import type { GameBridge } from '../bridge/GameBridge';
 import type { GameEvent, GameSnapshot, Point, ZoneId } from '../core/types';
 import { EnemyPresentation, snapshotEnemyWindup } from './isometricEnemyPresentation';
@@ -97,6 +97,7 @@ export class IsometricScene extends Phaser.Scene {
   private readonly wallPaintBounds: (IsometricRect | null)[] = [];
   private readonly occluders: IsometricOccluder[] = [];
   private opaqueOccluders: readonly IsometricOccluder[] = [];
+  private readonly labelOcclusion = new LabelOcclusionMemo();
   private lastCutawayHero: Point | undefined;
   private readonly actors = new Map<string, Phaser.GameObjects.Graphics>();
   private readonly sprites = new Map<string, Phaser.GameObjects.Sprite>();
@@ -168,6 +169,7 @@ export class IsometricScene extends Phaser.Scene {
       this.wallPaintBounds.length = 0;
       this.occluders.length = 0;
       this.opaqueOccluders = [];
+      this.labelOcclusion.reset();
       this.lastCutawayHero = undefined;
       if (this.game.canvas) {
         delete this.game.canvas.dataset.renderer;
@@ -242,6 +244,7 @@ export class IsometricScene extends Phaser.Scene {
     this.wallPaintBounds.length = 0;
     this.occluders.length = 0;
     this.opaqueOccluders = [];
+    this.labelOcclusion.reset();
     this.lastCutawayHero = undefined;
     for (const actor of this.actors.values()) actor.destroy();
     this.actors.clear();
@@ -378,6 +381,7 @@ export class IsometricScene extends Phaser.Scene {
     const result = heroCutaway(hero, ORIGIN, this.occluders);
     this.lastCutawayHero = { x: hero.x, y: hero.y };
     this.opaqueOccluders = result.opaque;
+    this.labelOcclusion.setOpaque(result.opaque);
     this.walls.forEach((wall, i) => {
       const alpha = result.alphas[i]!;
       if (wall.alpha !== alpha) wall.setAlpha(alpha);
@@ -585,8 +589,8 @@ export class IsometricScene extends Phaser.Scene {
       const w=camera.worldView;
       if(p.x<w.x-100||p.x>w.right+100||p.y<w.y-80||p.y>w.bottom+80)continue;
       // Respect opaque walls. No labels above actors/items hidden behind geometry.
-      if(occluderDepthAt(foot,this.opaqueOccluders)>=isometricDepth(spec.point)+.5&&
-        occluderDepthAt(p,this.opaqueOccluders)>=isometricDepth(spec.point)+.5)continue;
+      if(this.labelOcclusion.depthAt(foot)>=isometricDepth(spec.point)+.5&&
+        this.labelOcclusion.depthAt(p)>=isometricDepth(spec.point)+.5)continue;
       const focused=spec.id===this.focusedWorldId;
       if(focused&&prefs.highlight){
         const accent=spec.id.startsWith('enemy/')?0xe58170:0xffd58e;
