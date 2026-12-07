@@ -1,0 +1,104 @@
+name: WG8 exact paired 1000-root generation sweep (branch only)
+on:
+  push:
+    branches: [test/wg8-indexed-generation-1000-root-equivalence]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Exact installed roots ${{ matrix.start }} +125
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - start: 0
+            order: 'baseline indexed'
+          - start: 125
+            order: 'indexed baseline'
+          - start: 250
+            order: 'baseline indexed'
+          - start: 375
+            order: 'indexed baseline'
+          - start: 500
+            order: 'baseline indexed'
+          - start: 625
+            order: 'indexed baseline'
+          - start: 750
+            order: 'baseline indexed'
+          - start: 875
+            order: 'indexed baseline'
+    defaults:
+      run:
+        working-directory: web
+    env:
+      ACT_I_WG8_INDEX_SWEEP_START: ${{ matrix.start }}
+      ACT_I_WG8_INDEX_SWEEP_COUNT: '125'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 3
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm run check
+      - name: Install, restore and capture every root in both exact source variants
+        run: |
+          set -euo pipefail
+          for name in regionOrdinaryPopulation regionTradeRoads; do
+            git show 10614ef90e4847adace43e072a6ae292ef584d1f:web/src/game/world/$name.ts > "$RUNNER_TEMP/$name-baseline.ts"
+            cp "src/game/world/$name.ts" "$RUNNER_TEMP/$name-indexed.ts"
+          done
+          for variant in ${{ matrix.order }}; do
+            for name in regionOrdinaryPopulation regionTradeRoads; do
+              cp "$RUNNER_TEMP/$name-$variant.ts" "src/game/world/$name.ts"
+              echo "WG8_INDEX_SWEEP_BLOB $variant $name $(git hash-object src/game/world/$name.ts)"
+            done
+            rm -f wg8-index-evidence.json
+            npm test -- tests/unit/Issue208Wg8GeneratorIndexAB.test.ts --reporter=dot 2>&1 | tee "wg8-index-$variant.log"
+            test -s wg8-index-evidence.json
+            mv wg8-index-evidence.json "wg8-index-$variant.json"
+          done
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const read=variant=>JSON.parse(fs.readFileSync('wg8-index-'+variant+'.json','utf8'));
+          const baseline=read('baseline'),indexed=read('indexed');
+          assert.equal(baseline.start,Number(process.env.ACT_I_WG8_INDEX_SWEEP_START));
+          assert.equal(baseline.count,125);
+          assert.equal(indexed.start,baseline.start);
+          assert.equal(indexed.count,baseline.count);
+          assert.equal(baseline.results.length,baseline.count);
+          assert.equal(indexed.results.length,baseline.count);
+          let improved=0;
+          for(let i=0;i<baseline.count;i++){
+            const a=baseline.results[i],b=indexed.results[i];
+            assert.equal(a.seed,Math.imul(baseline.start+i+1,0x85ebca6b)>>>0);
+            assert.equal(b.seed,a.seed);
+            assert.equal(b.attempt,a.attempt,'attempt differs for root '+a.seed);
+            assert.equal(b.population,a.population,'population differs for root '+a.seed);
+            assert.deepEqual(b.digests,a.digests,'generated or installed content differs for root '+a.seed);
+            if(b.buildMs<a.buildMs)improved++;
+          }
+          const sum=(rows,key)=>rows.reduce((n,r)=>n+r[key],0);
+          console.log('WG8_INDEX_SWEEP_COMPARISON '+JSON.stringify({start:baseline.start,count:baseline.count,
+            exact:baseline.count,improved,baselineMs:sum(baseline.results,'buildMs'),
+            indexedMs:sum(indexed.results,'buildMs'),
+            baselineInstallMs:sum(baseline.results,'installMs'),
+            indexedInstallMs:sum(indexed.results,'installMs')}));
+          JS
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: wg8-index-sweep-${{ matrix.start }}
+          path: |
+            web/wg8-index-*.json
+            web/wg8-index-*.log
+          if-no-files-found: warn
+          retention-days: 7
