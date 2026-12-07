@@ -30,21 +30,63 @@ export async function isoGroundPoint(canvas: Locator, world: { x: number; y: num
   return point;
 }
 
-/** The projected point must settle in CSS pixels, not in exact floating
- * point camera coordinates (lerped follow can approach a limit forever).
- * Read the current rendered point for each observation. Never retry clicks. */
-export async function settledIsoGroundPoint(canvas:Locator,world:{x:number;y:number}){
-  let anchor:{x:number;y:number}|undefined,stable=0;
-  let latest:{x:number;y:number}|undefined;
-  await expect.poll(async()=>{
-    const point=await isoGroundPoint(canvas,world);
-    latest=point;
-    if(!anchor||Math.hypot(anchor.x-point.x,anchor.y-point.y)>.75){
-      anchor=point;stable=1;
-    }else stable++;
-    return stable;
-  },{timeout:8000,intervals:[100,100,100]}).toBeGreaterThanOrEqual(3);
-  return latest!;
+/** Portal body dimensions match IsometricScene.targets (half width 26,
+ * height 58). Sample an inset of the luminous arch in current CSS pixels,
+ * not a ground anchor or a promise of camera stillness. Read all viewport
+ * information in one browser evaluation so a resize cannot split it.
+ * The pointer must both resolve the real portal and remain inside its
+ * projected body when observed. No retries of the actual gameplay click. */
+export async function focusedPortalPoint(page:Page,canvas:Locator,foot:{x:number;y:number}){
+  type Point={x:number;y:number};
+  const observe=async(previous?:Point)=>canvas.evaluate((node,{foot,previous})=>{
+    const e=node as HTMLCanvasElement,rect=e.getBoundingClientRect();
+    const [ox,oy]=(e.dataset.projectionOrigin??'').split(',').map(Number);
+    const [sx,sy]=(e.dataset.cameraViewOrigin??e.dataset.cameraOrigin??'').split(',').map(Number);
+    const zoom=Number(e.dataset.cameraZoom??1);
+    const scaleX=zoom*rect.width/e.width,scaleY=zoom*rect.height/e.height;
+    const valid=[ox,oy,sx,sy,scaleX,scaleY].every(Number.isFinite)&&scaleX>0&&scaleY>0;
+    const center=valid?{
+      x:rect.left+(ox!+foot.x-foot.y-sx!)*scaleX,
+      y:rect.top+(oy!+(foot.x+foot.y)/2-sy!)*scaleY
+    }:null;
+    const exposed=(point:Point)=>document.elementFromPoint(point.x,point.y)===e;
+    const candidates=center?[
+      [0,25],[0,38],[0,14],[-12,25],[12,25],[-12,38],[12,38]
+    ].map(([dx,height])=>({x:center.x+dx!*scaleX,y:center.y-height!*scaleY})).filter(exposed):[];
+    const relative=previous&&center?{x:(previous.x-center.x)/scaleX,
+      height:(center.y-previous.y)/scaleY}:null;
+    const inside=!!relative&&Math.abs(relative.x)<=22&&relative.height>=5&&relative.height<=53&&exposed(previous!);
+    return {candidate:candidates[0]??null,available:candidates.length,center,inside,relative,
+      focus:e.dataset.focusedWorldObject,cursor:e.style.cursor,
+      camera:e.dataset.cameraViewOrigin,zone:e.dataset.renderZone,
+      viewport:[rect.x,rect.y,rect.width,rect.height],
+      hero:e.closest('.game-screen')?.getAttribute('data-player-x')+','+
+        e.closest('.game-screen')?.getAttribute('data-player-y')};
+  },{foot,previous});
+  let selected:Point|undefined;
+  const evidence:unknown[]=[];
+  try{
+    await expect.poll(async()=>{
+      const initial=await observe();
+      if(initial.candidate){
+        await page.mouse.move(initial.candidate.x,initial.candidate.y);
+        const live=await observe(initial.candidate);
+        evidence.push({point:initial.candidate,...live});
+        if(evidence.length>12)evidence.shift();
+        if(live.inside&&live.focus==='object/crypt-portal'&&live.cursor==='pointer'){
+          selected=initial.candidate;return true;
+        }
+      }else{
+        evidence.push(initial);
+        if(evidence.length>12)evidence.shift();
+      }
+      return false;
+    },{timeout:8000,intervals:[100,100,100]}).toBe(true);
+  }catch(error){
+    console.log('ISO_PORTAL_BODY_EVIDENCE '+JSON.stringify({foot,evidence}));
+    throw error;
+  }
+  return selected!;
 }
 
 export async function heldIsoMoveEast(page: Page, canvas: Locator) {
