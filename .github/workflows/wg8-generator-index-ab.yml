@@ -1,0 +1,85 @@
+name: WG8 exact indexed generation A/B (branch only)
+on:
+  push:
+    branches: [test/wg8-generator-indexed-obstacles]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Generation A/B / ${{ matrix.seed }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - seed: '2246822507'
+            order: 'baseline indexed'
+          - seed: '2226111526'
+            order: 'indexed baseline'
+          - seed: '2322765007'
+            order: 'baseline indexed'
+          - seed: '3926761642'
+            order: 'indexed baseline'
+          - seed: '376644455'
+            order: 'baseline indexed'
+          - seed: '1121494564'
+            order: 'indexed baseline'
+    defaults:
+      run:
+        working-directory: web
+    env:
+      ACT_I_WG8_INDEX_AB: '1'
+      ACT_I_WG8_INDEX_AB_SEED: ${{ matrix.seed }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm run check
+      - name: Compare both source variants in fresh test processes on the same runner
+        run: |
+          set -o pipefail
+          for name in regionOrdinaryPopulation regionTradeRoads; do
+            git show 10614ef90e4847adace43e072a6ae292ef584d1f:web/src/game/world/$name.ts > "$RUNNER_TEMP/$name-baseline.ts"
+            cp "src/game/world/$name.ts" "$RUNNER_TEMP/$name-indexed.ts"
+          done
+          for variant in ${{ matrix.order }}; do
+            for name in regionOrdinaryPopulation regionTradeRoads; do
+              cp "$RUNNER_TEMP/$name-$variant.ts" "src/game/world/$name.ts"
+              echo "WG8_INDEX_BLOB $variant $name $(git hash-object src/game/world/$name.ts)"
+            done
+            npm test -- tests/unit/Issue208Wg8GeneratorIndexAB.test.ts --reporter=verbose 2>&1 | tee "wg8-index-$variant.log"
+          done
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const result=variant=>{
+            const lines=fs.readFileSync('wg8-index-'+variant+'.log','utf8').split('\n');
+            const line=lines.find(l=>l.includes('WG8_INDEX_AB {'));
+            assert.ok(line,'missing comparison evidence '+variant);
+            return JSON.parse(line.slice(line.indexOf('{'),line.lastIndexOf('}')+1));
+          };
+          const baseline=result('baseline'),indexed=result('indexed');
+          assert.equal(indexed.seed,baseline.seed);
+          assert.equal(indexed.attempt,baseline.attempt);
+          assert.equal(indexed.population,baseline.population);
+          assert.deepEqual(indexed.digests,baseline.digests,'generated or installed content differs');
+          console.log('WG8_INDEX_COMPARISON '+JSON.stringify({seed:baseline.seed,
+            exact:true,attempt:baseline.attempt,population:baseline.population,
+            baselineMs:baseline.buildMs,indexedMs:indexed.buildMs,
+            baselineInstallMs:baseline.installMs,indexedInstallMs:indexed.installMs}));
+          JS
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: wg8-index-ab-${{ matrix.seed }}
+          path: web/wg8-index-*.log
+          if-no-files-found: warn
+          retention-days: 7

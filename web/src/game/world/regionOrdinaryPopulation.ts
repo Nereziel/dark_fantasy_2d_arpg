@@ -119,7 +119,9 @@ export function planRegionOrdinaryPopulation(c:ActIRegionSiteCandidate,roads:Reg
   if(c.status!=='accepted'||roads.status!=='planned'||context.status!=='planned')return reject('detached-plan');
   const s=c.terrain.surface,{bounds,cellSize}=s,step=density.sampleSize,h=REGION_POPULATION_HOME_RADIUS+ACTOR_RADIUS,
     sites=c.sitePlan.sites,byId=new Map(sites.map(a=>[a.id,a])),camp=byId.get('camp')!,
-    walls=[...s.barriers,...sites.flatMap(a=>a.settlementPads?.buildings.map(b=>b.obstacle)??[])];
+    // These are already immutable, owned terrain and settlement rectangles.
+    // Freeze the assembled list so navigation can use its existing broadphase.
+    walls=Object.freeze([...s.barriers,...sites.flatMap(a=>a.settlementPads?.buildings.map(b=>b.obstacle)??[])]);
   // Conservatively cover positive intersections with all actual obstacle
   // rectangles. This deliberately does not install or alter the real raster.
   const touched=new Uint8Array(s.cells.length);
@@ -241,8 +243,9 @@ export function planRegionOrdinaryPopulation(c:ActIRegionSiteCandidate,roads:Reg
     });
     if(new Set(baseline.map(g=>g.id)).size!==baseline.length)
       throw new RangeError('Duplicate route coverage baseline');
-    const pilotWalls=Object.freeze(walls.map(w=>Object.freeze({...w})));
-    const pilotNav=createZoneNavigation(bounds,pilotWalls);
+    // Same exact geometry and index as the canonical packing pass.
+    // The local planner never mutates this array or its rectangles.
+    const pilotWalls=walls,pilotNav=nav;
     const homes=new Set(groups.map(g=>g.homeSampleId));
     // Keep every original ordinary home near the camp, including possible
     // introductory approaches, and never reuse a retired starter/boss slot.

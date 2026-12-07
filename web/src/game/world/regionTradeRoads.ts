@@ -329,7 +329,11 @@ export function planRegionTradeRoads(field:RegionBiomeField,sites:readonly Regio
     .sort((a,b)=>(compact?(b.saving??0)-(a.saving??0):0)||a.extra-b.extra||a.p.cost-b.p.cost||a.p.a-b.p.a||a.p.b-b.p.b);
   if(alternatives.length)add(alternatives[0]!.p,'loop',alternatives[0]!.saving);
   const edges=Object.freeze([...union.values()].sort((a,b)=>a.from-b.from||a.to-b.to));
-  const exactWalls=[...s.barriers,...walls],nav=createZoneNavigation(bounds,exactWalls),degree=new Map<number,number>();
+  // The graph builder has finished all writes to the policy walls. Make
+  // an owned immutable audit array to enable the existing obstacle index.
+  // The per-target reservation exception below retains its own list.
+  const exactWalls=Object.freeze([...s.barriers,...walls.map(w=>Object.freeze({...w}))]),
+    nav=createZoneNavigation(bounds,exactWalls),degree=new Map<number,number>();
   for(const e of edges){
     if(!nav.movementSegmentClear(points[e.from]!,points[e.to]!,exactWalls,ACTOR_RADIUS))return reject('exact-audit');
     degree.set(e.from,(degree.get(e.from)??0)+1);degree.set(e.to,(degree.get(e.to)??0)+1);
