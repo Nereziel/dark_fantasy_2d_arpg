@@ -47,6 +47,7 @@ jobs:
           ACT_I_CANDIDATE_SWEEP_START: ${{ matrix.start }}
           ACT_I_CANDIDATE_SWEEP_COUNT: '250'
           ACT_I_LIVE_SWEEP: '1'
+          ACT_I_ROUTE_SWEEP: '1'
         run: |
           set -o pipefail
           npm test -- tests/unit/Issue208ActIRegionSweep.test.ts --reporter=dot 2>&1 | tee candidate-sweep.log

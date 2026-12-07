@@ -10,6 +10,7 @@ import { planRegionDungeonContent, type RegionDungeonContentPlan } from './regio
 import { planRegionStoryServices, type RegionStoryServicePlan } from './regionStoryServices';
 import { planRegionOptionalBosses, type RegionOptionalBossPlan } from './regionOptionalBosses';
 import { ACT_I_REGION_MAX_ATTEMPTS } from './regionCandidateAcceptance';
+import { planRegionOrdinaryPopulation, REGION_POPULATION_MEMBER_GAP, type RegionRouteCoveragePilot, type RegionOrdinaryGroup } from './regionOrdinaryPopulation';
 
 export const ACT_I_WG8_CANDIDATE_OPTIONS = Object.freeze({
   bounds: Object.freeze({ width: 8580, height: 5460 }),
@@ -53,6 +54,17 @@ type GeneratedActIRegionManifest = PlannedActIRegionManifest | (RejectedActIRegi
   readonly manifestAttempts: readonly ManifestAttemptFailure[];
 });
 const plannedManifests = new WeakSet<PlannedActIRegionManifest>();
+/** Session-local lineage for a route-refined owned manifest. It is
+ * regenerated from the seed, never serialized or accepted from a save.
+ * Unrefined manifests retain the original elite selection policy. */
+interface RegionEliteLineage {
+  readonly source: RegionOrdinaryGroup;
+  readonly target: RegionOrdinaryGroup;
+}
+const routeEliteLineages = new WeakMap<PlannedActIRegionManifest, readonly RegionEliteLineage[]>();
+export function routeCoverageEliteLineage(manifest: ActIRegionManifest): readonly RegionEliteLineage[] | undefined {
+  return ownsActIRegionManifest(manifest) ? routeEliteLineages.get(manifest) : undefined;
+}
 
 export function ownsActIRegionManifest(manifest: ActIRegionManifest): manifest is PlannedActIRegionManifest {
   return manifest.status === 'planned' && plannedManifests.has(manifest);
@@ -125,4 +137,56 @@ export function generateActIRegionManifest(
     siteAttempts: step.value.attempts,
     manifestAttempts: Object.freeze(manifestAttempts)
   });
+}
+
+
+/** Refine only after accepting the complete baseline manifest. Keep
+ * terrain, story, dungeon, event and special encounter identities; only
+ * a bounded subset of ordinary homes can move. */
+export function refineActIRegionRouteCoverage(baseline: ActIRegionManifest): {
+  readonly manifest: PlannedActIRegionManifest;
+  readonly evidence: RegionRouteCoveragePilot;
+} {
+  if (!ownsActIRegionManifest(baseline)) throw new RangeError('Route coverage requires an owned manifest');
+  const p = baseline.population;
+  const proposal = planRegionOrdinaryPopulation(baseline.sites, baseline.roads, baseline.context,
+    baseline.field, baseline.events, {
+      baseline: p.ordinaryGroups,
+      protectedHomes: [p.starter.homeFootprint, ...p.bosses.map(b => b.footprint)],
+      protectedCenters: [p.starter.anchor, p.hunt.anchor, p.morrow.spawn,
+        ...p.bosses.map(b => b.spawn), ...baseline.events.events.map(e => e.event.position)]
+    });
+  if (proposal.status !== 'planned' || !proposal.routeCoveragePilot)
+    throw new RangeError('Route coverage baseline could not be reproduced');
+  const evidence = proposal.routeCoveragePilot;
+  if (!evidence.moves.length) return Object.freeze({ manifest: baseline, evidence });
+  const groups = Object.freeze([...evidence.groups, p.starter, p.hunt]);
+  const actors = [...groups.flatMap(g => g.members), { id: p.morrow.id, spawn: p.morrow.spawn },
+    ...p.bosses.map(b => ({ id: b.id, spawn: b.spawn })),
+    ...baseline.events.events.flatMap(e => e.event.enemySpawns.map(m => ({ id: m.id, spawn: m.position })))];
+  if (new Set(actors.map(a => a.id)).size !== actors.length ||
+      actors.some((a, i) => actors.slice(i + 1).some(b =>
+        Math.hypot(a.spawn.x - b.spawn.x, a.spawn.y - b.spawn.y) < REGION_POPULATION_MEMBER_GAP)))
+    throw new RangeError('Route coverage violates encounter separation');
+  const population = Object.freeze({ ...p, ordinaryGroups: evidence.groups,
+    manifest: Object.freeze({ seed: p.seed, groups }) });
+  const manifest: PlannedActIRegionManifest = Object.freeze({ ...baseline, population });
+  // Bind the new homes to the original distance rank and RNG identity.
+  // Source and target have identical species multisets; never transfer
+  // a runtime actor, health, cooldown, or mutable combat state.
+  const relocated = new Map(evidence.moves.map(move => [move.fromId, move.toId]));
+  const targets = new Map(evidence.groups.map(group => [group.id, group]));
+  const lineage = p.ordinaryGroups.map(source => {
+    const target = targets.get(relocated.get(source.id) ?? source.id);
+    if (!target || source.members.map(m => m.type).sort().join(',') !==
+      target.members.map(m => m.type).sort().join(','))
+      throw new RangeError('Route coverage violates elite lineage');
+    return Object.freeze({ source, target });
+  });
+  if (new Set(lineage.map(row => row.target.id)).size !== evidence.groups.length ||
+      lineage.length !== evidence.groups.length)
+    throw new RangeError('Route coverage has incomplete elite lineage');
+  routeEliteLineages.set(manifest, Object.freeze(lineage));
+  plannedManifests.add(manifest);
+  return Object.freeze({ manifest, evidence });
 }
