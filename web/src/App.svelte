@@ -19,7 +19,7 @@
   import { saveWorldProgress } from './persistence/WorldProgressRepository';
   import type { WorldSessionProgress } from './game/core/types';
   import { CharacterAutosaver } from './persistence/CharacterAutosaver';
-  import { CAMP, CAMP_RADIUS } from './game/world/generator';
+  import { CAMP_RADIUS } from './game/world/generator';
   import GameViewport from './ui/GameViewport.svelte';
   import CharacterSelect from './ui/CharacterSelect.svelte';
   import InventoryPanel from './ui/InventoryPanel.svelte';
@@ -68,7 +68,7 @@
   import { POTION_IDS, POTIONS } from './game/consumables/potionRules';
   import { xpRequiredForLevel } from './game/progression/progressionRules';
 
-  // Explicit playtest opt-in until the existing campaign browser suite is migrated.
+  // WG8 is the public default; the authored map remains a regression fixture.
   const bridge = new GameBridge(import.meta.env.VITE_ACT_I_WG8 === '0' ? {} : { region:'wg8' });
   // No browser AudioContext is created until an explicit trusted user gesture.
   const audio = new WebAudioDirector();
@@ -77,6 +77,14 @@
   const minimapTaps = new CharacterDoubleTap();
   let minimapTouch: { id:number; x:number; y:number; time:number } | null = null;
   let view: GameSnapshot = $state(bridge.snapshot());
+  // The bridge publishes a new view on session selection and simulation
+  // updates. Read the owning exterior, never the authored-map camp anchor
+  // or an interior dungeon's local spawn. No new persisted state.
+  let campDistance = $derived.by(()=>{
+    const state=view;
+    const camp=bridge.wildernessPresentation().layout.camp;
+    return Math.hypot(state.player.x-camp.x,state.player.y-camp.y);
+  });
   let liveOnboardingContext = $derived(onboardingContextFromSnapshot(view));
   let onboardingProgress: OnboardingProgress = $state(freshOnboarding());
   let onboardingCharacterId: string | null = null;
@@ -1242,7 +1250,7 @@
       <header class="game-header" inert={modalKind !== ''}>
         <div class="brand-mark">AETHER <span>&amp;</span> RUIN</div>
         <div class="zone-name">{view.zone === 'crypt' ? $t(view.dungeonId==='mine'?'dungeon.mineName':view.dungeonId==='cave'?'dungeon.caveName':'dungeon.name')
-          : Math.hypot(view.player.x - CAMP.x, view.player.y - CAMP.y) <= CAMP_RADIUS
+          : campDistance <= CAMP_RADIUS
           ? $t('hud.camp') : $t('hud.location')}</div>
         <div class="top-actions">
           <label for="game-language" class="visually-hidden">{ $t('menu.language') }</label>
@@ -1298,7 +1306,7 @@
       {#if worldHud.assistance}<QuestJournal {view} talk={talkToWarden}
         inspectEvidence={() => bridge.command({ type: 'inspectStoryEvidence' })} />{/if}
       {#if worldHud.assistance && view.zone === 'wilderness' &&
-        Math.hypot(view.player.x - CAMP.x, view.player.y - CAMP.y) <= CAMP_RADIUS + 40}
+        campDistance <= CAMP_RADIUS + 40}
         <div class="camp-services" aria-label={$t('trade.campServices')}>
           <div class="camp-services-label">{$t('trade.campServices')}</div>
           <button disabled={!view.player.alive || view.paused}
