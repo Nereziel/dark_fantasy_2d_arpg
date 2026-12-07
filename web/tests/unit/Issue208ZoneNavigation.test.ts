@@ -70,6 +70,46 @@ describe('#208 independent region/dungeon navigation',()=>{
     expect(nav.bounds).toEqual({width:800,height:560});
     expect(Object.isFrozen(nav.bounds)).toBe(true);
   });
+  it('preserves exact audit geometry and the per-reservation road exception when indexing owned walls',()=>{
+    const reservation:Obstacle={id:'road-reserved/poi',x:550,y:800,width:200,height:200};
+    const walls=Object.freeze([
+      Object.freeze({id:'broad-north',x:0,y:0,width:large.width,height:400}),
+      Object.freeze({...reservation}),
+      ...Array.from({length:64},(_,i)=>Object.freeze({
+        id:'terrain-'+i,x:1300+(i%8)*250,y:700+Math.floor(i/8)*280,width:80,height:70
+      })),
+      Object.freeze({id:'thin-corner',x:1599,y:1999,width:2,height:2}),
+      Object.freeze({id:'partial-edge',x:large.width-30,y:large.height-60,width:30,height:60})
+    ]);
+    const mutable=walls.map(w=>({...w}));
+    const indexed=createZoneNavigation(large,walls),linear=createZoneNavigation(large,mutable);
+    const cases=[
+      {from:{x:450,y:900},to:{x:850,y:900}},
+      {from:{x:400,y:418},to:{x:900,y:418}},
+      {from:{x:1490,y:1890},to:{x:1690,y:2090}},
+      {from:{x:5000,y:3500},to:{x:large.width-3,y:large.height-3}},
+      {from:{x:1599,y:1981},to:{x:1600,y:1981}}
+    ];
+    for(const radius of [0,3,ACTOR_RADIUS,98]){
+      for(const {from,to} of cases){
+        expect(indexed.canOccupy(from,radius)).toBe(linear.canOccupy(from,radius));
+        expect(indexed.canOccupy(to,radius)).toBe(linear.canOccupy(to,radius));
+        expect(indexed.movementSegmentClear(from,to,walls,radius))
+          .toBe(linear.movementSegmentClear(from,to,mutable,radius));
+        expect(indexed.hasLineOfSight(from,to)).toBe(linear.hasLineOfSight(from,to));
+      }
+    }
+    const from={x:450,y:900},to={x:850,y:900};
+    expect(indexed.findPath(from,to)).toEqual(linear.findPath(from,to));
+    expect(indexed.findMovementPath(from,to)).toEqual(linear.findMovementPath(from,to));
+    // Exactly one owned road reservation may be omitted by a separate
+    // pedestrian link audit. The original index must not hide that override
+    // or accidentally authorize the same crossing on the main road.
+    const linkWalls=walls.filter(w=>w.id!==reservation.id);
+    expect(indexed.movementSegmentClear(from,to,walls,ACTOR_RADIUS)).toBe(false);
+    expect(indexed.movementSegmentClear(from,to,linkWalls,ACTOR_RADIUS)).toBe(true);
+    expect(indexed.movementSegmentClear(from,to,walls,ACTOR_RADIUS)).toBe(false);
+  });
   it('limits immutable regional collision queries to nearby obstacles',()=>{
     let remoteReads=0;
     const remote=new Proxy(Object.freeze({id:'remote',x:6000,y:3000,width:20,height:30}),{
