@@ -415,15 +415,15 @@ export class IsometricScene extends Phaser.Scene {
     return targets;
   }
 
-  private captured(): boolean {
-    return this.bridge.presentationSnapshot().paused || !!document.querySelector(
+  private captured(state:Pick<GameSnapshot,'paused'>): boolean {
+    return state.paused || !!document.querySelector(
       '.inventory-overlay, .character-sheet-backdrop, .npc-dialog-shield, .trade-overlay, .modal-shield');
   }
 
-  private pick(pointer: Phaser.Input.Pointer) {
+  private pick(pointer: Phaser.Input.Pointer,state:GameSnapshot,captured:boolean) {
     return pickIsometricPointer({
       projected: this.cameras.main.getWorldPoint(pointer.x, pointer.y), origin: ORIGIN,
-      uiCaptured: this.captured(), targets: this.targets(this.bridge.presentationSnapshot()),
+      uiCaptured: captured, targets: this.targets(state),
       occluders: this.opaqueOccluders,
       canWalk: point => this.navigation.canOccupy(point, ACTOR_RADIUS)
     });
@@ -443,11 +443,18 @@ export class IsometricScene extends Phaser.Scene {
   }
 
   private hover(pointer: Phaser.Input.Pointer): void {
-    const { context, ground, aim } = this.pick(pointer);
-    const label = this.lootLabelAt(pointer);
+    // Real input still reads the latest state at event dispatch. Never
+    // retain a snapshot across a command, frame, zone or session.
+    this.hoverWithState(pointer,this.bridge.presentationSnapshot());
+  }
+
+  private hoverWithState(pointer:Phaser.Input.Pointer,state:GameSnapshot):void{
+    const captured=this.captured(state);
+    const {context,ground,aim}=this.pick(pointer,state,captured);
+    const label=this.lootLabelAt(pointer,state,captured);
     this.focusTarget(context,pointer.wasTouch,label);
     this.bridge.setPointerAim(aim, context.kind === 'ENEMY' ? context.id : null);
-    if (!pointer.isDown || this.captured() || !this.bridge.presentationSnapshot().player.alive) {
+    if (!pointer.isDown || captured || !state.player.alive) {
       this.release(); return;
     }
     const destination = this.held.update(ground, this.time.now);
@@ -455,19 +462,20 @@ export class IsometricScene extends Phaser.Scene {
   }
 
   private click(pointer: Phaser.Input.Pointer): void {
-    const action = resolveWorldPointerAction({ button: pointer.button, wasTouch: pointer.wasTouch, uiCaptured: this.captured() },
+    const state=this.bridge.presentationSnapshot(),captured=this.captured(state);
+    const action = resolveWorldPointerAction({ button: pointer.button, wasTouch: pointer.wasTouch, uiCaptured: captured },
       this.bridge.bindings());
     if (!action) return;
     // Touch on the passive map always means ground movement, not activation
     // of an NPC, portal, enemy or loot hidden underneath the overlay. This
     // preserves the first tap for movement and lets App recognize a double tap.
-    if(pointer.wasTouch&&action==='PRIMARY'&&this.bridge.presentationSnapshot().zone==='wilderness'){
+    if(pointer.wasTouch&&action==='PRIMARY'&&state.zone==='wilderness'){
       const canvasRect=this.game.canvas.getBoundingClientRect();
       const mini=document.querySelector('[data-minimap="active"]')?.getBoundingClientRect();
       const x=canvasRect.left+pointer.x*canvasRect.width/Math.max(1,this.scale.width);
       const y=canvasRect.top+pointer.y*canvasRect.height/Math.max(1,this.scale.height);
       if(mini&&x>=mini.left&&x<=mini.right&&y>=mini.top&&y<=mini.bottom){
-        const {ground}=this.pick(pointer);
+        const {ground}=this.pick(pointer,state,captured);
         this.bridge.setPointerAim(ground,null);
         this.held.begin(ground,this.time.now);
         this.bridge.command({type:'move',destination:ground});
@@ -475,10 +483,10 @@ export class IsometricScene extends Phaser.Scene {
       }
     }
     if(action==='PRIMARY') {
-      const loot=this.lootLabelAt(pointer);
+      const loot=this.lootLabelAt(pointer,state,captured);
       if(loot){this.release();this.bridge.command({type:'pickup',id:loot});return;}
     }
-    const { context, ground, aim } = this.pick(pointer);
+    const { context, ground, aim } = this.pick(pointer,state,captured);
     this.focusTarget(context,pointer.wasTouch);
     this.bridge.setPointerAim(aim, context.kind === 'ENEMY' ? context.id : null);
     if (dispatchCombatAction(this.bridge, action, context.kind === 'ENEMY' ? context.id : undefined)) return;
@@ -492,7 +500,7 @@ export class IsometricScene extends Phaser.Scene {
     if (context.kind === 'NPC' && this.campResidents.find(npc => npc.id === context.id)?.capability !== 'existing') {
       this.bridge.command({ type: 'interactTown', entryId: context.id });
     } else if(context.kind==='INTERACTABLE'&&context.id==='story-evidence'){
-      const state=this.bridge.presentationSnapshot();
+      // An unconsumed combat action did not issue a command.
       if(state.canInspectStoryEvidence)this.bridge.command({type:'inspectStoryEvidence'});
       else if(state.storyEvidence)this.bridge.command({type:'move',destination:state.storyEvidence.position});
     } else if (context.kind === 'INTERACTABLE' && context.id.startsWith('env.')) {
@@ -506,10 +514,10 @@ export class IsometricScene extends Phaser.Scene {
     }
   }
 
-  private lootLabelAt(pointer:Phaser.Input.Pointer):string|null {
-    if(getWorldHud().loot==='off'||this.captured())return null;
+  private lootLabelAt(pointer:Phaser.Input.Pointer,state:GameSnapshot,captured:boolean):string|null {
+    if(getWorldHud().loot==='off'||captured)return null;
     const p=this.cameras.main.getWorldPoint(pointer.x,pointer.y);
-    const visible=this.bridge.visibleGroundLoot(this.bridge.presentationSnapshot());
+    const visible=this.bridge.visibleGroundLoot(state);
     for(const drop of visible){
       const label=this.worldLabels.get('loot/'+drop.id);
       if(label?.visible&&label.getBounds().contains(p.x,p.y))return drop.id;
@@ -519,20 +527,22 @@ export class IsometricScene extends Phaser.Scene {
 
   private updateWorldLabels(state:GameSnapshot):void {
     const prefs=getWorldHud(),language=get(locale)??'en',key=JSON.stringify(prefs);
-    if(this.captured()||this.time.now>this.focusUntil)this.focusedWorldId='';
+    // The caller already obtained this frame's detached presentation state.
+    const captured=this.captured(state);
+    if(captured||this.time.now>this.focusUntil)this.focusedWorldId='';
     if(this.time.now<this.nextLabelUpdate&&key===this.hudKey&&language===this.labelLanguage)return;
     this.nextLabelUpdate=this.time.now+100;
     this.hudKey=key;this.labelLanguage=language;
     this.focusRing.clear();
     // Re-evaluate a stationary mouse when the camera follows a moving hero.
     const pointer=this.input.activePointer;
-    if(this.focusUntil===Infinity&&!this.captured()&&!pointer.wasTouch){
+    if(this.focusUntil===Infinity&&!captured&&!pointer.wasTouch){
       const rect=this.game.canvas.getBoundingClientRect();
       const x=rect.left+pointer.x*rect.width/Math.max(1,this.scale.width);
       const y=rect.top+pointer.y*rect.height/Math.max(1,this.scale.height);
       if(document.elementFromPoint(x,y)===this.game.canvas){
-        const {context,aim}=this.pick(pointer);
-        this.focusTarget(context,false,this.lootLabelAt(pointer));
+        const {context,aim}=this.pick(pointer,state,captured);
+        this.focusTarget(context,false,this.lootLabelAt(pointer,state,captured));
         this.bridge.setPointerAim(aim,context.kind==='ENEMY'?context.id:null);
       }else{this.focusedWorldId='';this.focusUntil=0;this.game.canvas.style.cursor='default';}
     }
@@ -926,7 +936,7 @@ export class IsometricScene extends Phaser.Scene {
     }
     this.updateCutaway(state.player);
     if (this.held.active && this.input.activePointer.isDown && state.player.alive) {
-      this.hover(this.input.activePointer);
+      this.hoverWithState(this.input.activePointer,state);
     }
     else if (this.held.active) this.release();
     const hero = project(state.player);

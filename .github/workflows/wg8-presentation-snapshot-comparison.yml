@@ -1,0 +1,73 @@
+name: WG8 paired presentation snapshot reuse (branch only)
+on:
+  push:
+    branches: [test/wg8-presentation-snapshot-reuse]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: WG8 same-runner ${{ matrix.profile }} snapshot A/B
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: desktop
+            order: 'baseline reuse'
+          - profile: touch
+            order: 'reuse baseline'
+    defaults:
+      run:
+        working-directory: web
+    env:
+      VITE_ACT_I_WG8: '1'
+      ACT_I_WG8_BROWSER_OBSERVATION: '1'
+      ACT_I_WG8_BROWSER_SEED: '2246822507'
+      ACT_I_WG8_BROWSER_PROFILE: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm run check
+      - run: npx playwright install --only-shell chromium
+      - name: Compare exact renderer variants, same browser fixture and runner
+        run: |
+          set -o pipefail
+          git show e7610e17b3186a77f20c4ba1f3cdc070079fa94d:web/src/game/phaser/IsometricScene.ts > "$RUNNER_TEMP/wg8-baseline.ts"
+          cp src/game/phaser/IsometricScene.ts "$RUNNER_TEMP/wg8-reuse.ts"
+          failed=0
+          for variant in ${{ matrix.order }}; do
+            cp "$RUNNER_TEMP/wg8-$variant.ts" src/game/phaser/IsometricScene.ts
+            echo "WG8_RENDERER_VARIANT $variant $(git hash-object src/game/phaser/IsometricScene.ts)"
+            if npm run build 2>&1 | tee "wg8-$variant-build.log"; then
+              if npx playwright test tests/e2e/issue208-wg8-hud-performance.spec.ts --workers=1 --retries=0 --reporter=list 2>&1 | tee "wg8-$variant-observation.log"; then
+                echo "WG8_VARIANT_RESULT $variant success"
+              else
+                echo "WG8_VARIANT_RESULT $variant failure"
+                failed=1
+              fi
+            else
+              failed=1
+            fi
+            if [ -d test-results ]; then mv test-results "test-results-$variant"; fi
+          done
+          cp "$RUNNER_TEMP/wg8-reuse.ts" src/game/phaser/IsometricScene.ts
+          exit "$failed"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: wg8-snapshot-ab-${{ matrix.profile }}
+          path: |
+            web/wg8-*-build.log
+            web/wg8-*-observation.log
+            web/test-results-*/
+          if-no-files-found: warn
+          retention-days: 7
