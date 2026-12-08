@@ -1,0 +1,51 @@
+name: WG8 desktop canvas-resolution observation (branch only)
+on:
+  push:
+    branches: [test/wg8-device-resolution-observation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    name: Resolution / ${{ matrix.profile }} / ${{ matrix.seed }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: desktop
+            seed: '2246822507'
+          - profile: desktop
+            seed: '2226111526'
+    defaults:
+      run:
+        working-directory: web
+    env:
+      VITE_ACT_I_WG8: '1'
+      ACT_I_WG8_DEVICE_OBSERVATION: '1'
+      ACT_I_WG8_BROWSER_SEED: ${{ matrix.seed }}
+      ACT_I_WG8_BROWSER_PROFILE: ${{ matrix.profile }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm run build
+      - run: npx playwright install --only-shell chromium
+      - name: Record production canvas size, GPU backend and frame cadence
+        run: |
+          set -o pipefail
+          npx playwright test tests/e2e/wg8-device-resolution-observation.spec.ts --workers=1 --retries=0 --reporter=list 2>&1 | tee wg8-device-resolution.log
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: wg8-device-resolution-${{ matrix.profile }}-${{ matrix.seed }}
+          path: |
+            web/wg8-device-resolution.log
+            web/test-results/
+          if-no-files-found: warn
+          retention-days: 7
