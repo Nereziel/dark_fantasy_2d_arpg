@@ -1,5 +1,10 @@
-import { openCharacterCreation, enterWorld, openGuideFromMenu } from './character-menu';
+import { openCharacterCreation, openGuideFromMenu } from './character-menu';
 import { expect, test } from '@playwright/test';
+import { prepareRegionalWorld, enterRegionalWorld } from './wg8-mobile-acceptance';
+
+test.beforeEach(async({page})=>{
+  await prepareRegionalWorld(page);
+});
 
 /**
  * Browser-emulated landscape acceptance on the production build.
@@ -16,7 +21,7 @@ test.describe('Issue #125: landscape touch first-play accessibility', () => {
       await page.goto('./?view=iso');
       await page.locator('#menu-language').selectOption('cs');
       await openCharacterCreation(page);
-      await enterWorld(page);
+      await enterRegionalWorld(page);
 
       const guide = page.getByTestId('onboarding-guide');
       await expect(guide).toHaveCount(0);

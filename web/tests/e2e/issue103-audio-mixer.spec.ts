@@ -1,12 +1,17 @@
-import { openCharacterCreation, enterWorld } from './character-menu';
+import { openCharacterCreation } from './character-menu';
 import { expect, test } from '@playwright/test';
+import { prepareRegionalWorld, enterRegionalWorld } from './wg8-mobile-acceptance';
+
+test.beforeEach(async({page})=>{
+  await prepareRegionalWorld(page);
+});
 
 test('seven-bus audio settings persist safely and remain usable on mobile', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 740 });
   await page.goto('./?view=iso');
   await page.locator('#menu-language').selectOption('en');
   await openCharacterCreation(page);
-  await enterWorld(page);
+  await enterRegionalWorld(page);
   await page.locator('.game-hud [data-testid="system-menu"]').click();
   await page.getByTestId('open-visual-settings').click();
 
@@ -33,7 +38,7 @@ test('seven-bus audio settings persist safely and remain usable on mobile', asyn
   await page.reload();
   await page.locator('#menu-language').selectOption('en');
   await openCharacterCreation(page);
-  await enterWorld(page);
+  await enterRegionalWorld(page);
   await page.locator('.game-hud [data-testid="system-menu"]').click();
   await page.getByTestId('open-visual-settings').click();
 
