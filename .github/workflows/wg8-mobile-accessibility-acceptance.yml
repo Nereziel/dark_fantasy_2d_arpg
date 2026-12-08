@@ -1,12 +1,29 @@
-name: WG8 mobile accessibility and audio acceptance (branch only)
+name: WG8 mobile accessibility and audio acceptance
 on:
-  push:
-    branches: [test/wg8-mobile-accessibility-acceptance]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'web/src/**'
+      - 'web/package.json'
+      - 'web/package-lock.json'
+      - 'web/vite.config.*'
+      - 'web/playwright.config.ts'
+      - 'web/tests/e2e/character-menu.ts'
+      - 'web/tests/e2e/wg8-mobile-acceptance.ts'
+      - 'web/tests/e2e/issue120-mobile-accessibility.spec.ts'
+      - 'web/tests/e2e/issue125-landscape-touch.spec.ts'
+      - 'web/tests/e2e/issue103-audio-mixer.spec.ts'
+      - '.github/workflows/wg8-mobile-accessibility-acceptance.yml'
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: wg8-mobile-acceptance-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   acceptance:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false
     name: WG8 mobile acceptance / ${{ matrix.seed }}
     runs-on: ubuntu-24.04
     timeout-minutes: 18
@@ -19,6 +36,7 @@ jobs:
         working-directory: web
     env:
       VITE_ACT_I_WG8: '1'
+      ACT_I_WG8_MOBILE_ACCEPTANCE: '1'
       ACT_I_WG8_BROWSER_SEED: ${{ matrix.seed }}
     steps:
       - uses: actions/checkout@v7.0.1
