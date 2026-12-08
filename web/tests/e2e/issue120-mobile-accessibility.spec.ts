@@ -1,6 +1,11 @@
-import { openCharacterCreation, enterWorld } from './character-menu';
+import { openCharacterCreation } from './character-menu';
 // Issue #120 — touch HUD, geometry and modal focus regression. GPL-3.0-only.
 import { expect, test } from '@playwright/test';
+import { prepareRegionalWorld, enterRegionalWorld } from './wg8-mobile-acceptance';
+
+test.beforeEach(async({page})=>{
+  await prepareRegionalWorld(page);
+});
 
 test.describe('mobile touch HUD', () => {
   test.use({ hasTouch: true });
@@ -10,7 +15,7 @@ test.describe('mobile touch HUD', () => {
     await page.locator('#menu-language').selectOption('en');
     await openCharacterCreation(page);
     await page.getByRole('button', { name: /Paladin/ }).click();
-    await enterWorld(page);
+    await enterRegionalWorld(page);
 
     const dock = page.getByTestId('combat-dock');
     const skillButtons = dock.locator('.skill-button');
@@ -88,7 +93,7 @@ test.describe('mobile touch HUD', () => {
     await page.goto('./?view=iso');
     await page.locator('#menu-language').selectOption('cs');
     await openCharacterCreation(page);
-    await enterWorld(page);
+    await enterRegionalWorld(page);
 
     await page.locator('[data-quick-action="inventory"]').tap();
     const inventory = page.getByRole('dialog', { name: /Inventář/ });
