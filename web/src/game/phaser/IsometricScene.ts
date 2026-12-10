@@ -8,6 +8,8 @@ import { VILLAGE_QUESTS } from '../quests/villageQuests';
 import { presentedNpcQuest, questOfferMarker } from '../quests/npcQuestPresentation';
 import { itemDisplayName } from '../items/itemName';
 import { groundLootVisualKind, renderGroundLootTexture, type GroundLootKind } from './groundLootArt';
+import { heroHands, heroHandAtlasPrefix, type HeroHands } from './heroHandArt';
+import type { ClassId } from '../data/classes';
 import { layoutWorldLabels, getWorldHud, worldLabelVisible, npcWorldLabel, roleMarker, skillCueStyle } from '../ui/worldReadability';
 import { occluderDepthAt } from './isometricOcclusion';
 import type { GameBridge } from '../bridge/GameBridge';
@@ -101,6 +103,8 @@ export class IsometricScene extends Phaser.Scene {
   private lastCutawayHero: Point | undefined;
   private readonly actors = new Map<string, Phaser.GameObjects.Graphics>();
   private readonly sprites = new Map<string, Phaser.GameObjects.Sprite>();
+  private readonly heroAtlasKeys=new Set<string>();
+  private heroAtlasPrefix:string|undefined;
   private readonly enemyMotion = new Map<string, EnemyMotionMemory>();
   private actorEnvelope:IsometricRect|null=null;
   private readonly facingMemory = new Map<string, { point: Point; facing: IsometricFacing }>();
@@ -158,7 +162,10 @@ export class IsometricScene extends Phaser.Scene {
       this.worldLabels.clear();
       this.nextLabelUpdate = 0;
       this.actors.clear();
+      // Remove only scene-owned hero atlases, after their sprite releases them.
+      this.sprites.get('hero')?.destroy();
       this.sprites.clear();
+      this.retainHeroAtlases();
       this.enemyMotion.clear();
       this.actorEnvelope=null;
       this.bridge.setPopulationCamera(null);
@@ -194,6 +201,7 @@ export class IsometricScene extends Phaser.Scene {
         delete this.game.canvas.dataset.focusedWorldObject;
         delete this.game.canvas.dataset.enemyHover;
         delete this.game.canvas.dataset.lootLabels;
+        delete this.game.canvas.dataset.heroHandArt;
         this.game.canvas.style.cursor = 'default';
       }
     });
@@ -715,10 +723,21 @@ export class IsometricScene extends Phaser.Scene {
     return preset;
   }
 
-  private ensureAtlas(actor: PixelActor, view: DirectionalPixelView): string {
-    const key = directionalPixelAtlasKey(actor, view);
+  private retainHeroAtlases(prefix?:string):void {
+    if(prefix===this.heroAtlasPrefix&&prefix!==undefined)return;
+    for(const key of this.heroAtlasKeys){
+      if(prefix&&key.startsWith(prefix))continue;
+      if(this.textures.exists(key))this.textures.remove(key);
+      this.heroAtlasKeys.delete(key);
+    }
+    this.heroAtlasPrefix=prefix;
+  }
+
+  private ensureAtlas(actor: PixelActor, view: DirectionalPixelView, hands?:HeroHands): string {
+    const key = hands?heroHandAtlasPrefix(actor as ClassId,hands)+view:directionalPixelAtlasKey(actor, view);
+    if(hands)this.heroAtlasKeys.add(key);
     if (this.textures.exists(key)) return key;
-    const texture = this.textures.addCanvas(key, renderPixelAtlas(actor, view));
+    const texture = this.textures.addCanvas(key, renderPixelAtlas(actor, view,hands));
     if (!texture) throw new Error('Unable to register pixel atlas: ' + key);
     PIXEL_ANIMATIONS.forEach((animation, row) => {
       for (let frame = 0; frame < PIXEL_ANIMATION_FRAMES; frame++) {
@@ -731,12 +750,12 @@ export class IsometricScene extends Phaser.Scene {
   }
 
   private sprite(key: string, actor: PixelActor, point: Readonly<Point>,
-    pose: PixelAnimation, frame: number, aim?: Readonly<Point>, stableFacing?: IsometricFacing): void {
+    pose: PixelAnimation, frame: number, aim?: Readonly<Point>, stableFacing?: IsometricFacing, hands?:HeroHands): void {
     const memory = this.facingMemory.get(key);
     const facing = stableFacing ?? resolveActorFacing({ position: point, previous: memory?.point, last: memory?.facing, aim });
     this.facingMemory.set(key, { point: { x: point.x, y: point.y }, facing });
     const { view, flipX } = directionalPixelView(facing);
-    const texture = this.ensureAtlas(actor, view);
+    const texture = this.ensureAtlas(actor, view,hands);
     let sprite = this.sprites.get(key);
     if (!sprite) {
       sprite = this.add.sprite(0, 0, texture, pixelFrame(pose, frame)).setOrigin(0.5, 0.9);
@@ -746,6 +765,13 @@ export class IsometricScene extends Phaser.Scene {
     const p = project(point);
     sprite.setPosition(p.x, p.y).setDepth(isometricDepth(point) + 0.5)
       .setFlipX(flipX).setFrame(pixelFrame(pose, frame)).setVisible(true);
+    if(key==='hero'&&hands){
+      // At most the five native views of the current loadout. Switch the live
+      // sprite first so removing a previous family cannot invalidate its frame.
+      this.retainHeroAtlases(heroHandAtlasPrefix(actor as ClassId,hands));
+      if(this.game.canvas.dataset.heroHandArt!==sprite.texture.key)
+        this.game.canvas.dataset.heroHandArt=sprite.texture.key;
+    }
   }
 
   private combatArea(points: readonly Point[], color: number, alpha: number): void {
@@ -969,7 +995,7 @@ export class IsometricScene extends Phaser.Scene {
     const combatPose = pose === 'attack' || pose === 'cast' || pose === 'channel';
     const aim = combatPose ? activeFacingAim(state.player, action?.aim,
       action ? action.targetId : state.selectedTargetId, liveEnemy) : undefined;
-    this.sprite('hero', state.classId, state.player, pose, frame, aim);
+    this.sprite('hero', state.classId, state.player, pose, frame, aim,undefined,heroHands(state.equipment));
     const npcVisuals:Record<string,NpcVisualPreset>={};
     const propVisuals:Record<string,PropPreset>={};
     const cryptEventKeys=new Map((state.cryptInteractables??[]).map(p=>[p.id,p.eventKey]));
