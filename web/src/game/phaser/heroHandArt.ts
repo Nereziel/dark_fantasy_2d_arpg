@@ -79,13 +79,16 @@ export function paintHeldWeapon(kind:HeldWeapon,x:number,y:number,side:1|-1,pain
       p(OUTLINE,-3,-21,6,8);p(STEEL,-2,-21,4,7);
       p(EDGE,-2,-20,1,5);p(GOLD,-2,-14,4,2);
       return;
-    case 'BOW':
-      p(OUTLINE,-3,-17,3,4);p(OUTLINE,-6,-14,4,5);
-      p(OUTLINE,-8,-10,4,17);p(OUTLINE,-6,7,4,5);p(OUTLINE,-3,11,3,4);
-      p(WOOD,-3,-16,2,3);p(GOLD,-5,-13,2,4);p(WOOD,-7,-9,2,15);
-      p(GOLD,-5,7,2,4);p(WOOD,-3,11,2,3);p(EDGE,0,-15,1,29);
-      p(LEATHER,-8,-2,4,5);p(OUTLINE,-3,-1,7,2);p(STEEL,3,-2,3,3);
+    case 'BOW': {
+      // The wooden bow grip, rather than its string, sits at the hand.
+      const b=(color:string,dx:number,dy:number,w:number,h:number)=>p(color,dx+6,dy,w,h);
+      b(OUTLINE,-3,-17,3,4);b(OUTLINE,-6,-14,4,5);
+      b(OUTLINE,-8,-10,4,17);b(OUTLINE,-6,7,4,5);b(OUTLINE,-3,11,3,4);
+      b(WOOD,-3,-16,2,3);b(GOLD,-5,-13,2,4);b(WOOD,-7,-9,2,15);
+      b(GOLD,-5,7,2,4);b(WOOD,-3,11,2,3);b(EDGE,0,-15,1,29);
+      b(LEATHER,-8,-2,4,5);b(OUTLINE,-3,-1,7,2);b(STEEL,3,-2,3,3);
       return;
+    }
     case 'CROSSBOW':
       p(OUTLINE,-3,-11,6,21);p(WOOD,-2,-10,4,19);
       p(OUTLINE,-9,-8,18,5);p(WOOD,-8,-7,16,3);
