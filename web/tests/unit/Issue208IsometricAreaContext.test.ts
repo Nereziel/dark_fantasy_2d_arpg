@@ -11,6 +11,7 @@ import type { IsometricPick } from '../../src/game/phaser/isometricPicking';
 import type { GameBridge } from '../../src/game/bridge/GameBridge';
 import type { GameEvent, GameSnapshot, Point } from '../../src/game/core/types';
 import type { GroundLayout } from '../../src/game/phaser/isometricTerrain';
+import {rollItemForBase, SeededRng, type GroundItem} from '../../src/game/data/items';
 
 // Localized strings are incidental to the renderer depth contract; use a
 // readable identity translator instead of depending on browser i18n startup.
@@ -151,6 +152,7 @@ function setup(realNpc = false, realOverlays = false) {
   let exteriorWorld = makeExterior(state.worldSeed, 6600, 4200);
   let interiorWorld: ReturnType<typeof makeInterior> | null = null;
   let eventListener: ((event: GameEvent) => void) | undefined;
+  let visibleDrops:GroundItem[]=[];
   const bridge = {
     presentationSnapshot: () => state,
     wildernessPresentation: () => exteriorWorld,
@@ -160,7 +162,7 @@ function setup(realNpc = false, realOverlays = false) {
       eventListener = listener; return () => { eventListener = undefined; };
     },
     tick: vi.fn(), finitePopulationEnabled: false,
-    setPopulationCamera: vi.fn(), visibleGroundLoot: () => []
+    setPopulationCamera: vi.fn(), visibleGroundLoot: () => visibleDrops
   } as unknown as GameBridge;
   const scene = new IsometricScene(bridge);
   // Art-only frame work is irrelevant to spatial lifecycle assertions.
@@ -198,7 +200,8 @@ function setup(realNpc = false, realOverlays = false) {
     exteriorWorld = makeExterior(state.worldSeed, 8580, 5460);
     scene.update(1, 16);
   }
-  return { scene, camera, pick, transition, frame, emit, replaceExterior };
+  const setVisibleDrops=(drops:GroundItem[])=>{visibleDrops=drops;};
+  return { scene, camera, pick, transition, frame, emit, replaceExterior, setVisibleDrops };
 }
 afterEach(() => vi.unstubAllGlobals());
 
@@ -483,5 +486,52 @@ describe('#208 WG1d2n read-only renderer input geometry', () => {
     expect(dataset.areaBounds).toBeUndefined();
     expect(dataset.renderer).toBeUndefined();
     expect(dataset.cameraViewOrigin).toBeUndefined();
+  });
+});
+
+describe('#399 ground loot sprite lifecycle',()=>{
+  it('renders only visible loot, shares family textures, retains exact foot/depth and removes filtered or collected drops',()=>{
+    const {scene,frame,pick,setVisibleDrops,transition}=setup();
+    const makeDrop=(id:string,templateId:string,x:number,y:number):GroundItem=>({
+      id,x,y,item:rollItemForBase(templateId,'item-'+id,100,'COMMON',new SeededRng(7))!
+    });
+    const first=makeDrop('drop-a','broadsword',900,500);
+    const second=makeDrop('drop-b','broadsword',1000,500);
+    const small=makeDrop('drop-c','signet',1100,500);
+    const armor=makeDrop('drop-d','hauberk',1200,500);
+    const creation=vi.mocked(scene.add.sprite);
+    const textures=vi.mocked(scene.textures.addCanvas);
+    setVisibleDrops([first,second,small,armor]);
+    frame({x:900,y:450});
+    expect(creation).toHaveBeenCalledTimes(4);
+    expect(textures).toHaveBeenCalledTimes(3);
+    const sprites=creation.mock.results.map(result=>result.value);
+    for(const [index,drop] of [first,second,small,armor].entries()){
+      const sprite=sprites[index]!;
+      const p=projectIsometric(drop,0,origin);
+      expect([sprite.x,sprite.y,sprite.depth,sprite.originX,sprite.originY])
+        .toEqual([p.x,p.y,isometricDepth(drop)+.5,.5,.5]);
+      expect(sprite.texture.key).toBe('ar-ground-loot-'+['sword','sword','pouch','armor'][index]);
+      expect(pick(drop).context).toEqual({kind:'LOOT',id:drop.id});
+    }
+    frame({x:950,y:450});
+    expect(creation).toHaveBeenCalledTimes(4);
+    expect(textures).toHaveBeenCalledTimes(3);
+    setVisibleDrops([second,small]);
+    frame({x:950,y:450});
+    expect(sprites[0]!.destroy).toHaveBeenCalledTimes(1);
+    expect(sprites[3]!.destroy).toHaveBeenCalledTimes(1);
+    expect(sprites[1]!.destroy).not.toHaveBeenCalled();
+    expect(pick(first).context.kind).toBe('GROUND');
+    expect(pick(second).context).toEqual({kind:'LOOT',id:second.id});
+    setVisibleDrops([]);
+    transition('crypt');
+    expect(sprites[1]!.destroy).toHaveBeenCalledTimes(1);
+    expect(sprites[2]!.destroy).toHaveBeenCalledTimes(1);
+    setVisibleDrops([first]);
+    transition('wilderness');
+    expect(creation).toHaveBeenCalledTimes(5);
+    expect(textures).toHaveBeenCalledTimes(3);
+    expect(pick(first).context).toEqual({kind:'LOOT',id:first.id});
   });
 });
