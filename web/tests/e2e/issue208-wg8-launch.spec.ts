@@ -1,7 +1,7 @@
 // MIT — normal menu, production renderer and character persistence on WG8.
 import { expect, test } from '@playwright/test';
 import { continueGame, enterWorld, openCharacterCreation, saveFromMenu } from './character-menu';
-import { isoGroundPoint } from './iso-input';
+import { campMovementTarget, heroPoint, isoGroundPoint } from './iso-input';
 
 test('WG8 starts from the character menu and completes and saves the starter hunt', async ({ page }) => {
   test.skip(process.env.VITE_ACT_I_WG8 !== '1', 'Requires an opt-in WG8 build');
@@ -73,3 +73,85 @@ test('WG8 starts from the character menu and completes and saves the starter hun
   await expect(vesna.getByRole('button', { name: 'Accept quest' })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+
+// V2: normal shop/inventory/save flow on the released regional build. No
+// injected gear, renderer commands or snapshots. The diagnostic names the
+// actual sprite texture; screenshots accompany the state checks for review.
+for(const fixture of [
+  {name:'Tempered Broadsword',slot:'MAIN_HAND',families:'SWORD-empty'},
+  {name:'Iron Round Shield',slot:'OFF_HAND',families:'empty-SHIELD'}
+] as const){
+  test('WG8 equipped hero appearance: '+fixture.name,async({page},testInfo)=>{
+    test.skip(process.env.VITE_ACT_I_WG8!=='1','Requires actual WG8 build');
+    test.setTimeout(180000);
+    const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+    await page.setViewportSize({width:1280,height:800});
+    await page.addInitScript(()=>{
+      const random=crypto.getRandomValues.bind(crypto);
+      crypto.getRandomValues=(buffer=>{
+        if(buffer instanceof Uint32Array&&buffer.length===1){buffer[0]=2246822507;return buffer;}
+        return random(buffer);
+      }) as typeof crypto.getRandomValues;
+    });
+    await page.goto('./');
+    await page.locator('#menu-language').selectOption('en');
+    await openCharacterCreation(page,'Equipment appearance');
+    await page.getByRole('button',{name:/Paladin/}).click();
+    await page.getByRole('button',{name:'Enter the world',exact:true}).click({timeout:30000});
+    const canvas=page.locator('canvas[data-renderer="isometric-preview"]');
+    await expect(canvas).toHaveAttribute('data-area-bounds','8580,5460',{timeout:30000});
+    await expect(page.locator('.game-screen')).toHaveAttribute('data-world-seed','2246822507');
+    const empty=/^ar-hero-PALADIN-empty-empty-(s|se|e|ne|n)$/;
+    const equipped=new RegExp('^ar-hero-PALADIN-'+fixture.families+'-(s|se|e|ne|n)$');
+    const capture=async(stage:string)=>testInfo.attach(stage,{body:await canvas.screenshot(),contentType:'image/png'});
+    await expect(canvas).toHaveAttribute('data-hero-hand-art',empty);
+    await capture('unarmed');
+
+    await page.getByRole('button',{name:'Browse wares'}).click();
+    const merchant=page.getByRole('dialog',{name:'Merchant Bram'});
+    await merchant.getByRole('button',{name:'Buy '+fixture.name,exact:true}).click();
+    await merchant.getByRole('button',{name:'Leave',exact:true}).click();
+    const openInventory=async()=>{
+      await page.getByRole('button',{name:'Inventory (I)',exact:true}).click();
+      const inventory=page.getByRole('dialog',{name:'Inventory & Equipment'});
+      await expect(inventory).toBeVisible();
+      return inventory;
+    };
+    const modal=await openInventory();
+    const bag=modal.locator('.bag-slot.occupied').first();
+    const id=await bag.getAttribute('data-item-id');
+    expect(id).toBeTruthy();
+    const gear=modal.locator('[data-equipment-slot="'+fixture.slot+'"]');
+    await bag.dragTo(gear);
+    await expect(gear).toHaveAttribute('data-item-id',id!);
+    await modal.getByRole('button',{name:'Close',exact:true}).click();
+    await expect(canvas).toHaveAttribute('data-hero-hand-art',equipped);
+    await capture('equipped');
+
+    const before=await heroPoint(page);
+    const target=await campMovementTarget(page,canvas);
+    await page.mouse.click(target.x,target.y);
+    await expect.poll(async()=>{
+      const next=await heroPoint(page);
+      return Math.hypot(next.x-before.x,next.y-before.y);
+    },{timeout:10000}).toBeGreaterThan(20);
+    await expect(canvas).toHaveAttribute('data-hero-hand-art',equipped);
+    await capture('after-movement');
+    await saveFromMenu(page);
+    await page.reload();
+    await continueGame(page);
+    await expect(canvas).toHaveAttribute('data-area-bounds','8580,5460');
+    await expect(canvas).toHaveAttribute('data-hero-hand-art',equipped);
+    const restored=await openInventory();
+    const restoredGear=restored.locator('[data-equipment-slot="'+fixture.slot+'"]');
+    await expect(restoredGear).toHaveAttribute('data-item-id',id!);
+    await restoredGear.dragTo(restored.locator('[data-bag-index="17"]'));
+    await expect(restoredGear).not.toHaveClass(/has-item/);
+    await expect(restored.locator('[data-bag-index="17"]')).toHaveAttribute('data-item-id',id!);
+    await restored.getByRole('button',{name:'Close',exact:true}).click();
+    await expect(canvas).toHaveAttribute('data-hero-hand-art',empty);
+    await capture('unequipped');
+    expect(errors).toEqual([]);
+  });
+}
