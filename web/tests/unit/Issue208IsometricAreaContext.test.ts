@@ -11,7 +11,7 @@ import type { IsometricPick } from '../../src/game/phaser/isometricPicking';
 import type { GameBridge } from '../../src/game/bridge/GameBridge';
 import type { GameEvent, GameSnapshot, Point } from '../../src/game/core/types';
 import type { GroundLayout } from '../../src/game/phaser/isometricTerrain';
-import {rollItemForBase, SeededRng, type GroundItem} from '../../src/game/data/items';
+import {createEquipment,rollItemForBase, SeededRng, type GroundItem,type Equipment} from '../../src/game/data/items';
 
 // Localized strings are incidental to the renderer depth contract; use a
 // readable identity translator instead of depending on browser i18n startup.
@@ -56,13 +56,15 @@ vi.mock('phaser', () => {
   }
   class Sprite {
     originX = 0; originY = 0; depth = 0; visible = true;
-    texture: { key: string };
-    constructor(public x: number, public y: number, key: string) { this.texture = { key }; }
+    texture: { key: string;setFilter:ReturnType<typeof vi.fn> };
+    constructor(public x: number, public y: number, key: string) { this.texture = { key,setFilter:vi.fn() }; }
     setOrigin = vi.fn((x: number, y: number) => { this.originX = x; this.originY = y; return this; });
     setPosition = vi.fn((x: number, y: number) => { this.x = x; this.y = y; return this; });
     setDepth = vi.fn((depth: number) => { this.depth = depth; return this; });
     setVisible = vi.fn((visible: boolean) => { this.visible = visible; return this; });
-    setTexture = vi.fn((key: string) => { this.texture = { key }; return this; });
+    setTexture = vi.fn((key: string) => { this.texture = { key,setFilter:vi.fn() }; return this; });
+    setFlipX=vi.fn().mockReturnThis();
+    setFrame=vi.fn().mockReturnThis();
     destroy = vi.fn();
   }
   class Label extends Sprite {
@@ -79,8 +81,9 @@ vi.mock('phaser', () => {
       exists: (key: string) => this.textureKeys.has(key),
       addCanvas: vi.fn((key: string, _canvas: HTMLCanvasElement) => {
         this.textureKeys.add(key);
-        return { key, setFilter: vi.fn() };
-      })
+        return { key, setFilter: vi.fn(),add:vi.fn() };
+      }),
+      remove:vi.fn((key:string)=>{this.textureKeys.delete(key);})
     };
     add = { graphics, sprite: vi.fn((x: number, y: number, key: string) => new Sprite(x, y, key)),
       text: vi.fn((x: number, y: number, text: string, style: { color?: string; fontSize?: string }) =>
@@ -131,14 +134,14 @@ function makeExterior(seed: number, width: number, height: number) {
   };
 }
 
-function setup(realNpc = false, realOverlays = false) {
+function setup(realNpc = false, realOverlays = false, realHero=false) {
   ground.rebuild.mockClear();
   ground.sync.mockClear();
   vi.stubGlobal('document', {
     querySelector: () => null,
     createElement: () => ({
       width: 0, height: 0,
-      getContext: () => ({ fillStyle: '', imageSmoothingEnabled: false, fillRect: vi.fn() })
+      getContext: () => ({ fillStyle: '', imageSmoothingEnabled: false, fillRect: vi.fn(),save:vi.fn(),restore:vi.fn(),translate:vi.fn() })
     })
   });
   if (realOverlays) vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
@@ -168,7 +171,7 @@ function setup(realNpc = false, realOverlays = false) {
   // Art-only frame work is irrelevant to spatial lifecycle assertions.
   // Keep rebuild, target collection, cutaway, ground sync and pick real.
   Object.assign(scene, {
-    sprite: vi.fn(), ...(realNpc ? {} : { renderNpc: vi.fn(() => ({})) }), renderProp: vi.fn(),
+    ...(realHero?{}:{sprite:vi.fn()}), ...(realNpc ? {} : { renderNpc: vi.fn(() => ({})) }), renderProp: vi.fn(),
     entity: vi.fn(), renderCombat: vi.fn(),
     ...(realOverlays ? {} : { updateWorldLabels: vi.fn() })
   });
@@ -201,7 +204,8 @@ function setup(realNpc = false, realOverlays = false) {
     scene.update(1, 16);
   }
   const setVisibleDrops=(drops:GroundItem[])=>{visibleDrops=drops;};
-  return { scene, camera, pick, transition, frame, emit, replaceExterior, setVisibleDrops };
+  const setEquipment=(equipment:Equipment)=>{state={...state,equipment};};
+  return { scene, camera, pick, transition, frame, emit, replaceExterior, setVisibleDrops,setEquipment };
 }
 afterEach(() => vi.unstubAllGlobals());
 
@@ -533,5 +537,56 @@ describe('#399 ground loot sprite lifecycle',()=>{
     expect(creation).toHaveBeenCalledTimes(5);
     expect(textures).toHaveBeenCalledTimes(3);
     expect(pick(first).context).toEqual({kind:'LOOT',id:first.id});
+  });
+});
+
+describe('#399 V2 hero hand atlas residency',()=>{
+  it('updates the live hero texture on equipment changes and releases old family atlases',()=>{
+    const {scene,frame,setEquipment,transition}=setup(false,false,true);
+    const gear=createEquipment();
+    setEquipment(gear);
+    const p={x:900,y:500};
+    frame(p);
+    const creation=vi.mocked(scene.add.sprite);
+    const textures=vi.mocked(scene.textures.addCanvas);
+    expect(creation).toHaveBeenCalledTimes(1);
+    const hero=creation.mock.results[0]!.value;
+    const initial=hero.texture.key;
+    expect(initial).toBe('ar-hero-PALADIN-empty-empty-s');
+    expect(scene.textures.exists(initial)).toBe(true);
+    gear.MAIN_HAND=rollItemForBase('broadsword','a',100,'COMMON',new SeededRng(7))!;
+    setEquipment(gear);frame(p);
+    const sword=hero.texture.key;
+    expect(sword).toBe('ar-hero-PALADIN-SWORD-empty-s');
+    expect(scene.textures.exists(initial)).toBe(false);
+    expect(scene.textures.exists(sword)).toBe(true);
+    expect(creation).toHaveBeenCalledTimes(1);
+    expect(textures).toHaveBeenCalledTimes(2);
+    gear.MAIN_HAND={...gear.MAIN_HAND,id:'b',upgrades:1};
+    setEquipment(gear);frame(p);
+    expect(hero.texture.key).toBe(sword);
+    expect(textures).toHaveBeenCalledTimes(2);
+    frame({x:910,y:490});
+    const east=hero.texture.key;
+    expect(east).toBe('ar-hero-PALADIN-SWORD-empty-e');
+    expect(scene.textures.exists(sword)).toBe(true);
+    gear.OFF_HAND=rollItemForBase('shield','c',100,'COMMON',new SeededRng(9))!;
+    setEquipment(gear);frame({x:910,y:490});
+    expect(hero.texture.key).toBe('ar-hero-PALADIN-SWORD-SHIELD-e');
+    expect(scene.textures.exists(sword)).toBe(false);
+    expect(scene.textures.exists(east)).toBe(false);
+    expect(scene.game.canvas.dataset.heroHandArt).toBe(hero.texture.key);
+    expect([hero.originX,hero.originY,hero.depth]).toEqual([.5,.9,1400.5]);
+    const equipped=hero.texture.key;
+    transition('crypt');
+    expect(hero.destroy).toHaveBeenCalledTimes(1);
+    const current=creation.mock.results.at(-1)!.value;
+    expect(current.texture.key).toMatch(/^ar-hero-PALADIN-SWORD-SHIELD-/);
+    expect(scene.textures.exists(equipped)).toBe(true);
+    const shutdown=vi.mocked(scene.events.once).mock.calls.find(([event])=>event==='shutdown');
+    shutdown![1]();
+    expect(scene.game.canvas.dataset.heroHandArt).toBeUndefined();
+    expect(scene.textures.exists(equipped)).toBe(false);
+    expect(scene.textures.exists(current.texture.key)).toBe(false);
   });
 });
