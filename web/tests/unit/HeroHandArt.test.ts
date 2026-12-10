@@ -2,6 +2,7 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {createEquipment, rollItemForBase, SeededRng, type Item} from '../../src/game/data/items';
 import {ITEM_BASES, WEAPON_TYPES, type WeaponType} from '../../src/game/items/itemCatalog';
+import {createStarterEquipment} from '../../src/game/creation/characterCreation';
 import {heroHands, heroHandAtlasPrefix, paintHeldWeapon, type HeroHands} from '../../src/game/phaser/heroHandArt';
 import {renderPixelAtlas, PIXEL_ANIMATIONS, PIXEL_FRAME_WIDTH as W, PIXEL_FRAME_HEIGHT as H, PIXEL_ANIMATION_FRAMES as N, type PixelActor} from '../../src/game/phaser/pixelSpriteAtlas';
 import type {DirectionalPixelView} from '../../src/game/phaser/isometricActorFacing';
@@ -45,6 +46,19 @@ describe('#399 V2 equipment hand appearance',()=>{
     gear.MAIN_HAND={...item('broadsword'),templateId:'__proto__'};
     gear.OFF_HAND=item('signet');
     expect(heroHands(gear)).toEqual(empty);
+  });
+
+  it('projects the real menu-created starter loadouts of all six classes',()=>{
+    for(const [actor,main,off] of [
+      ['WARRIOR','SWORD','empty'],['PALADIN','MACE','SHIELD'],
+      ['MAGE','WAND','empty'],['ROGUE','DAGGER','empty'],
+      ['NECROMANCER','WAND','empty'],['WARLOCK','WAND','empty']
+    ] as const){
+      const equipment=createStarterEquipment(actor);
+      expect(heroHands(equipment),actor).toEqual({main,off});
+      const atlas=capture(actor,'s',heroHands(equipment));
+      expect(atlas[0],actor).not.toEqual(capture(actor,'s',empty)[0]);
+    }
   });
 
   it('keys atlas only by class and hand families, never item instance, rarity or upgrades',()=>{
