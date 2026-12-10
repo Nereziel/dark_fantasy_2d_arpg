@@ -7,6 +7,7 @@ import { ACT_I_QUEST_CATALOG } from '../quests/actIQuestChain';
 import { VILLAGE_QUESTS } from '../quests/villageQuests';
 import { presentedNpcQuest, questOfferMarker } from '../quests/npcQuestPresentation';
 import { itemDisplayName } from '../items/itemName';
+import { groundLootVisualKind, renderGroundLootTexture, type GroundLootKind } from './groundLootArt';
 import { layoutWorldLabels, getWorldHud, worldLabelVisible, npcWorldLabel, roleMarker, skillCueStyle } from '../ui/worldReadability';
 import { occluderDepthAt } from './isometricOcclusion';
 import type { GameBridge } from '../bridge/GameBridge';
@@ -384,11 +385,11 @@ export class IsometricScene extends Phaser.Scene {
     });
   }
 
-  private targets(state: GameSnapshot): IsometricTarget[] {
+  private targets(state: GameSnapshot): (IsometricTarget & {lootVisual?:GroundLootKind})[] {
     const ground = { bodyHeight: 0, bodyHalfWidth: 0 };
     const body=(id:string,eventKey?:string)=>{const preset=propPreset(id,eventKey);return preset?propBody(preset):ground;};
     const actor = { bodyHeight: 42, bodyHalfWidth: 18 };
-    const targets: IsometricTarget[] = [
+    const targets: (IsometricTarget & {lootVisual?:GroundLootKind})[] = [
       ...dungeonPortalTargets(state,this.dungeonEntrances,
         state.zone==='crypt'?this.bridge.dungeonExitPosition():undefined).map(p=>({...p,bodyHeight:58,bodyHalfWidth:26})),
       ...(state.storyEvidence?[{kind:'INTERACTABLE' as const,id:'story-evidence',
@@ -400,7 +401,8 @@ export class IsometricScene extends Phaser.Scene {
       ...state.interactables.map(p => ({ kind: 'INTERACTABLE' as const,
         id: p.id, position: p.position, hitRadius: p.hitRadius, ...body(p.id) })),
       ...this.bridge.visibleGroundLoot(state).map(p => ({ kind: 'LOOT' as const,
-        id: p.id, position: { x: p.x, y: p.y }, hitRadius: 30, ...ground })),
+        id: p.id, position: { x: p.x, y: p.y }, hitRadius: 30, ...ground,
+        lootVisual: groundLootVisualKind(p.item.templateId) })),
       ...state.enemies.map(({ actor: e }) => ({ kind: 'ENEMY' as const, id: e.id,
         position: { x: e.x, y: e.y }, hitRadius: e.type === 'crypt_lord' ? 58 : 43,
         alive: e.alive, bodyHeight: 50, bodyHalfWidth: 24 }))
@@ -664,6 +666,20 @@ export class IsometricScene extends Phaser.Scene {
       this.polygon(g, [{ x: -12, y: 0 }, { x: 0, y: -9 },
         { x: 12, y: 0 }, { x: 0, y: 9 }], color);
     }
+  }
+
+  private renderGroundLoot(key:string,point:Readonly<Point>,kind:GroundLootKind):void {
+    const texture='ar-ground-loot-'+kind;
+    if(!this.textures.exists(texture)){
+      const registered=this.textures.addCanvas(texture,renderGroundLootTexture(kind));
+      if(!registered)throw Error('Unable to register ground loot texture: '+texture);
+      registered.setFilter(Phaser.Textures.FilterMode.NEAREST);
+    }
+    let sprite=this.sprites.get(key);
+    if(!sprite){sprite=this.add.sprite(0,0,texture).setOrigin(.5,.5);this.sprites.set(key,sprite);}
+    else if(sprite.texture.key!==texture)sprite.setTexture(texture);
+    const p=project(point);
+    sprite.setPosition(p.x,p.y).setDepth(isometricDepth(point)+.5).setVisible(true);
   }
 
   private renderProp(key:string,point:Readonly<Point>,preset:PropPreset,interactive:boolean):void {
@@ -979,13 +995,15 @@ export class IsometricScene extends Phaser.Scene {
         const frame = combat?.frame ??
           Math.floor(this.time.now / (pose === 'run' ? 110 : 170)) % PIXEL_ANIMATION_FRAMES;
         this.sprite(key, unit.actor.type, t.position, pose, frame, undefined, motion.facing);
+      } else if (t.kind === 'LOOT') {
+        this.renderGroundLoot(key,t.position,t.lootVisual??'pouch');
       } else if (t.kind === 'NPC') {
         npcVisuals[t.id]=this.renderNpc(t.id,t.position);
       } else {
         const preset=t.kind==='INTERACTABLE'?propPreset(t.id,cryptEventKeys.get(t.id)):null;
         if(preset){this.renderProp(key,t.position,preset,true);propVisuals[t.id]=preset;continue;}
         const color = t.id==='story-evidence'?0xe9bf70:t.id==='dungeon-portal:mine'?0xd8af75:t.id==='dungeon-portal:cave'?0x83c3a0
-          : t.kind === 'LOOT' ? 0xe2bf67 : 0x8d83bd;
+          : 0x8d83bd;
         this.entity(key, t.position, color, t.bodyHeight > 0);
       }
     }
