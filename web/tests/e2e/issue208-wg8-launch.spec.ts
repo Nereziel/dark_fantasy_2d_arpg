@@ -105,6 +105,40 @@ for(const fixture of [
     const empty=/^ar-hero-PALADIN-empty-empty-(s|se|e|ne|n)$/;
     const equipped=new RegExp('^ar-hero-PALADIN-'+fixture.families+'-(s|se|e|ne|n)$');
     const capture=async(stage:string)=>testInfo.attach(stage,{body:await canvas.screenshot(),contentType:'image/png'});
+    const starter=/^ar-hero-PALADIN-MACE-SHIELD-(s|se|e|ne|n)$/;
+    const shieldOnly=/^ar-hero-PALADIN-empty-SHIELD-(s|se|e|ne|n)$/;
+    const openInventory=async()=>{
+      await page.getByRole('button',{name:'Inventory (I)',exact:true}).click();
+      const inventory=page.getByRole('dialog',{name:'Inventory & Equipment'});
+      await expect(inventory).toBeVisible();
+      return inventory;
+    };
+    // A real menu-created Paladin has canonical starter gear; the lower-level
+    // simulation reset's empty inventory is not the character creation path.
+    // Prove the initial texture, then remove both starter items through UI.
+    await expect(canvas).toHaveAttribute('data-hero-hand-art',starter);
+    await capture('starter-mace-and-shield');
+    const initial=await openInventory();
+    const starterMain=initial.locator('[data-equipment-slot="MAIN_HAND"]');
+    const stashMain=initial.locator('[data-bag-index="20"]');
+    await expect(starterMain).toHaveAttribute('data-item-id','starter-paladin-main_hand');
+    await expect(stashMain).not.toHaveClass(/occupied/);
+    await starterMain.dragTo(stashMain);
+    await expect(starterMain).not.toHaveClass(/has-item/);
+    await expect(stashMain).toHaveAttribute('data-item-id','starter-paladin-main_hand');
+    await initial.getByRole('button',{name:'Close',exact:true}).click();
+    await expect(canvas).toHaveAttribute('data-hero-hand-art',shieldOnly);
+    await capture('starter-shield-only');
+
+    const second=await openInventory();
+    const starterOff=second.locator('[data-equipment-slot="OFF_HAND"]');
+    const stashOff=second.locator('[data-bag-index="21"]');
+    await expect(starterOff).toHaveAttribute('data-item-id','starter-paladin-off_hand');
+    await expect(stashOff).not.toHaveClass(/occupied/);
+    await starterOff.dragTo(stashOff);
+    await expect(starterOff).not.toHaveClass(/has-item/);
+    await expect(stashOff).toHaveAttribute('data-item-id','starter-paladin-off_hand');
+    await second.getByRole('button',{name:'Close',exact:true}).click();
     await expect(canvas).toHaveAttribute('data-hero-hand-art',empty);
     await capture('unarmed');
 
@@ -112,16 +146,12 @@ for(const fixture of [
     const merchant=page.getByRole('dialog',{name:'Merchant Bram'});
     await merchant.getByRole('button',{name:'Buy '+fixture.name,exact:true}).click();
     await merchant.getByRole('button',{name:'Leave',exact:true}).click();
-    const openInventory=async()=>{
-      await page.getByRole('button',{name:'Inventory (I)',exact:true}).click();
-      const inventory=page.getByRole('dialog',{name:'Inventory & Equipment'});
-      await expect(inventory).toBeVisible();
-      return inventory;
-    };
     const modal=await openInventory();
-    const bag=modal.locator('.bag-slot.occupied').first();
+    const bag=modal.locator('[data-bag-index="0"]');
+    await expect(bag).toHaveClass(/occupied/);
     const id=await bag.getAttribute('data-item-id');
     expect(id).toBeTruthy();
+    expect(id).not.toMatch(/^starter-/);
     const gear=modal.locator('[data-equipment-slot="'+fixture.slot+'"]');
     await bag.dragTo(gear);
     await expect(gear).toHaveAttribute('data-item-id',id!);
@@ -146,6 +176,8 @@ for(const fixture of [
     const restored=await openInventory();
     const restoredGear=restored.locator('[data-equipment-slot="'+fixture.slot+'"]');
     await expect(restoredGear).toHaveAttribute('data-item-id',id!);
+    await expect(restored.locator('[data-bag-index="20"]')).toHaveAttribute('data-item-id','starter-paladin-main_hand');
+    await expect(restored.locator('[data-bag-index="21"]')).toHaveAttribute('data-item-id','starter-paladin-off_hand');
     await restoredGear.dragTo(restored.locator('[data-bag-index="17"]'));
     await expect(restoredGear).not.toHaveClass(/has-item/);
     await expect(restored.locator('[data-bag-index="17"]')).toHaveAttribute('data-item-id',id!);
