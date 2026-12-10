@@ -4,13 +4,16 @@
  * classes and 16 enemy sprites share the same pixel scale but have distinct
  * silhouettes, armor, weapons, colors and locomotion. No external assets.
  *
- * All drawing runs once at Phaser scene creation, never on a simulation tick.
+ * Art is baked lazily into cached atlases; equipped hero art is rebuilt only
+ * when a new native view or hand-family combination is needed.
  * Gameplay and collision remain owned by GameSimulation.
  */
 import type { CombatTimelineState } from '../animation/combatTimeline';
 import type { ClassId } from '../data/classes';
 import type { EnemyType } from '../enemies/enemies';
-import { pixelClassCombatMarks } from './classCombatGlyphs';
+import { HERO_GLYPH_CLASSES, pixelClassCombatMarks } from './classCombatGlyphs';
+import { WEAPON_TYPES } from '../items/itemCatalog';
+import { paintHeldWeapon, type HeroHands } from './heroHandArt';
 import type { DirectionalPixelView } from './isometricActorFacing';
 
 export const PIXEL_ANIMATIONS = [
@@ -101,7 +104,7 @@ function paintCellRect(ctx: CanvasRenderingContext2D, color: string,
 
 /** One 48×56 pixel-art frame, rooted at feet for collision/health-bar alignment. */
 function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: PixelActorLook,
-  animation: PixelAnimation, frame: number, view: DirectionalPixelView): void {
+  animation: PixelAnimation, frame: number, view: DirectionalPixelView, hands?:HeroHands): void {
   const run = animation === 'run' || animation === 'dodge';
   const stride = animation === 'walk' || run ? [-3,1,4,-1][frame]! : 0;
   const bob = animation === 'idle' || animation === 'channel' ? [0,-1,0,1][frame]!
@@ -241,10 +244,47 @@ function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: Pixe
   } else if (view === 'ne') {
     rect(ctx,look.skin,x+7,16+y,3,5);
   }
-  rect(ctx,look.shadow,x-16,26+y,6,15);
-  rect(ctx,look.body,x-16,25+y,5,13);
   const armLift = animation==='attack' ? [-11,-4,5,0][frame]!
     : casting ? [-5,-13,-9,-3][frame]! : 0;
+  if(hands){
+    // Native back views exchange the visible hands; west variants mirror
+    // this same complete frame in Phaser. Equipment follows the planted
+    // frame's own arm lift, shift, bob and collapse rather than a second
+    // independently animated scene sprite.
+    const mainSide:1|-1=view==='n'||view==='ne'?-1:1;
+    const offSide:1|-1=mainSide===1?-1:1;
+    const twoHanded=hands.main!=='empty'&&WEAPON_TYPES[hands.main].twoHanded&&hands.off==='empty';
+    const arm=(side:1|-1,lift:number)=>{
+      rect(ctx,look.shadow,x+(side===1?10:-16),26+lift+y,6,15);
+      rect(ctx,look.body,x+(side===1?11:-16),25+lift+y,5,12);
+    };
+    const offLift=twoHanded?armLift:animation==='block'?-5:0;
+    arm(offSide,offLift);
+    arm(mainSide,armLift);
+    const mainX=x+mainSide*(twoHanded?7:11),mainY=36+armLift+y;
+    const offX=x+offSide*11,offY=36+offLift+y;
+    const draw=(kind:HeroHands['main'],gx:number,gy:number,side:1|-1)=>
+      paintHeldWeapon(kind,gx,gy,side,(color,rx,ry,w,h)=>rect(ctx,color,rx,ry,w,h));
+    if(twoHanded){
+      // A short supporting forearm shares the main grip. No synthetic offhand.
+      const supportX=x+mainSide*4;
+      rect(ctx,look.shadow,Math.min(offX,supportX),mainY+3,Math.abs(supportX-offX)+2,4);
+      rect(ctx,look.body,Math.min(offX,supportX),mainY+3,Math.abs(supportX-offX)+1,2);
+    }
+    draw(hands.off,offX,offY,offSide);
+    draw(hands.main,mainX,mainY,mainSide);
+    if(twoHanded)rect(ctx,look.skin,x+mainSide*4-2,mainY+3,4,3);
+    else if(hands.off!=='SHIELD'&&hands.off!=='SPELLBOOK')rect(ctx,look.skin,offX-2,offY,4,3);
+    if(hands.main!=='SHIELD'&&hands.main!=='SPELLBOOK')rect(ctx,look.skin,mainX-2,mainY,4,3);
+    // Keep a small class-coloured contact cue without painting the old
+    // class-specific weapon or an imaginary shield over the actual item.
+    if(animation==='attack'&&(frame===1||frame===2)){
+      rect(ctx,look.accent,mainX+mainSide*4,mainY-7,2,2);
+      if(frame===2)rect(ctx,look.highlight,mainX+mainSide*6,mainY-10,2,2);
+    }
+  } else {
+  rect(ctx,look.shadow,x-16,26+y,6,15);
+  rect(ctx,look.body,x-16,25+y,5,13);
   rect(ctx,look.shadow,x+10,26+armLift+y,6,15);
   rect(ctx,look.body,x+11,25+armLift+y,5,12);
   if(look.shape === 'archer') {
@@ -270,22 +310,25 @@ function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: Pixe
     rect(ctx,METAL,weaponX+3,12+armLift+y,5,14);
     rect(ctx,look.accent,weaponX,24+armLift+y,10,4);
   }
+  }
   if(look.shape==='bandit') rect(ctx,look.accent,x-4,12+y,9,4);
   if(hit) rect(ctx,'#e4a897',x-13,27+y,5,5);
-  if(animation==='block') {
+  if(animation==='block'&&!hands) {
     rect(ctx,look.shadow,x-21,23+y,15,19);
     rect(ctx,look.highlight,x-20,24+y,13,17);
     rect(ctx,look.accent,x-14,27+y,3,12);
   }
   // Contact ornaments are baked once, into the correct pre-impact/impact
   // frame. There is no per-tick particle allocation or new combat authority.
-  for (const mark of pixelClassCombatMarks(actor, animation, frame))
-    rect(ctx, mark.color, mark.x, mark.y, mark.size, mark.size);
+  if(!hands||(animation!=='attack'&&animation!=='block'))
+    for (const mark of pixelClassCombatMarks(actor, animation, frame))
+      rect(ctx, mark.color, mark.x, mark.y, mark.size, mark.size);
 }
 
 /** Generates a complete Phaser-ready atlas canvas with named frames. */
-export function renderPixelAtlas(actor: PixelActor, view: DirectionalPixelView = 's'): HTMLCanvasElement {
+export function renderPixelAtlas(actor: PixelActor, view: DirectionalPixelView = 's', hands?:HeroHands): HTMLCanvasElement {
   const look = PIXEL_ACTOR_LOOKS[actor];
+  const equipped=HERO_GLYPH_CLASSES.includes(actor as ClassId)?hands:undefined;
   const canvas = document.createElement('canvas');
   canvas.width = PIXEL_FRAME_WIDTH * PIXEL_ANIMATION_FRAMES;
   canvas.height = PIXEL_FRAME_HEIGHT * PIXEL_ANIMATIONS.length;
@@ -298,7 +341,7 @@ export function renderPixelAtlas(actor: PixelActor, view: DirectionalPixelView =
       ctx.translate(frame*PIXEL_FRAME_WIDTH,row*PIXEL_FRAME_HEIGHT);
       // A stationary pose must not translate the body or its ground contact.
       // Preserve the four named cells, but use the planted idle drawing in all.
-      paintFrame(ctx,actor,look,animation,animation === 'idle' ? 0 : frame,view);
+      paintFrame(ctx,actor,look,animation,animation === 'idle' ? 0 : frame,view,equipped);
       ctx.restore();
     }
   });
