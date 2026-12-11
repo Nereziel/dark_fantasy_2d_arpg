@@ -75,12 +75,13 @@ function heroGroups(actor:ClassId,view:DirectionalPixelView,hands:HeroHands,armo
   }
   if(checkLimbs){
     for(const slot of ['gloves','boots'] as const){
-      const alternative:HeroArmor={...armor};
-      // Omit absent limbs to preserve canonical visual state; never invent an item.
-      const otherArmor:HeroArmor=slot==='gloves'
-        ?{...alternative,gloves:armor.gloves?undefined:'gauntlets'}
-        :{...alternative,boots:armor.boots?undefined:'greaves'};
-      const other=idlePixels(actor,view,hands,otherArmor,flip);
+      const otherArmor:HeroArmor={...armor};
+      // Copy the same source armor and toggle only the tested art family.
+      const {gloves,boots,...base}=otherArmor;
+      const comparison:HeroArmor=slot==='gloves'
+        ?{...base,...(boots?{boots}:{}),...(gloves?{}:{gloves:'gauntlets' as const})}
+        :{...base,...(gloves?{gloves}:{}),...(boots?{}:{boots:'greaves' as const})};
+      const other=idlePixels(actor,view,hands,comparison,flip);
       const different=new Map([...actual].filter(([i,color])=>other.get(i)!==color));
       expect(different.size,slot+' must alter visible source pixels').toBeGreaterThan(5);
       groups.push({name:slot+' distinguishing pixels',samples:samples(different,W),minimum:.60});
@@ -104,7 +105,7 @@ function heroGroups(actor:ClassId,view:DirectionalPixelView,hands:HeroHands,armo
  * the runtime. Allow a small shared rounding offset for all sample groups,
  * never an independently chosen position for each piece of armor. */
 async function observe(page:Page,canvas:Locator,info:TestInfo,stage:string,foot:Point,
-  width:number,height:number,originY:number,variants:SampleGroup[][],camera:Awaited<ReturnType<typeof geometry>>){
+  width:number,height:number,originY:number,variants:SampleGroup[][],camera:Awaited<ReturnType<typeof geometry>>,absent=false){
   const p=projectIsometric(foot,0,camera.origin);
   const x=camera.left+(p.x-camera.x)*camera.sx;
   const y=camera.top+(p.y-camera.y)*camera.sy;
@@ -151,8 +152,11 @@ async function observe(page:Page,canvas:Locator,info:TestInfo,stage:string,foot:
     }
     return best!;
   },{data:png.toString('base64'),variants,sx:camera.sx,sy:camera.sy,left:left-clip.x,top:top-clip.y});
-  console.log('WG8_EQUIPMENT_RASTER '+JSON.stringify({stage,foot,scale:[camera.sx,camera.sy],...result}));
-  for(const group of result.groups)expect(group.ratio,stage+' '+group.name).toBeGreaterThanOrEqual(group.minimum);
+  console.log('WG8_EQUIPMENT_RASTER '+JSON.stringify({stage,absent,foot,scale:[camera.sx,camera.sy],...result}));
+  for(const group of result.groups){
+    if(absent)expect(group.ratio,stage+' filtered silhouette must be absent').toBeLessThan(.50);
+    else expect(group.ratio,stage+' '+group.name).toBeGreaterThanOrEqual(group.minimum);
+  }
   return result;
 }
 
@@ -165,12 +169,12 @@ export async function observeHeroArmor(page:Page,canvas:Locator,info:TestInfo,st
   const variants=(view==='s'||view==='n'?[false]:[false,true]).map(flip=>heroGroups(actor,view,hands,armor,flip,checkHands,checkLimbs));
   return observe(page,canvas,info,stage,foot,W,H,.9,variants,camera);
 }
-export async function observeGroundLoot(page:Page,canvas:Locator,info:TestInfo,stage:string,foot:Point,kind:GroundLootKind){
+export async function observeGroundLoot(page:Page,canvas:Locator,info:TestInfo,stage:string,foot:Point,kind:GroundLootKind,absent=false){
   const camera=await settled(page,canvas);
   const pixels=new Map<number,string>();
   for(const p of groundLootPixels(kind))
     for(let dy=0;dy<2;dy++)for(let dx=0;dx<2;dx++)
       pixels.set((p.y+dy)*GROUND_LOOT_WIDTH+p.x+dx,p.color);
   return observe(page,canvas,info,stage,foot,GROUND_LOOT_WIDTH,GROUND_LOOT_HEIGHT,.5,
-    [[{name:kind,samples:samples(pixels,GROUND_LOOT_WIDTH),minimum:.70}]],camera);
+    [[{name:kind,samples:samples(pixels,GROUND_LOOT_WIDTH),minimum:.70}]],camera,absent);
 }
