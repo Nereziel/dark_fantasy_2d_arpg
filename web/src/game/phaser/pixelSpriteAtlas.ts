@@ -14,6 +14,7 @@ import type { EnemyType } from '../enemies/enemies';
 import { HERO_GLYPH_CLASSES, pixelClassCombatMarks } from './classCombatGlyphs';
 import { WEAPON_TYPES } from '../items/itemCatalog';
 import { paintHeldWeapon, type HeroHands } from './heroHandArt';
+import { paintHeroChest, paintHeroHelmet, type HeroArmor } from './heroArmorArt';
 import type { DirectionalPixelView } from './isometricActorFacing';
 
 export const PIXEL_ANIMATIONS = [
@@ -104,7 +105,7 @@ function paintCellRect(ctx: CanvasRenderingContext2D, color: string,
 
 /** One 48×56 pixel-art frame, rooted at feet for collision/health-bar alignment. */
 function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: PixelActorLook,
-  animation: PixelAnimation, frame: number, view: DirectionalPixelView, hands?:HeroHands): void {
+  animation: PixelAnimation, frame: number, view: DirectionalPixelView, hands?:HeroHands, armor?:HeroArmor): void {
   const run = animation === 'run' || animation === 'dodge';
   const stride = animation === 'walk' || run ? [-3,1,4,-1][frame]! : 0;
   const bob = animation === 'idle' || animation === 'channel' ? [0,-1,0,1][frame]!
@@ -224,25 +225,31 @@ function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: Pixe
     rect(ctx,look.highlight,x-7,27+y,14,2);
     rect(ctx,look.shadow,x-8,35+y,16,3);
   }
-  rect(ctx,look.shadow,x-10,10+y,20,15);
-  rect(ctx,hood?look.shadow:look.skin,x-8,11+y,16,15);
-  if (view === 's') rect(ctx,skeleton?BONE:look.skin,x-6,14+y,12,10);
-  else if (view === 'se' || view === 'e') rect(ctx,skeleton?BONE:look.skin,x+1,14+y,view === 'e' ? 7 : 10,10);
-  else rect(ctx,look.body,x-7,13+y,14,11);
-  rect(ctx,hood?look.body:look.highlight,x-11,8+y,22,8);
-  if(look.shape==='cleric') rect(ctx,look.accent,x-2,7+y,4,18);
-  if(look.shape==='brute') rect(ctx,look.accent,x-14,9+y,28,5);
-  const eye = skeleton?'#252b34':'#24232d';
-  if (view === 's') {
-    rect(ctx,eye,x-6,17+y,4,3);
-    rect(ctx,eye,x+3,17+y,4,3);
-  } else if (view === 'se') {
-    rect(ctx,eye,x+1,17+y,3,3);
-    rect(ctx,eye,x+7,17+y,3,3);
-  } else if (view === 'e') {
-    rect(ctx,eye,x+6,17+y,3,3);
-  } else if (view === 'ne') {
-    rect(ctx,look.skin,x+7,16+y,3,5);
+  const paintArmor=(color:string,rx:number,ry:number,w:number,h:number)=>rect(ctx,color,rx,ry,w,h);
+  if(armor?.chest==='hauberk')paintHeroChest(x,y,view,look.accent,paintArmor);
+  if(armor?.helmet==='helm'){
+    paintHeroHelmet(x,y,view,look.accent,paintArmor);
+  }else{
+    rect(ctx,look.shadow,x-10,10+y,20,15);
+    rect(ctx,hood?look.shadow:look.skin,x-8,11+y,16,15);
+    if (view === 's') rect(ctx,skeleton?BONE:look.skin,x-6,14+y,12,10);
+    else if (view === 'se' || view === 'e') rect(ctx,skeleton?BONE:look.skin,x+1,14+y,view === 'e' ? 7 : 10,10);
+    else rect(ctx,look.body,x-7,13+y,14,11);
+    rect(ctx,hood?look.body:look.highlight,x-11,8+y,22,8);
+    if(look.shape==='cleric') rect(ctx,look.accent,x-2,7+y,4,18);
+    if(look.shape==='brute') rect(ctx,look.accent,x-14,9+y,28,5);
+    const eye = skeleton?'#252b34':'#24232d';
+    if (view === 's') {
+      rect(ctx,eye,x-6,17+y,4,3);
+      rect(ctx,eye,x+3,17+y,4,3);
+    } else if (view === 'se') {
+      rect(ctx,eye,x+1,17+y,3,3);
+      rect(ctx,eye,x+7,17+y,3,3);
+    } else if (view === 'e') {
+      rect(ctx,eye,x+6,17+y,3,3);
+    } else if (view === 'ne') {
+      rect(ctx,look.skin,x+7,16+y,3,5);
+    }
   }
   const armLift = animation==='attack' ? [-11,-4,5,0][frame]!
     : casting ? [-5,-13,-9,-3][frame]! : 0;
@@ -326,9 +333,11 @@ function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: Pixe
 }
 
 /** Generates a complete Phaser-ready atlas canvas with named frames. */
-export function renderPixelAtlas(actor: PixelActor, view: DirectionalPixelView = 's', hands?:HeroHands): HTMLCanvasElement {
+export function renderPixelAtlas(actor: PixelActor, view: DirectionalPixelView = 's', hands?:HeroHands, armor?:HeroArmor): HTMLCanvasElement {
   const look = PIXEL_ACTOR_LOOKS[actor];
-  const equipped=HERO_GLYPH_CLASSES.includes(actor as ClassId)?hands:undefined;
+  const hero=HERO_GLYPH_CLASSES.includes(actor as ClassId);
+  const equipped=hero?hands:undefined;
+  const equippedArmor=hero?armor:undefined;
   const canvas = document.createElement('canvas');
   canvas.width = PIXEL_FRAME_WIDTH * PIXEL_ANIMATION_FRAMES;
   canvas.height = PIXEL_FRAME_HEIGHT * PIXEL_ANIMATIONS.length;
@@ -341,7 +350,7 @@ export function renderPixelAtlas(actor: PixelActor, view: DirectionalPixelView =
       ctx.translate(frame*PIXEL_FRAME_WIDTH,row*PIXEL_FRAME_HEIGHT);
       // A stationary pose must not translate the body or its ground contact.
       // Preserve the four named cells, but use the planted idle drawing in all.
-      paintFrame(ctx,actor,look,animation,animation === 'idle' ? 0 : frame,view,equipped);
+      paintFrame(ctx,actor,look,animation,animation === 'idle' ? 0 : frame,view,equipped,equippedArmor);
       ctx.restore();
     }
   });
