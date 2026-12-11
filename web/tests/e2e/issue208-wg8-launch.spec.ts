@@ -187,3 +187,108 @@ for(const fixture of [
     expect(errors).toEqual([]);
   });
 }
+
+
+// V3: Warrior's actual starter helmet, purchased chest armor and the real
+// inventory/persistence path. Do not inject a character or alter game rules.
+test('WG8 equipped hero appearance: helmet and chest armor',async({page},testInfo)=>{
+  test.skip(process.env.VITE_ACT_I_WG8!=='1','Requires actual WG8 build');
+  test.setTimeout(180000);
+  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+  await page.setViewportSize({width:1280,height:800});
+  await page.addInitScript(()=>{
+    const random=crypto.getRandomValues.bind(crypto);
+    crypto.getRandomValues=(buffer=>{
+      if(buffer instanceof Uint32Array&&buffer.length===1){buffer[0]=2246822507;return buffer;}
+      return random(buffer);
+    }) as typeof crypto.getRandomValues;
+  });
+  await page.goto('./');
+  await page.locator('#menu-language').selectOption('en');
+  await openCharacterCreation(page,'Armor appearance');
+  await page.getByRole('button',{name:/Warrior/}).click();
+  await page.getByRole('button',{name:'Enter the world',exact:true}).click({timeout:30000});
+  const canvas=page.locator('canvas[data-renderer="isometric-preview"]');
+  await expect(canvas).toHaveAttribute('data-area-bounds','8580,5460',{timeout:30000});
+  await expect(page.locator('.game-screen')).toHaveAttribute('data-world-seed','2246822507');
+  const key=(armor:string)=>new RegExp('^ar-hero-WARRIOR-SWORD-empty-'+armor+'(s|se|e|ne|n)$');
+  const plain=key(''),helmet=key('armor-helm-empty-'),chest=key('armor-empty-hauberk-'),both=key('armor-helm-hauberk-');
+  const capture=async(stage:string)=>testInfo.attach(stage,{body:await canvas.screenshot(),contentType:'image/png'});
+  const openInventory=async()=>{
+    await page.getByRole('button',{name:'Inventory (I)',exact:true}).click();
+    const modal=page.getByRole('dialog',{name:'Inventory & Equipment'});
+    await expect(modal).toBeVisible();
+    return modal;
+  };
+  const close=async(modal:Awaited<ReturnType<typeof openInventory>>)=>
+    modal.getByRole('button',{name:'Close',exact:true}).click();
+  await expect(canvas).toHaveAttribute('data-hero-hand-art',helmet);
+  await capture('warrior-starter-helmet');
+  const initial=await openInventory();
+  const starter=initial.locator('[data-equipment-slot="HELMET"]');
+  const bagHelm=initial.locator('[data-bag-index="20"]');
+  const helmId=await starter.getAttribute('data-item-id');
+  expect(helmId).toBeTruthy();
+  expect(helmId).toMatch(/^starter-/);
+  await expect(bagHelm).not.toHaveClass(/occupied/);
+  await starter.dragTo(bagHelm);
+  await expect(starter).not.toHaveClass(/has-item/);
+  await expect(bagHelm).toHaveAttribute('data-item-id',helmId!);
+  await close(initial);
+  await expect(canvas).toHaveAttribute('data-hero-hand-art',plain);
+  await capture('warrior-no-armor');
+
+  await page.getByRole('button',{name:'Browse wares'}).click();
+  const merchant=page.getByRole('dialog',{name:'Merchant Bram'});
+  await merchant.getByRole('button',{name:'Buy Steel Hauberk',exact:true}).click();
+  await merchant.getByRole('button',{name:'Leave',exact:true}).click();
+  const modal=await openInventory();
+  const bagChest=modal.locator('[data-bag-index="0"]');
+  await expect(bagChest).toHaveClass(/occupied/);
+  const chestId=await bagChest.getAttribute('data-item-id');
+  expect(chestId).toBeTruthy();
+  const chestSlot=modal.locator('[data-equipment-slot="CHEST"]');
+  await bagChest.dragTo(chestSlot);
+  await expect(chestSlot).toHaveAttribute('data-item-id',chestId!);
+  await close(modal);
+  await expect(canvas).toHaveAttribute('data-hero-hand-art',chest);
+  await capture('warrior-chest-only');
+
+  const withHelmet=await openInventory();
+  await withHelmet.locator('[data-bag-index="20"]').dragTo(withHelmet.locator('[data-equipment-slot="HELMET"]'));
+  await expect(withHelmet.locator('[data-equipment-slot="HELMET"]')).toHaveAttribute('data-item-id',helmId!);
+  await close(withHelmet);
+  await expect(canvas).toHaveAttribute('data-hero-hand-art',both);
+  await capture('warrior-full-armor');
+  const before=await heroPoint(page);
+  const target=await campMovementTarget(page,canvas);
+  await page.mouse.click(target.x,target.y);
+  await expect.poll(async()=>{
+    const next=await heroPoint(page);
+    return Math.hypot(next.x-before.x,next.y-before.y);
+  },{timeout:10000}).toBeGreaterThan(20);
+  await expect(canvas).toHaveAttribute('data-hero-hand-art',both);
+
+  await saveFromMenu(page);
+  await page.reload();
+  await continueGame(page);
+  await expect(canvas).toHaveAttribute('data-area-bounds','8580,5460');
+  await expect(canvas).toHaveAttribute('data-hero-hand-art',both);
+  const restored=await openInventory();
+  const restoredHelm=restored.locator('[data-equipment-slot="HELMET"]');
+  const restoredChest=restored.locator('[data-equipment-slot="CHEST"]');
+  await expect(restoredHelm).toHaveAttribute('data-item-id',helmId!);
+  await expect(restoredChest).toHaveAttribute('data-item-id',chestId!);
+  await restoredChest.dragTo(restored.locator('[data-bag-index="17"]'));
+  await expect(restoredChest).not.toHaveClass(/has-item/);
+  await expect(restored.locator('[data-bag-index="17"]')).toHaveAttribute('data-item-id',chestId!);
+  await close(restored);
+  await expect(canvas).toHaveAttribute('data-hero-hand-art',helmet);
+  const finalModal=await openInventory();
+  await finalModal.locator('[data-equipment-slot="HELMET"]').dragTo(finalModal.locator('[data-bag-index="20"]'));
+  await expect(finalModal.locator('[data-bag-index="20"]')).toHaveAttribute('data-item-id',helmId!);
+  await close(finalModal);
+  await expect(canvas).toHaveAttribute('data-hero-hand-art',plain);
+  await capture('warrior-armor-removed');
+  expect(errors).toEqual([]);
+});
