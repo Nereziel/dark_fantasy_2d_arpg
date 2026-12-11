@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: wg8-equipment-raster-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   raster:
     name: Actual WG8 / ${{ matrix.stage }}
@@ -16,8 +19,13 @@ jobs:
         include:
           - stage: armor
             grep: 'actual hero armor raster'
+            images: 14
           - stage: ground
             grep: 'actual ground weapon'
+            images: 6
+          - stage: hands
+            grep: 'actual hand equipment raster'
+            images: 14
     defaults:
       run:
         working-directory: web
@@ -37,6 +45,22 @@ jobs:
         run: |
           set -o pipefail
           npx playwright test tests/e2e/wg8-equipment-raster.spec.ts --grep "${{ matrix.grep }}" --workers=1 --retries=0 --reporter=list 2>&1 | tee wg8-equipment-raster.log
+      - name: Require persisted PNGs for every successful observation
+        env:
+          EXPECTED_IMAGES: ${{ matrix.images }}
+        run: |
+          node --input-type=module <<'JS'
+          import {readdirSync,readFileSync} from 'node:fs';
+          import {join} from 'node:path';
+          const root='wg8-equipment-screenshots';
+          const files=readdirSync(root,{recursive:true}).filter(p=>p.endsWith('.png'));
+          if(files.length!==Number(process.env.EXPECTED_IMAGES))throw Error('Incorrect screenshot count: '+files.length);
+          for(const file of files){
+            const png=readFileSync(join(root,file));
+            if(png.length<100||png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a')throw Error('Invalid PNG '+file);
+            console.log('WG8_EQUIPMENT_PNG '+file+' '+png.length+' bytes');
+          }
+          JS
       - name: Keep visual evidence even when all assertions pass
         uses: actions/upload-artifact@v7.0.2
         if: always()
@@ -45,5 +69,6 @@ jobs:
           path: |
             web/wg8-equipment-raster.log
             web/test-results/
+            web/wg8-equipment-screenshots/
           if-no-files-found: warn
           retention-days: 14
