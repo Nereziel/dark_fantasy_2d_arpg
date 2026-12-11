@@ -1,5 +1,7 @@
 // MIT — branch-only readback of actual composited Chromium pixels (#399 V4).
 import {expect,type Locator,type Page,type TestInfo} from '@playwright/test';
+import {mkdir} from 'node:fs/promises';
+import {resolve} from 'node:path';
 import type {ClassId} from '../../src/game/data/classes';
 import type {HeroHands} from '../../src/game/phaser/heroHandArt';
 import type {HeroArmor} from '../../src/game/phaser/heroArmorArt';
@@ -59,7 +61,7 @@ function idlePixels(actor:ClassId,view:DirectionalPixelView,hands:HeroHands,armo
 function samples(pixels:Map<number,string>,width:number):Sample[]{
   return [...pixels].map(([i,color])=>({x:i%width,y:Math.floor(i/width),rgb:rgb(color)}));
 }
-function heroGroups(actor:ClassId,view:DirectionalPixelView,hands:HeroHands,armor:HeroArmor,flip:boolean):SampleGroup[]{
+function heroGroups(actor:ClassId,view:DirectionalPixelView,hands:HeroHands,armor:HeroArmor,flip:boolean,checkHands=false):SampleGroup[]{
   const actual=idlePixels(actor,view,hands,armor,flip);
   const groups:SampleGroup[]=[{name:'whole hero',samples:samples(actual,W),minimum:.70}];
   for(const slot of ['helmet','chest'] as const){
@@ -70,6 +72,17 @@ function heroGroups(actor:ClassId,view:DirectionalPixelView,hands:HeroHands,armo
     const different=new Map([...actual].filter(([i,color])=>other.get(i)!==color));
     expect(different.size,slot+' must alter visible source pixels').toBeGreaterThan(20);
     groups.push({name:slot+' distinguishing pixels',samples:samples(different,W),minimum:.60});
+  }
+  if(checkHands){
+    // Compare the visible pixels which distinguish each actual hand state
+    // from a deliberate counterfactual, independently of total body match.
+    for(const slot of ['main','off'] as const){
+      const alternative:HeroHands={...hands,[slot]:hands[slot]==='empty'?(slot==='main'?'SWORD':'SHIELD'):'empty'};
+      const other=idlePixels(actor,view,alternative,armor,flip);
+      const different=new Map([...actual].filter(([i,color])=>other.get(i)!==color));
+      expect(different.size,slot+' must alter visible source pixels').toBeGreaterThan(5);
+      groups.push({name:slot+' distinguishing pixels',samples:samples(different,W),minimum:.60});
+    }
   }
   return groups;
 }
@@ -89,9 +102,17 @@ async function observe(page:Page,canvas:Locator,info:TestInfo,stage:string,foot:
   expect(clip.x+clip.width).toBeLessThanOrEqual(viewport.width);
   expect(clip.y+clip.height).toBeLessThanOrEqual(viewport.height);
   expect(await canvas.evaluate((node,p)=>document.elementFromPoint(p.x,p.y)===node,{x,y:y-height*originY*.5*camera.sy})).toBe(true);
-  const png=await page.screenshot({clip,scale:'css'});
-  await info.attach(stage+'-crop',{body:png,contentType:'image/png'});
-  await info.attach(stage+'-scene',{body:await canvas.screenshot(),contentType:'image/png'});
+  // A body attachment alone is not persisted by the list reporter. Write
+  // both actual PNGs to an explicit directory outside Playwright's cleaned
+  // per-test output tree, then attach those paths. CI verifies the count.
+  const directory=resolve('wg8-equipment-screenshots',info.title.replace(/[^a-zA-Z0-9]+/g,'-'));
+  await mkdir(directory,{recursive:true});
+  const cropPath=resolve(directory,stage+'-crop.png');
+  const scenePath=resolve(directory,stage+'-scene.png');
+  const png=await page.screenshot({clip,scale:'css',path:cropPath});
+  await canvas.screenshot({path:scenePath});
+  await info.attach(stage+'-crop',{path:cropPath,contentType:'image/png'});
+  await info.attach(stage+'-scene',{path:scenePath,contentType:'image/png'});
   const result=await page.evaluate(async({data,variants,sx,sy,left,top})=>{
     const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
     const image=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
@@ -122,13 +143,13 @@ async function observe(page:Page,canvas:Locator,info:TestInfo,stage:string,foot:
   return result;
 }
 
-export async function observeHeroArmor(page:Page,canvas:Locator,info:TestInfo,stage:string,actor:ClassId,hands:HeroHands,armor:HeroArmor){
+export async function observeHeroArmor(page:Page,canvas:Locator,info:TestInfo,stage:string,actor:ClassId,hands:HeroHands,armor:HeroArmor,checkHands=false){
   const camera=await settled(page,canvas);
   const foot=await heroPoint(page);
   const key=await canvas.getAttribute('data-hero-hand-art');
   const view=key?.split('-').at(-1) as DirectionalPixelView;
   expect(['s','se','e','ne','n']).toContain(view);
-  const variants=(view==='s'||view==='n'?[false]:[false,true]).map(flip=>heroGroups(actor,view,hands,armor,flip));
+  const variants=(view==='s'||view==='n'?[false]:[false,true]).map(flip=>heroGroups(actor,view,hands,armor,flip,checkHands));
   return observe(page,canvas,info,stage,foot,W,H,.9,variants,camera);
 }
 export async function observeGroundLoot(page:Page,canvas:Locator,info:TestInfo,stage:string,foot:Point,kind:GroundLootKind){
