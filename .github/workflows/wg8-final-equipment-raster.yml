@@ -1,0 +1,67 @@
+name: WG8 final equipment raster (branch only)
+on:
+  push:
+    branches: [test/wg8-final-equipment-raster]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wg8-final-equipment-raster-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  raster:
+    name: Actual WG8 / ${{ matrix.stage }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - stage: limbs
+            grep: 'final limb raster'
+          - stage: filter
+            grep: 'final ground gloves'
+    defaults:
+      run:
+        working-directory: web
+    env:
+      VITE_ACT_I_WG8: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm run check
+      - run: npm run build
+      - run: npx playwright install --only-shell chromium
+      - name: Observe actual rendered equipment and filter
+        run: |
+          set -o pipefail
+          npx playwright test tests/e2e/wg8-final-equipment-raster.spec.ts --grep "${{ matrix.grep }}" --workers=1 --retries=0 --reporter=list 2>&1 | tee wg8-final-equipment-raster.log
+      - name: Require 12 persisted PNGs for every successful lane
+        run: |
+          node --input-type=module <<'JS'
+          import {readdirSync,readFileSync} from 'node:fs';
+          import {join} from 'node:path';
+          const root='wg8-equipment-screenshots';
+          const files=readdirSync(root,{recursive:true}).filter(p=>p.endsWith('.png'));
+          if(files.length!==12)throw Error('Incorrect screenshot count: '+files.length);
+          for(const file of files){
+            const png=readFileSync(join(root,file));
+            if(png.length<100||png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a')throw Error('Invalid PNG '+file);
+            console.log('WG8_EQUIPMENT_PNG '+file+' '+png.length+' bytes');
+          }
+          JS
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: wg8-final-equipment-${{ matrix.stage }}
+          path: |
+            web/wg8-final-equipment-raster.log
+            web/test-results/
+            web/wg8-equipment-screenshots/
+          if-no-files-found: warn
+          retention-days: 14
