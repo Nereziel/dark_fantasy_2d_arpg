@@ -8,7 +8,8 @@ import { VILLAGE_QUESTS } from '../quests/villageQuests';
 import { presentedNpcQuest, questOfferMarker } from '../quests/npcQuestPresentation';
 import { itemDisplayName } from '../items/itemName';
 import { groundLootVisualKind, renderGroundLootTexture, type GroundLootKind } from './groundLootArt';
-import { heroHands, heroHandAtlasPrefix, type HeroHands } from './heroHandArt';
+import { heroHands, type HeroHands } from './heroHandArt';
+import { heroArmor, heroEquipmentAtlasPrefix, type HeroArmor } from './heroArmorArt';
 import type { ClassId } from '../data/classes';
 import { layoutWorldLabels, getWorldHud, worldLabelVisible, npcWorldLabel, roleMarker, skillCueStyle } from '../ui/worldReadability';
 import { occluderDepthAt } from './isometricOcclusion';
@@ -726,18 +727,20 @@ export class IsometricScene extends Phaser.Scene {
   private retainHeroAtlases(prefix?:string):void {
     if(prefix===this.heroAtlasPrefix&&prefix!==undefined)return;
     for(const key of this.heroAtlasKeys){
-      if(prefix&&key.startsWith(prefix))continue;
+      // An unarmored key is a prefix of the armored key. Compare the full
+      // loadout prefix, excluding only the final directional view.
+      if(prefix&&key.slice(0,key.lastIndexOf('-')+1)===prefix)continue;
       if(this.textures.exists(key))this.textures.remove(key);
       this.heroAtlasKeys.delete(key);
     }
     this.heroAtlasPrefix=prefix;
   }
 
-  private ensureAtlas(actor: PixelActor, view: DirectionalPixelView, hands?:HeroHands): string {
-    const key = hands?heroHandAtlasPrefix(actor as ClassId,hands)+view:directionalPixelAtlasKey(actor, view);
+  private ensureAtlas(actor: PixelActor, view: DirectionalPixelView, hands?:HeroHands, armor?:HeroArmor): string {
+    const key = hands?heroEquipmentAtlasPrefix(actor as ClassId,hands,armor)+view:directionalPixelAtlasKey(actor, view);
     if(hands)this.heroAtlasKeys.add(key);
     if (this.textures.exists(key)) return key;
-    const texture = this.textures.addCanvas(key, renderPixelAtlas(actor, view,hands));
+    const texture = this.textures.addCanvas(key, renderPixelAtlas(actor, view,hands,armor));
     if (!texture) throw new Error('Unable to register pixel atlas: ' + key);
     PIXEL_ANIMATIONS.forEach((animation, row) => {
       for (let frame = 0; frame < PIXEL_ANIMATION_FRAMES; frame++) {
@@ -750,12 +753,12 @@ export class IsometricScene extends Phaser.Scene {
   }
 
   private sprite(key: string, actor: PixelActor, point: Readonly<Point>,
-    pose: PixelAnimation, frame: number, aim?: Readonly<Point>, stableFacing?: IsometricFacing, hands?:HeroHands): void {
+    pose: PixelAnimation, frame: number, aim?: Readonly<Point>, stableFacing?: IsometricFacing, hands?:HeroHands, armor?:HeroArmor): void {
     const memory = this.facingMemory.get(key);
     const facing = stableFacing ?? resolveActorFacing({ position: point, previous: memory?.point, last: memory?.facing, aim });
     this.facingMemory.set(key, { point: { x: point.x, y: point.y }, facing });
     const { view, flipX } = directionalPixelView(facing);
-    const texture = this.ensureAtlas(actor, view,hands);
+    const texture = this.ensureAtlas(actor, view,hands,armor);
     let sprite = this.sprites.get(key);
     if (!sprite) {
       sprite = this.add.sprite(0, 0, texture, pixelFrame(pose, frame)).setOrigin(0.5, 0.9);
@@ -768,7 +771,7 @@ export class IsometricScene extends Phaser.Scene {
     if(key==='hero'&&hands){
       // At most the five native views of the current loadout. Switch the live
       // sprite first so removing a previous family cannot invalidate its frame.
-      this.retainHeroAtlases(heroHandAtlasPrefix(actor as ClassId,hands));
+      this.retainHeroAtlases(heroEquipmentAtlasPrefix(actor as ClassId,hands,armor));
       if(this.game.canvas.dataset.heroHandArt!==sprite.texture.key)
         this.game.canvas.dataset.heroHandArt=sprite.texture.key;
     }
@@ -995,7 +998,7 @@ export class IsometricScene extends Phaser.Scene {
     const combatPose = pose === 'attack' || pose === 'cast' || pose === 'channel';
     const aim = combatPose ? activeFacingAim(state.player, action?.aim,
       action ? action.targetId : state.selectedTargetId, liveEnemy) : undefined;
-    this.sprite('hero', state.classId, state.player, pose, frame, aim,undefined,heroHands(state.equipment));
+    this.sprite('hero', state.classId, state.player, pose, frame, aim,undefined,heroHands(state.equipment),heroArmor(state.equipment));
     const npcVisuals:Record<string,NpcVisualPreset>={};
     const propVisuals:Record<string,PropPreset>={};
     const cryptEventKeys=new Map((state.cryptInteractables??[]).map(p=>[p.id,p.eventKey]));
