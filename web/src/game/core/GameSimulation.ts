@@ -75,6 +75,7 @@ import {
 } from '../world/generator';
 import { buildWilderness, type WildernessCampResident, type WildernessRuntimeWorld } from '../world/wildernessRuntime';
 import { routeCoverageEliteLineage } from '../world/actIRegionManifest';
+import { chooseCampArrival } from '../world/campArrival';
 import { villageSanctuaries, inVillageSanctuary, type VillageSanctuary } from '../world/villageSanctuary';
 import { buildCryptWorld, CRYPT_RUNTIME_BOSS_POSITIONS } from '../world/dungeonRuntime';
 import { planOptionalDungeonEntry, planOptionalDungeonExit, type OptionalDungeonVisit } from '../world/optionalDungeonVisit';
@@ -534,6 +535,15 @@ export class GameSimulation {
     this.respawnTimer=0;
     this.reconcileFiniteStarter();
     this.reconcileFiniteHunt();
+    // Fresh installed WG8 sessions alone receive a small collision-safe
+    // arrival offset. Keep the world camp, sanctuary, NPCs and map facts at
+    // their original manifest positions; do not move restored live actors,
+    // respawns or waypoint/dungeon arrivals.
+    if(this.wilderness.regionManifest){
+      const arrival=chooseCampArrival(this.world.camp,this.exterior.campResidents,
+        this.areaNavigation,this.world.obstacles);
+      this.player.x=arrival.x;this.player.y=arrival.y;
+    }
     return true;
   }
 
