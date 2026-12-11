@@ -292,3 +292,80 @@ test('WG8 equipped hero appearance: helmet and chest armor',async({page},testInf
   await capture('warrior-armor-removed');
   expect(errors).toEqual([]);
 });
+
+
+// V4b: the actual Rogue starter greaves are equipped through the normal
+// character creation path. No injected loot, state or render commands.
+test('WG8 equipped hero appearance: starter greaves',async({page},info)=>{
+  test.skip(process.env.VITE_ACT_I_WG8!=='1','Requires actual WG8 build');
+  test.setTimeout(180000);
+  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+  await page.setViewportSize({width:1280,height:800});
+  await page.addInitScript(()=>{
+    const random=crypto.getRandomValues.bind(crypto);
+    crypto.getRandomValues=(buffer=>{
+      if(buffer instanceof Uint32Array&&buffer.length===1){buffer[0]=2246822507;return buffer;}
+      return random(buffer);
+    }) as typeof crypto.getRandomValues;
+  });
+  await page.goto('./');
+  await page.locator('#menu-language').selectOption('en');
+  await openCharacterCreation(page,'Greaves appearance');
+  await page.getByRole('button',{name:/Rogue/}).click();
+  await page.getByRole('button',{name:'Enter the world',exact:true}).click({timeout:30000});
+  const canvas=page.locator('canvas[data-renderer="isometric-preview"]');
+  await expect(canvas).toHaveAttribute('data-area-bounds','8580,5460',{timeout:30000});
+  await expect(page.locator('.game-screen')).toHaveAttribute('data-world-seed','2246822507');
+  const plain=/^ar-hero-ROGUE-DAGGER-empty-(s|se|e|ne|n)$/;
+  const equipped=/^ar-hero-ROGUE-DAGGER-empty-armor-empty-empty-limbs-empty-greaves-(s|se|e|ne|n)$/;
+  const openInventory=async()=>{
+    await page.getByRole('button',{name:'Inventory (I)',exact:true}).click();
+    const modal=page.getByRole('dialog',{name:'Inventory & Equipment'});
+    await expect(modal).toBeVisible();
+    return modal;
+  };
+  const close=async(modal:Awaited<ReturnType<typeof openInventory>>)=>
+    modal.getByRole('button',{name:'Close',exact:true}).click();
+  const capture=async(stage:string)=>info.attach(stage,{body:await canvas.screenshot(),contentType:'image/png'});
+  await expect(canvas).toHaveAttribute('data-hero-hand-art',equipped);
+  await capture('rogue-starter-greaves');
+  const first=await openInventory();
+  const boots=first.locator('[data-equipment-slot="BOOTS"]');
+  const bag=first.locator('[data-bag-index="20"]');
+  const id=await boots.getAttribute('data-item-id');
+  expect(id).toBe('starter-rogue-boots');
+  await expect(first.locator('[data-equipment-slot="MAIN_HAND"]')).toHaveAttribute('data-item-id','starter-rogue-main_hand');
+  await expect(bag).not.toHaveClass(/occupied/);
+  await boots.dragTo(bag);
+  await expect(boots).not.toHaveClass(/has-item/);
+  await expect(bag).toHaveAttribute('data-item-id',id!);
+  await close(first);
+  await expect(canvas).toHaveAttribute('data-hero-hand-art',plain);
+  await capture('rogue-no-greaves');
+  const second=await openInventory();
+  await second.locator('[data-bag-index="20"]').dragTo(second.locator('[data-equipment-slot="BOOTS"]'));
+  await expect(second.locator('[data-equipment-slot="BOOTS"]')).toHaveAttribute('data-item-id',id!);
+  await close(second);
+  await expect(canvas).toHaveAttribute('data-hero-hand-art',equipped);
+  const before=await heroPoint(page);
+  const target=await campMovementTarget(page,canvas);
+  await page.mouse.click(target.x,target.y);
+  await expect.poll(async()=>{
+    const next=await heroPoint(page);return Math.hypot(next.x-before.x,next.y-before.y);
+  },{timeout:10000}).toBeGreaterThan(20);
+  await expect(canvas).toHaveAttribute('data-hero-hand-art',equipped);
+  await saveFromMenu(page);
+  await page.reload();
+  await continueGame(page);
+  await expect(canvas).toHaveAttribute('data-area-bounds','8580,5460');
+  await expect(canvas).toHaveAttribute('data-hero-hand-art',equipped);
+  const restored=await openInventory();
+  await expect(restored.locator('[data-equipment-slot="BOOTS"]')).toHaveAttribute('data-item-id',id!);
+  await expect(restored.locator('[data-equipment-slot="MAIN_HAND"]')).toHaveAttribute('data-item-id','starter-rogue-main_hand');
+  await restored.locator('[data-equipment-slot="BOOTS"]').dragTo(restored.locator('[data-bag-index="20"]'));
+  await expect(restored.locator('[data-bag-index="20"]')).toHaveAttribute('data-item-id',id!);
+  await close(restored);
+  await expect(canvas).toHaveAttribute('data-hero-hand-art',plain);
+  await capture('rogue-greaves-removed');
+  expect(errors).toEqual([]);
+});

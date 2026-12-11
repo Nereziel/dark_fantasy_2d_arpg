@@ -1,4 +1,4 @@
-// MIT — original helmet and hauberk art. Presentation only (#399).
+// MIT — original equipped armor art. Presentation only (#399).
 import type {ClassId} from '../data/classes';
 import type {Equipment} from '../data/items';
 import type {DirectionalPixelView} from './isometricActorFacing';
@@ -7,12 +7,16 @@ import {heroHandAtlasPrefix,type HeroHands} from './heroHandArt';
 export interface HeroArmor {
   readonly helmet:'empty'|'helm';
   readonly chest:'empty'|'hauberk';
+  readonly gloves?:'gauntlets';
+  readonly boots?:'greaves';
 }
 
-export function heroArmor(equipment:Pick<Equipment,'HELMET'|'CHEST'>|null|undefined):HeroArmor{
+export function heroArmor(equipment:Pick<Equipment,'HELMET'|'CHEST'|'GLOVES'|'BOOTS'>|null|undefined):HeroArmor{
   return {
     helmet:equipment?.HELMET?.templateId==='helm'?'helm':'empty',
-    chest:equipment?.CHEST?.templateId==='hauberk'?'hauberk':'empty'
+    chest:equipment?.CHEST?.templateId==='hauberk'?'hauberk':'empty',
+    ...(equipment?.GLOVES?.templateId==='gauntlets'?{gloves:'gauntlets' as const}:{}),
+    ...(equipment?.BOOTS?.templateId==='greaves'?{boots:'greaves' as const}:{})
   };
 }
 
@@ -20,8 +24,11 @@ export function heroArmor(equipment:Pick<Equipment,'HELMET'|'CHEST'>|null|undefi
  * Preserve the V2 key for an unarmored hero. No item-instance metadata. */
 export function heroEquipmentAtlasPrefix(actor:ClassId,hands:HeroHands,armor?:HeroArmor):string{
   const prefix=heroHandAtlasPrefix(actor,hands);
-  return armor&&(armor.helmet!=='empty'||armor.chest!=='empty')
+  if(!armor)return prefix;
+  const limbs=armor.gloves==='gauntlets'||armor.boots==='greaves';
+  const base=(armor.helmet!=='empty'||armor.chest!=='empty'||limbs)
     ?prefix+'armor-'+armor.helmet+'-'+armor.chest+'-':prefix;
+  return limbs?base+'limbs-'+(armor.gloves??'empty')+'-'+(armor.boots??'empty')+'-':base;
 }
 
 type Paint=(color:string,x:number,y:number,w:number,h:number)=>void;
@@ -100,4 +107,40 @@ export function paintHeroHelmet(x:number,y:number,view:DirectionalPixelView,acce
   }
   p(DARK,-8,23,16,2);
   p(BRONZE,-2,23,4,1);
+}
+
+
+/** Greaves follow the existing animation's two separate leg anchors. Metal
+ * plates and toe caps stay entirely inside the original 8×12 leg rectangles;
+ * no change to ground contact, stride, frame dimensions or picking. */
+export function paintHeroGreaves(x:number,y:number,spread:number,view:DirectionalPixelView,paint:Paint):void{
+  const side=view==='e'||view==='se'||view==='ne';
+  for(const [index,left] of [x-10-spread,x+3+spread].entries()){
+    const p=(color:string,dx:number,dy:number,w:number,h:number)=>paint(color,left+dx,y+39+dy,w,h);
+    p(OUTLINE,0,3,8,9);
+    p(DARK,1,3,6,7);
+    p(STEEL,1,4,6,5);
+    p(LIGHT,1,3,5,1);
+    p(EDGE,side&&index===1?5:1,5,1,3);
+    p(DARK,1,9,6,2);
+    p(STEEL,1,9,6,1);
+    p(OUTLINE,0,11,8,1);
+  }
+}
+
+/** Wrist armor is beneath the weapon layer, within the original sleeve. A
+ * shield or spellbook can hide it naturally; no armor painted over the item. */
+export function paintHeroGauntletCuff(left:number,top:number,paint:Paint):void{
+  paint(OUTLINE,left,top,6,5);
+  paint(STEEL,left+1,top+1,4,3);
+  paint(LIGHT,left+1,top+1,3,1);
+  paint(DARK,left+1,top+3,4,1);
+}
+
+/** Same 4×3 visible grip as the bare hand; the gauntlet replaces skin only
+ * after the item is painted, preserving the existing grasp and hand anchor. */
+export function paintHeroGauntletGrip(x:number,y:number,paint:Paint):void{
+  paint(DARK,x-2,y,4,3);
+  paint(STEEL,x-2,y,3,2);
+  paint(EDGE,x-2,y,2,1);
 }

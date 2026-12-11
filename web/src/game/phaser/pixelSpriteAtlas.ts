@@ -5,7 +5,7 @@
  * silhouettes, armor, weapons, colors and locomotion. No external assets.
  *
  * Art is baked lazily into cached atlases; equipped hero art is rebuilt only
- * when a new native view or hand-family combination is needed.
+ * when a new native view or equipment-family combination is needed.
  * Gameplay and collision remain owned by GameSimulation.
  */
 import type { CombatTimelineState } from '../animation/combatTimeline';
@@ -14,7 +14,8 @@ import type { EnemyType } from '../enemies/enemies';
 import { HERO_GLYPH_CLASSES, pixelClassCombatMarks } from './classCombatGlyphs';
 import { WEAPON_TYPES } from '../items/itemCatalog';
 import { paintHeldWeapon, type HeroHands } from './heroHandArt';
-import { paintHeroChest, paintHeroHelmet, type HeroArmor } from './heroArmorArt';
+import { paintHeroChest, paintHeroHelmet, paintHeroGreaves, paintHeroGauntletCuff,
+  paintHeroGauntletGrip, type HeroArmor } from './heroArmorArt';
 import type { DirectionalPixelView } from './isometricActorFacing';
 
 export const PIXEL_ANIMATIONS = [
@@ -204,11 +205,13 @@ function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: Pixe
   const broad = look.shape==='brute';
   const hood = look.shape==='cultist' || look.shape==='mage' || look.shape==='mageEnemy'
     || look.shape==='rogue' || look.shape==='cleric';
+  const paintArmor=(color:string,rx:number,ry:number,w:number,h:number)=>rect(ctx,color,rx,ry,w,h);
   const legSpread = stride;
   rect(ctx,look.shadow,x-10-legSpread,39+y,8,12);
   rect(ctx,look.shadow,x+3+legSpread,39+y,8,12);
   rect(ctx,look.body,x-10-legSpread,39+y,7,8);
   rect(ctx,look.body,x+4+legSpread,39+y,7,8);
+  if(armor?.boots==='greaves')paintHeroGreaves(x,y,legSpread,view,paintArmor);
   if (broad) {
     rect(ctx,look.shadow,x-17,20+y,34,23);
     rect(ctx,look.body,x-15,18+y,30,23);
@@ -225,7 +228,6 @@ function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: Pixe
     rect(ctx,look.highlight,x-7,27+y,14,2);
     rect(ctx,look.shadow,x-8,35+y,16,3);
   }
-  const paintArmor=(color:string,rx:number,ry:number,w:number,h:number)=>rect(ctx,color,rx,ry,w,h);
   if(armor?.chest==='hauberk')paintHeroChest(x,y,view,look.accent,paintArmor);
   if(armor?.helmet==='helm'){
     paintHeroHelmet(x,y,view,look.accent,paintArmor);
@@ -262,8 +264,10 @@ function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: Pixe
     const offSide:1|-1=mainSide===1?-1:1;
     const twoHanded=hands.main!=='empty'&&WEAPON_TYPES[hands.main].twoHanded&&hands.off==='empty';
     const arm=(side:1|-1,lift:number)=>{
-      rect(ctx,look.shadow,x+(side===1?10:-16),26+lift+y,6,15);
+      const left=x+(side===1?10:-16);
+      rect(ctx,look.shadow,left,26+lift+y,6,15);
       rect(ctx,look.body,x+(side===1?11:-16),25+lift+y,5,12);
+      if(armor?.gloves==='gauntlets')paintHeroGauntletCuff(left,34+lift+y,paintArmor);
     };
     const offLift=twoHanded?armLift:animation==='block'?-5:0;
     arm(offSide,offLift);
@@ -280,9 +284,13 @@ function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: Pixe
     }
     draw(hands.off,offX,offY,offSide);
     draw(hands.main,mainX,mainY,mainSide);
-    if(twoHanded)rect(ctx,look.skin,x+mainSide*4-2,mainY+3,4,3);
-    else if(hands.off!=='SHIELD'&&hands.off!=='SPELLBOOK')rect(ctx,look.skin,offX-2,offY,4,3);
-    if(hands.main!=='SHIELD'&&hands.main!=='SPELLBOOK')rect(ctx,look.skin,mainX-2,mainY,4,3);
+    const grip=(gx:number,gy:number)=>{
+      if(armor?.gloves==='gauntlets')paintHeroGauntletGrip(gx,gy,paintArmor);
+      else rect(ctx,look.skin,gx-2,gy,4,3);
+    };
+    if(twoHanded)grip(x+mainSide*4,mainY+3);
+    else if(hands.off!=='SHIELD'&&hands.off!=='SPELLBOOK')grip(offX,offY);
+    if(hands.main!=='SHIELD'&&hands.main!=='SPELLBOOK')grip(mainX,mainY);
     // Keep a small class-coloured contact cue without painting the old
     // class-specific weapon or an imaginary shield over the actual item.
     if(animation==='attack'&&(frame===1||frame===2)){
