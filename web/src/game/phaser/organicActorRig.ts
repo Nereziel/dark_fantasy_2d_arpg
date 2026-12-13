@@ -55,7 +55,8 @@ function weapon(p:Painter,kind:HeldWeapon,grip:RigPoint,side:1|-1,pose:ArtPose,l
   if(kind==='empty')return;
   const angle=kind==='SHIELD'?0:pose.animation==='attack'?[ -.22,-.45,.7,.12 ][pose.frame]!*side:0;
   const c=Math.cos(angle),s=Math.sin(angle);
-  const local=(x:number,y:number)=>point(grip.x+x*side*c-y*s,grip.y+x*side*s+y*c);
+  // The wooden bow grip is six local pixels into the arc, even when tilted.
+  const local=(x:number,y:number)=>{const u=(x-(kind==='BOW'?6:0))*side;return point(grip.x+u*c-y*s,grip.y+u*s+y*c);};
   const shape=(ink:string,points:readonly (readonly [number,number])[])=>p.poly(ink,points.map(([x,y])=>local(x,y)));
   const line=(ink:string,x1:number,y1:number,x2:number,y2:number,a:number,b=a)=>p.limb(ink,local(x1,y1),local(x2,y2),a,b);
   const dot=(ink:string,x:number,y:number,rx:number,ry:number)=>oval(p,ink,local(x,y),rx,ry);
@@ -168,7 +169,7 @@ function humanoidHead(p:Painter,recipe:HumanoidRecipe,look:Look,view:Directional
 
 function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixelView,pose:ArtPose){
   const q=projection(view,pose),heavy=recipe.build==='heavy',hunched=recipe.build==='hunched',bone=recipe.body==='bone';
-  const [sin,cos]=VIEWS[view],width=heavy?9.8:recipe.build==='lean'?7:8.2,hip=heavy?5.8:4.7;
+  const [,cos]=VIEWS[view],width=heavy?9.8:recipe.build==='lean'?7:8.2,hip=heavy?5.8:4.7;
   const height=hunched?-4:heavy?1:0,lean=hunched?4:pose.reach*.28;
   const legs=[-1,1].map(side=>{
     const f=pose.step*side*3.5;
@@ -212,10 +213,7 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
       if(recipe.body==='plate'||recipe.body==='leather')seam(p,tone(look.highlight,-.25),offset(a.grip,-1.5,-2.5),offset(a.grip,1.5,-2.5),.7);
     }
     const handSide:1|-1=cos<-.1?(a.side===1?-1:1):(a.side===1?1:-1);
-    // Bow arc's wooden grip is offset locally by six pixels; translate the
-    // arc so the wooden handle, not the string, meets the wrist.
-    const attach=a.held==='BOW'?offset(a.grip,-6*handSide,0):a.grip;
-    weapon(p,a.held,attach,handSide,pose,look);
+    weapon(p,a.held,a.grip,handSide,pose,look);
     if(a.held!=='SHIELD'){
       oval(p,look.shadow,a.grip,bone?1.45:1.85,1.8);
       oval(p,bone?BONE:look.skin,offset(a.grip,-.25,-.2),bone?1.05:1.45,1.4);

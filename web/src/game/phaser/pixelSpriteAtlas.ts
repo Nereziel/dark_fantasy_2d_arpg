@@ -18,6 +18,8 @@ import { paintHeroChest, paintHeroHelmet, paintHeroGreaves, paintHeroGauntletCuf
   paintHeroGauntletGrip, type HeroArmor } from './heroArmorArt';
 import type { DirectionalPixelView } from './isometricActorFacing';
 import {paintNativeRect,paletteMaterial,pixelTone,type ArtScale,type PixelMaterial} from './nativePixelArt';
+import {canonicalRigVariant,enemyRigRecipe} from './actorRigRecipes';
+import {paintOrganicActor} from './organicActorRig';
 
 export const PIXEL_ANIMATIONS = [
   'idle', 'walk', 'run', 'attack', 'cast', 'channel', 'hit', 'block', 'dodge', 'death'
@@ -86,8 +88,9 @@ export const PIXEL_ACTOR_LOOKS: Readonly<Record<PixelActor, PixelActorLook>> = O
 
 export function pixelAtlasKey(actor: PixelActor): string { return 'ar-pixel-' + actor; }
 /** Distinct lazy texture cache keys; the orthographic atlas stays untouched. */
-export function directionalPixelAtlasKey(actor: PixelActor, view: DirectionalPixelView): string {
-  return pixelAtlasKey(actor) + '-iso-' + view;
+export function directionalPixelAtlasKey(actor: PixelActor, view: DirectionalPixelView,variant=0): string {
+  const canonical=canonicalRigVariant(actor,variant);
+  return pixelAtlasKey(actor)+(canonical===0?'':'-rig-'+canonical)+'-iso-'+view;
 }
 export function pixelFrame(animation: PixelAnimation, frame: number): string {
   return animation + '-' + Math.max(0, Math.min(3, Math.floor(Number.isFinite(frame) ? frame : 0)));
@@ -420,11 +423,12 @@ function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: Pixe
 }
 
 /** Generates a complete Phaser-ready atlas canvas with named frames. */
-export function renderPixelAtlas(actor: PixelActor, view: DirectionalPixelView = 's', hands?:HeroHands, armor?:HeroArmor,scale:ArtScale=1): HTMLCanvasElement {
+export function renderPixelAtlas(actor: PixelActor, view: DirectionalPixelView = 's', hands?:HeroHands, armor?:HeroArmor,scale:ArtScale=1,variant=0): HTMLCanvasElement {
   const look = PIXEL_ACTOR_LOOKS[actor];
   const hero=HERO_GLYPH_CLASSES.includes(actor as ClassId);
   const equipped=hero?hands:undefined;
   const equippedArmor=hero?armor:undefined;
+  const recipe=scale===2?enemyRigRecipe(actor,variant):undefined;
   const canvas = document.createElement('canvas');
   canvas.width = PIXEL_FRAME_WIDTH * PIXEL_ANIMATION_FRAMES * scale;
   canvas.height = PIXEL_FRAME_HEIGHT * PIXEL_ANIMATIONS.length * scale;
@@ -437,7 +441,9 @@ export function renderPixelAtlas(actor: PixelActor, view: DirectionalPixelView =
       ctx.translate(frame*PIXEL_FRAME_WIDTH*scale,row*PIXEL_FRAME_HEIGHT*scale);
       // A stationary pose must not translate the body or its ground contact.
       // Preserve the four named cells, but use the planted idle drawing in all.
-      paintFrame(ctx,actor,look,animation,animation === 'idle' ? 0 : frame,view,equipped,equippedArmor,scale);
+      const planted=animation==='idle'?0:frame;
+      if(recipe)paintOrganicActor(ctx,recipe,look,animation,planted,view);
+      else paintFrame(ctx,actor,look,animation,planted,view,equipped,equippedArmor,scale);
       ctx.restore();
     }
   });

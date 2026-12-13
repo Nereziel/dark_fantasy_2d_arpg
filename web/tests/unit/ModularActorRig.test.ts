@@ -4,6 +4,7 @@ import {renderPixelAtlas,directionalPixelAtlasKey,type PixelActor} from '../../s
 import type {DirectionalPixelView} from '../../src/game/phaser/isometricActorFacing';
 import type {HeroHands} from '../../src/game/phaser/heroHandArt';
 import type {HeroArmor} from '../../src/game/phaser/heroArmorArt';
+import {enemyRigRecipe,enemyRigVariant,ENEMY_RIG_RECIPES} from '../../src/game/phaser/actorRigRecipes';
 
 // Preserve execution on V5 before the optional visual variant is implemented.
 // Only the Canvas2D sink is replaced; compositing and frame clipping are checked.
@@ -15,8 +16,8 @@ function cells(actor:PixelActor,view:DirectionalPixelView='e',variant=0){
   const ctx={fillStyle:'',imageSmoothingEnabled:true,save(){},restore(){},translate(){
     frames.push(Array<string>(W*H).fill(''));
   },fillRect(x:number,y:number,w:number,h:number){
-    expect([x,y,w,h].every(Number.isInteger)).toBe(true);
-    expect(x>=0&&y>=0&&w>0&&h>0&&x+w<=W&&y+h<=H).toBe(true);
+    if(![x,y,w,h].every(Number.isInteger)||x<0||y<0||w<=0||h<=0||x+w>W||y+h>H)
+      throw Error('Native paint escaped its cell: '+[x,y,w,h].join(','));
     const frame=frames.at(-1)!;
     for(let row=y;row<y+h;row++)frame.fill(this.fillStyle,row*W+x,row*W+x+w);
   }};
@@ -69,5 +70,33 @@ describe('#399 V6 enemy rig contract',()=>{
   it('keeps canonical default and non-fighter texture keys stable',()=>{
     expect(key('banditFighter','s',0)).toBe('ar-pixel-banditFighter-iso-s');
     expect(key('wolf','e',2)).toBe('ar-pixel-wolf-iso-e');
+  });
+});
+
+describe('#399 V6 reusable recipe coverage',()=>{
+  it('uses only three deterministic shield-bearing melee variants for any enemy identity',()=>{
+    const names=Array.from({length:60},(_,i)=>'population-bandit-'+i);
+    const variants=names.map(id=>enemyRigVariant('banditFighter',id));
+    expect(new Set(variants)).toEqual(new Set([0,1,2]));
+    expect(names.map(id=>enemyRigVariant('banditFighter',id))).toEqual(variants);
+    expect(names.map(id=>enemyRigVariant('banditArcher',id))).toEqual(Array(60).fill(0));
+    expect(enemyRigVariant('banditFighter','')).toBe(0);
+    expect([0,1,2].map(v=>enemyRigRecipe('banditFighter',v))).toMatchObject([
+      {family:'humanoid',main:'SWORD',off:'SHIELD'},
+      {family:'humanoid',main:'AXE',off:'SHIELD'},
+      {family:'humanoid',main:'MACE',off:'SHIELD'}
+    ]);
+    expect(enemyRigRecipe('banditArcher')).toMatchObject({family:'humanoid',head:'hood',main:'BOW',off:'empty'});
+    expect(enemyRigRecipe('skeletonArcher')).toMatchObject({family:'humanoid',head:'skull',main:'BOW'});
+    expect(enemyRigRecipe('WARRIOR')).toBeUndefined();
+  });
+
+  it('keeps all extra fighter variants bounded and idle planted in all five native views',()=>{
+    for(const view of ['s','se','e','ne','n'] as const)for(const variant of [1,2]){
+      const frames=cells('banditFighter',view,variant);
+      expect(frames.slice(1,4).every(f=>f.every((c,i)=>c===frames[0]![i]))).toBe(true);
+      expect(frames.every(f=>f.some(Boolean))).toBe(true);
+    }
+    expect(Object.keys(ENEMY_RIG_RECIPES)).toHaveLength(16);
   });
 });

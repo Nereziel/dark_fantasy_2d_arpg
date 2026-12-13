@@ -51,3 +51,5 @@
 
 ## Execution ledger
 - Baseline 878b2dd9, deployed. V5 exact-head 2000 tests passed; paired software scheduling benchmark completed with slower movement intervals at native resolution. No local repository/network; isolated remote branch and CI. No subagent tool. User has explicitly delegated design and execution, no extra approval loop. Continue only after observed RED.
+
+- RED run [49176768743](https://github.com/Nereziel/dark_fantasy_2d_arpg/actions/runs/49176768743): four expected failures, two controls passed. Extended RED run [49176896105](https://github.com/Nereziel/dark_fantasy_2d_arpg/actions/runs/49176896105): exactly six expected failures (including cache keys and live sprite variant), 27 controls passed. Implemented authored anatomy/recipe/polygon painter and live atlas integration; GREEN and visual evidence not yet observed. Ruling: preserve shieldBash visually on every melee fighter; bow attachment rotates around its real handle. No fresh subagent review available; separate review before integration.
