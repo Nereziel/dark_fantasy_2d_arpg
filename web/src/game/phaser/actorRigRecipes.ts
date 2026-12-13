@@ -1,0 +1,62 @@
+// MIT — presentation-only recipes. No dependency on simulation RNG or items.
+import type {EnemyType} from '../enemies/enemies';
+import type {PixelActor} from './pixelSpriteAtlas';
+import type {HeldWeapon} from './heroHandArt';
+
+export type RigVariant=0|1|2;
+export type HumanoidHead='hair'|'hood'|'skull'|'rag'|'helm';
+export type HumanoidBody='leather'|'robe'|'bone'|'rag'|'plate';
+export interface HumanoidRecipe{
+  readonly family:'humanoid';
+  readonly head:HumanoidHead;
+  readonly body:HumanoidBody;
+  readonly build:'lean'|'medium'|'heavy'|'hunched';
+  readonly main:HeldWeapon;
+  readonly off:HeldWeapon;
+}
+export interface QuadrupedRecipe{readonly family:'quadruped';readonly breed:'wolf'|'boar'}
+export interface ArachnidRecipe{readonly family:'arachnid';readonly shell:'chitin'}
+export interface SpecterRecipe{readonly family:'specter';readonly mantle:'tattered'}
+export type EnemyRigRecipe=HumanoidRecipe|QuadrupedRecipe|ArachnidRecipe|SpecterRecipe;
+function human(head:HumanoidHead,body:HumanoidBody,build:HumanoidRecipe['build'],main:HeldWeapon='empty',off:HeldWeapon='empty'):HumanoidRecipe{
+  return Object.freeze({family:'humanoid',head,body,build,main,off});
+}
+// Fighter shieldBash remains visually credible with every one-handed weapon.
+const FIGHTERS=Object.freeze([
+  human('hair','leather','medium','SWORD','SHIELD'),
+  human('hair','leather','medium','AXE','SHIELD'),
+  human('hair','leather','medium','MACE','SHIELD')
+] as const);
+export const ENEMY_RIG_RECIPES:Readonly<Record<EnemyType,EnemyRigRecipe>>=Object.freeze({
+  banditFighter:FIGHTERS[0],
+  banditArcher:human('hood','leather','lean','BOW'),
+  banditRogue:human('hood','leather','lean','DAGGER'),
+  fanatic:human('rag','rag','heavy','AXE'),
+  cultMage:human('hood','robe','lean','STAFF'),
+  cultHealer:human('hood','robe','medium','STAFF'),
+  skeleton:human('skull','bone','lean','SWORD'),
+  skeletonArcher:human('skull','bone','lean','BOW'),
+  skeletonMage:human('skull','robe','lean','STAFF'),
+  ghoul:human('rag','rag','hunched'),
+  zombie:human('rag','rag','heavy'),
+  crypt_lord:human('helm','plate','heavy','SWORD'),
+  wolf:Object.freeze({family:'quadruped',breed:'wolf'}),
+  corruptedBoar:Object.freeze({family:'quadruped',breed:'boar'}),
+  spider:Object.freeze({family:'arachnid',shell:'chitin'}),
+  wraith:Object.freeze({family:'specter',mantle:'tattered'})
+});
+export function canonicalRigVariant(actor:PixelActor,variant:number):RigVariant{
+  return actor==='banditFighter'&&(variant===1||variant===2)?variant:0;
+}
+/** FNV-1a on stable actor identity, independent of movement, seed RNG and saves.
+ * Only three fighter recipes can be cached, regardless of instance count. */
+export function enemyRigVariant(actor:PixelActor,id:string):RigVariant{
+  if(actor!=='banditFighter'||!id)return 0;
+  let hash=2166136261;
+  for(let i=0;i<id.length;i++)hash=Math.imul(hash^id.charCodeAt(i),16777619);
+  return ((hash>>>0)%3) as RigVariant;
+}
+export function enemyRigRecipe(actor:PixelActor,variant=0):EnemyRigRecipe|undefined{
+  if(actor==='banditFighter')return FIGHTERS[canonicalRigVariant(actor,variant)];
+  return Object.hasOwn(ENEMY_RIG_RECIPES,actor)?ENEMY_RIG_RECIPES[actor as EnemyType]:undefined;
+}
