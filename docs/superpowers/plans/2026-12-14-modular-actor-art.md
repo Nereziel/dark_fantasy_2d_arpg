@@ -60,8 +60,10 @@
 
 ## V6a2 task 5 — integrated posture and gait polish
 **Files:** ModularActorRig.test.ts, new RigKinematics.test.ts, new rigKinematics.ts, organicActorRig.ts; these spec/plan files; isolated diagnostics only.
-- [ ] RED: real scan-converter input trace detects upright sword, collapsed forearm, missing bow string contact, billboard shield, identical mid-stride phases (3 families), generic death silhouette. Preserve old contracts; fail for specific geometry reasons.
+- [x] RED: real scan-converter input trace detects upright sword, collapsed forearm, missing bow string contact, billboard shield, identical mid-stride phases (3 families), generic death silhouette. Preserve old contracts; fail for specific geometry reasons.
 - [ ] GREEN: local-space 2-bone solver `solveTwoBone(root,target,bend,upper,lower)` with bounded reach; use local (lateral,forward,height) coordinates and consistent projected attachment plane. Test lengths, clamp, finite outputs and projection. Distinct weapon target/angle profiles; bow support exact transformed string anchor, shield projected face. Grounded feet use independent bob and alternating swing; family-specific corpse art.
 - [ ] Verify actual raster and direct kinematics tests, typecheck/full unit and production build. Regenerate pinned before/after gallery, actual UI and exact-head quality. No new behavior changes to simulation. Keep RED-only workflow out of release tree.
 - [ ] Separate branch-only same-root natural Act I reproduction on exact V5/V6a; report actual results, do not relax tests. Final independent reviewer unavailable, author review and limitations recorded.
 Ruling: continue existing #406 with user-authorized refinement before V6b, rather than merging the earlier incomplete rig or opening a parallel feature. Cost if wrong: additional CI churn; benefit: one stable integration boundary.
+
+- V6a2 RED [49178351184](https://github.com/Nereziel/dark_fantasy_2d_arpg/actions/runs/49178351184): 9 existing controls pass, all 8 expected regressions reproduced; sword drift1.2 logical px, forearm min0.835, bow support gap1.489, profile shield width14 vs front14, all three opposite swing frames identical, same final wolf/spider alpha. Direct local-space solver contract authored before production solver. Same-seed natural repro49178374239 running.
