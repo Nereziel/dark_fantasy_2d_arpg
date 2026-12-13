@@ -59,7 +59,7 @@ const STRIKES:Partial<Record<HeldWeapon,readonly HandPosture[]>>={
 };
 function posture(kind:HeldWeapon,pose:ArtPose,side:1|-1):HandPosture{
   const guard=GUARD[kind]??GUARD.SWORD!;
-  if(kind==='SHIELD'&&pose.animation==='block')return [-2.7,8,-3,.25,-.08];
+  if(kind==='SHIELD')return pose.animation==='block'?[-2.7,8,-3,.25,-.08]:guard;
   if(kind==='BOW')return guard; // string draw defines the support wrist
   if(pose.animation==='attack'||(kind==='STAFF'&&(pose.animation==='cast'||pose.animation==='channel')))
     return (STRIKES[kind]??STRIKES.SWORD!)[pose.frame]!;
