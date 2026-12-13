@@ -17,6 +17,7 @@ jobs:
         working-directory: web
     env:
       VITE_ACT_I_WG8: '1'
+      VITE_BASE_PATH: '/'
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.1.0
@@ -31,7 +32,7 @@ jobs:
           set -o pipefail
           npx vite --host 127.0.0.1 --port 4174 --strictPort > "$RUNNER_TEMP/native-art-vite.log" 2>&1 &
           server=$!
-          trap 'kill "$server" 2>/dev/null || true' EXIT
+          trap 'cp "$RUNNER_TEMP/native-art-vite.log" native-art-vite.log; kill "$server" 2>/dev/null || true' EXIT
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:4174/native-art-gallery.html >/dev/null; then break; fi
             sleep 1
@@ -59,5 +60,6 @@ jobs:
           path: |
             web/native-art-evidence/
             web/native-art-gallery.log
+            web/native-art-vite.log
           if-no-files-found: warn
           retention-days: 14
