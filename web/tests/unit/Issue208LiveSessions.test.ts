@@ -38,7 +38,10 @@ describe('live character sessions',()=>{
     expect(world.terrain).toMatchObject({width:8580,height:5460});
     expect(Object.isFrozen(world.layout.obstacles)).toBe(true);
     expect(world.layout.obstacles.every(Object.isFrozen)).toBe(true);
-    expect(live.snapshot().player).toMatchObject({x:1540,y:1820});
+    // The sanctuary and world manifest retain their original center.
+    expect(world.layout.camp).toEqual({x:1540,y:1820});
+    const arrival={x:1528,y:1828};
+    expect(live.snapshot().player).toMatchObject(arrival);
     expect(live.snapshot().enemies.length).toBeGreaterThan(100);
     expect(live.snapshot().interactables.some(o=>o.position.x>2200||o.position.y>1400)).toBe(true);
     const props=live.snapshot().environmentObjects!;
@@ -85,7 +88,7 @@ describe('live character sessions',()=>{
     expect(live.snapshot().player).toMatchObject(town.position);
     const next=launch();
     expect(next.openLiveCharacter(live.character())).toBe(true);
-    expect(next.snapshot().player).toMatchObject(world.layout.camp);
+    expect(next.snapshot().player).toMatchObject(arrival);
     expect(next.character().quest.status).toBe('active');
   },60000);
   it('starts and restores a WG8 region with more barriers than the original world budget',()=>{
