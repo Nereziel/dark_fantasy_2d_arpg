@@ -89,7 +89,7 @@ function weapon(p:Painter,kind:HeldWeapon,grip:RigPoint,side:1|-1,pose:ArtPose,l
       line(tone(STEEL,-.12),stringPull,0,0,13,.4);
       for(let i=0;i<arc.length-1;i++){
         const a=arc[i]!,b=arc[i+1]!;
-        line(DARK,...a,...b,1.5,1.2);line(WOOD,...a,...b,.85,.7);
+        line(DARK,a[0],a[1],b[0],b[1],1.5,1.2);line(WOOD,a[0],a[1],b[0],b[1],.85,.7);
       }
       line(GOLD,4,-12,6,-6,.65);line(GOLD,6,0,4,7,.6);
       line(LEATHER,6,-2,6,2,1);
@@ -292,7 +292,7 @@ function quadruped(p:Painter,recipe:QuadrupedRecipe,look:Look,view:DirectionalPi
   const tailBase=q(0,-12,14),tailMid=q(0,-17,boar?13:18),tailTip=q(0,boar?-19:-21,boar?16:16+pose.step);
   joint(p,look,tailBase,tailMid,boar?1.45:2.8,boar?.7:2.1);
   joint(p,look,tailMid,tailTip,boar?.7:2,boar?.45:.6);
-  const legs=[];
+  const legs:{hip:Projected;knee:Projected;ankle:Projected;paw:Projected;front:boolean}[]=[];
   for(const side of [-1,1])for(const front of [false,true]){
     const phase=pose.step*side*(front?1:-1),f=front?7:-8,l=side*(boar?5:4.5);
     const raised=phase>0?1.6:0;
@@ -348,7 +348,7 @@ function quadruped(p:Painter,recipe:QuadrupedRecipe,look:Look,view:DirectionalPi
 
 function arachnid(p:Painter,look:Look,view:DirectionalPixelView,pose:ArtPose){
   const q=projection(view,pose),abdomen=q(0,-5,9),head=q(0,6+pose.reach*.25,7.8);
-  const legs=[];
+  const legs:{a:Projected;b:Projected;c:Projected;d:Projected}[]=[];
   for(const side of [-1,1])for(let i=0;i<4;i++){
     const f=-6+i*4,phase=pose.step*((i+(side===1?1:0))%2===0?1:-1);
     const stretch=side*(i===0||i===3?17.5:20);
