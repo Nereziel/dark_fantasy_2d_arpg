@@ -50,6 +50,20 @@ test('fullscreen toggle and smooth pixels preserve the live game, save and mobil
   const x = await page.locator('.game-screen').getAttribute('data-player-x');
   const y = await page.locator('.game-screen').getAttribute('data-player-y');
 
+  // The actual 2x art is registered even at the original world size.
+  await expect(canvas).toHaveAttribute('data-native-art-scale','2');
+  await expect(canvas).toHaveAttribute('data-camera-zoom','1');
+  const zoom=page.getByTestId('visual-camera-zoom');
+  await expect(zoom).toHaveValue('1');
+  await canvas.evaluate(element=>element.setAttribute('data-zoom-canvas','same'));
+  for(const value of ['1.5','2','1']){
+    await zoom.selectOption(value);
+    await expect(canvas).toHaveAttribute('data-camera-zoom',value);
+    await expect(canvas).toHaveAttribute('data-zoom-canvas','same');
+    await expect(page.locator('.game-screen')).toHaveAttribute('data-world-seed',seed!);
+    await expect(page.locator('.game-screen')).toHaveAttribute('data-player-x',x!);
+    await expect(page.locator('.game-screen')).toHaveAttribute('data-player-y',y!);
+  }
   await canvas.evaluate(element => element.setAttribute('data-old-canvas', 'true'));
   await page.getByTestId('visual-pixel-filter').selectOption('smooth');
   await expect(page.locator('.phaser-container')).toHaveAttribute('data-render-mode', 'smooth');
@@ -84,6 +98,7 @@ test('fullscreen toggle and smooth pixels preserve the live game, save and mobil
     expect(bounds!.x).toBeGreaterThanOrEqual(-1);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width + 1);
     await expect(page.getByTestId('visual-pixel-filter')).toBeVisible();
+    await expect(page.getByTestId('visual-camera-zoom')).toBeVisible();
     await expect(page.getByTestId('visual-fullscreen')).toBeVisible();
   }
   await page.keyboard.press('Escape');
