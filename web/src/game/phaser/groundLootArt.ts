@@ -2,6 +2,7 @@
 // No RNG, asset downloads, save data or gameplay authority. Each family uses
 // one lazy Phaser texture, shared by every matching instance.
 import {itemArtKind} from '../items/itemArt';
+import {paintNativeRect,paletteMaterial,type ArtScale} from './nativePixelArt';
 
 export const GROUND_LOOT_WIDTH=32;
 export const GROUND_LOOT_HEIGHT=20;
@@ -241,19 +242,17 @@ export function groundLootPixels(kind:GroundLootKind):GroundLootPixel[]{
   return pixels;
 }
 
-export function renderGroundLootTexture(kind:GroundLootKind):HTMLCanvasElement{
+export function renderGroundLootTexture(kind:GroundLootKind,scale:ArtScale=1):HTMLCanvasElement{
   const canvas=document.createElement('canvas');
-  canvas.width=GROUND_LOOT_WIDTH;canvas.height=GROUND_LOOT_HEIGHT;
+  canvas.width=GROUND_LOOT_WIDTH*scale;canvas.height=GROUND_LOOT_HEIGHT*scale;
   const ctx=canvas.getContext('2d');
   if(!ctx)throw Error('Missing ground loot canvas context');
   ctx.imageSmoothingEnabled=false;
   // A subdued contact shadow, contained within the same pick footprint.
   ctx.fillStyle='rgba(10,15,17,0.42)';
-  ctx.fillRect(6,12,20,4);
-  ctx.fillRect(10,16,12,2);
-  for(const pixel of groundLootPixels(kind)){
-    ctx.fillStyle=pixel.color;
-    ctx.fillRect(pixel.x,pixel.y,2,2);
-  }
+  ctx.fillRect(6*scale,12*scale,20*scale,4*scale);
+  ctx.fillRect(10*scale,16*scale,12*scale,2*scale);
+  for(const pixel of groundLootPixels(kind))paintNativeRect(ctx,pixel.color,pixel.x,pixel.y,2,2,
+    GROUND_LOOT_WIDTH,GROUND_LOOT_HEIGHT,scale,scale===2?paletteMaterial(pixel.color):'flat');
   return canvas;
 }
