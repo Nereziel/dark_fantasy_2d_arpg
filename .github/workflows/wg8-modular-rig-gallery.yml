@@ -1,0 +1,71 @@
+name: WG8 modular organic rig gallery (branch only)
+on:
+  push:
+    branches: [test/wg8-modular-rig-gallery]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wg8-modular-rig-gallery-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gallery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    defaults:
+      run:
+        working-directory: web
+    env:
+      VITE_ACT_I_WG8: '1'
+      VITE_BASE_PATH: '/'
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm run check
+      - name: Require actual focused GREEN and preserve V5 compatibility tests
+        run: npx vitest run tests/unit/ModularActorRig.test.ts tests/unit/NativePixelArt.test.ts tests/unit/HeroArmorArt.test.ts tests/unit/HeroHandArt.test.ts tests/unit/Issue210PixelAtlasIsolation.test.ts tests/unit/Issue208IsometricAreaContext.test.ts
+      - run: npm run build
+      - run: npx playwright install --only-shell chromium
+      - name: Render pinned original V5 and candidate V6 source art plus actual live game
+        run: |
+          set -o pipefail
+          git fetch --no-tags --depth=1 origin 878b2dd9497d7da6996e1290371a03fb07735dfd
+          git show 878b2dd9497d7da6996e1290371a03fb07735dfd:web/src/game/phaser/pixelSpriteAtlas.ts > src/game/phaser/v5ReferenceAtlas.ts
+          npx vite --host 127.0.0.1 --port 4174 --strictPort > "$RUNNER_TEMP/modular-rig-vite.log" 2>&1 &
+          server=$!
+          trap 'cp "$RUNNER_TEMP/modular-rig-vite.log" modular-rig-vite.log; kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4174/native-rig-gallery.html >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:4174/native-rig-gallery.html >/dev/null
+          node scripts/native-rig-gallery.mjs 2>&1 | tee modular-rig-gallery.log
+      - name: Verify the six persisted PNG files
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync,readdirSync} from 'node:fs';
+          const root='modular-rig-evidence';
+          const expected=['enemies','directions','weapons','gait','live-approach','live-engagement'];
+          const pngs=readdirSync(root).filter(p=>p.endsWith('.png'));
+          if(pngs.length!==expected.length)throw Error('Missing gallery images: '+pngs);
+          for(const name of expected){
+            const png=readFileSync(root+'/'+name+'.png');
+            if(png.length<1000||png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a')throw Error('Invalid PNG '+name);
+            console.log(name+' '+png.length+' bytes');
+          }
+          JS
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: wg8-modular-rig-gallery
+          path: |
+            web/modular-rig-evidence/
+            web/modular-rig-gallery.log
+            web/modular-rig-vite.log
+          if-no-files-found: warn
+          retention-days: 14
