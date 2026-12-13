@@ -187,3 +187,27 @@ describe('#399 V6a2 independent defensive arm',()=>{
     }
   });
 });
+
+describe('#399 V6a2 visual-review refinements',()=>{
+  it('raises and extends the leading bow hand into a real aiming stance',()=>{
+    const traces=traceFrames('banditArcher','e');
+    const handle=(t:Trace)=>{
+      const l=t.limbs.find(l=>l.color==='#523d30'&&l.ra===1&&l.rb===1)!;
+      expect(l).toBeDefined();
+      return {x:(l.a.x+l.b.x)/2,y:(l.a.y+l.b.y)/2};
+    };
+    const idle=handle(traces[0]!),draw=handle(traces[row('attack',1)]!);
+    expect(draw.x-idle.x,'bow remains tucked against the body while aiming').toBeGreaterThan(6);
+    expect(idle.y-draw.y,'bow aim remains at waist height').toBeGreaterThan(4);
+  });
+  it('draws the arrow forward along the aiming direction in side view',()=>{
+    const trace=traceFrames('banditArcher','e')[row('attack',1)]!;
+    const arrow=trace.limbs.find(l=>l.color==='#815a3d'&&l.ra===.45&&l.rb===.45)!;
+    expect(arrow).toBeDefined();
+    expect(arrow.b.x-arrow.a.x,'arrow aims sideways instead of toward the target').toBeGreaterThan(11);
+  });
+  it('preserves the visual weapon family on a fallen bandit',()=>{
+    const variants=[0,1,2].map(v=>cells('banditFighter','se',v)[row('death',3)]!.join(','));
+    expect(new Set(variants).size,'fallen fighter loses the equipped weapon identity').toBe(3);
+  });
+});
