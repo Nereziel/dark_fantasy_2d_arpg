@@ -1,0 +1,53 @@
+# Modular Actor Rigs Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Replace V5 enemy block silhouettes with native articulated modular rigs, including stable melee bandit weapon variation.
+
+**Architecture:** Pure recipe/variant selection, native integer scanline painter and projected joint-based anatomy, baked by renderPixelAtlas. IsometricScene uses recipe keys with existing residency and unchanged origins.
+
+**Tech Stack:** TypeScript, Phaser 4, Vitest, Chromium, GitHub Actions.
+
+**Spec:** docs/superpowers/specs/2026-12-14-modular-actor-art-design.md
+
+## Global Constraints
+- Original MIT art, no dependencies or gameplay/save/loot/RNG changes.
+- 96x112 physical / 48x56 logical cells, 40 named frames, five native views, existing pivot, depth and cache.
+- 3 fighter variants, all shield-compatible, deterministic; non-fighters variant 0.
+- Keep existing 1x, hero, NPC and prop contracts. Exact-head test and visual review gates.
+
+## Review Focus
+- Archer with living skin accidentally painted as skeleton: assert no bone-face palette.
+- Spider legs frozen on equal-bob frames: compare actual run frames 0 and 2.
+- Enemy with strange/empty ID or invalid variant: normalize to canonical finite variants; no per-ID texture keys.
+- Clipped weapon/body during extreme pose/death: bounds test on all native cells and directions, planted idle.
+- Death/zone change/cache key drift: scene tests and same variant selection from stable enemy ID.
+
+### Task 1: RED contract and bounded recipe selection
+**Files:** web/tests/unit/ModularActorRig.test.ts; .github/workflows/wg8-modular-rig-contract.yml; web/src/game/phaser/actorRigRecipes.ts
+**Interfaces:** `enemyRigVariant(actor:PixelActor,id:string):RigVariant`, `canonicalRigVariant(actor:PixelActor,variant:number):RigVariant` (0|1|2); `enemyRigRecipe(actor:PixelActor,variant?:number):EnemyRigRecipe|undefined`.
+- [ ] Write existing-renderer behavioral tests for 3 variants, living archer, non-block wolf contour, spider gait. Run on exact V5 source: four expected failures, no crash, controls pass.
+- [ ] Implement finite recipe selector and immutable recipe data, stable unsigned hash, fighter shield in all 3, non-fighter normalization. Add direct contract tests.
+- [ ] Run focused Vitest; record output, no false GREEN.
+
+### Task 2: Organic pixel painter and rigs
+**Files:** web/src/game/phaser/rigPixelPainter.ts; organicActorRig.ts; pixelSpriteAtlas.ts; ModularActorRig.test.ts.
+**Interfaces:** `paintOrganicActor(ctx,recipe,look,animation,frame,view):void` draws within native cell; `renderPixelAtlas(actor,view,hands?,armor?,scale?,variant?:number)`. Painter `poly(color,points)`, `ellipse(color,cx,cy,rx,ry)`, `limb(color,a,b,radiusA,radiusB)`, `rect(color,x,y,w,h)` accept logical coords, emit clipped integer native pixels. Pose projection uses lateral/forward/height with five views.
+- [ ] Use test-first contract from Task 1. Add complete native-cell/direction/variant and weapon palette tests. Verify actual RED.
+- [ ] Implement anatomy and attachment rendering; hero/1x paths remain unchanged.
+- [ ] Run focused tests plus existing NativePixelArt, HeroHandArt, HeroArmorArt and Issue210PixelAtlasIsolation. Expected all pass.
+
+### Task 3: Live atlas residency
+**Files:** pixelSpriteAtlas.ts, IsometricScene.ts, Issue208IsometricAreaContext.test.ts.
+**Interfaces:** `directionalPixelAtlasKey(actor,view,variant?:number)`; default 0 legacy key, nonzero bounded recipe suffix; scene resolves enemy variant from stable ENEMY/id for living/death.
+- [ ] Test distinct canonical variant keys, non-fighter legacy keys, no per-instance cache growth; test actual scene reuse, .5 scale, same origin/depth and disposal.
+- [ ] Verify RED, implement variant routing and reuse existing LRU.
+- [ ] Run focused and full checks (npm run check, npm test, npm run build).
+
+### Task 4: Visual and integration acceptance
+- [ ] Run exact-head quality, WG8 campaign/startup, browser observations, mobile gates.
+- [ ] Branch-only actual Canvas2D before/after gallery, all 16 enemies, fighter variants and poses/directions; source and live screenshots. Inspect actual files, not mockups. Performance/physical acceptance separate.
+- [ ] Review entire branch; resolve important findings with RED/GREEN; merge only coordinator after all gates. V6b/c/d remain open.
+
+## Execution ledger
+- Baseline 878b2dd9, deployed. V5 exact-head 2000 tests passed; paired software scheduling benchmark completed with slower movement intervals at native resolution. No local repository/network; isolated remote branch and CI. No subagent tool. User has explicitly delegated design and execution, no extra approval loop. Continue only after observed RED.
