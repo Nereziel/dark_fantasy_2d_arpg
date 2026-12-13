@@ -165,6 +165,11 @@ test('WG8 final ground gloves and boots filter raster and direct pickup',async({
   await initial.locator('[data-equipment-slot="BOOTS"]').dragTo(initial.locator('[data-bag-index="20"]'));
   await expect(initial.locator('[data-bag-index="20"]')).toHaveAttribute('data-item-id',bootId);
   await closeInventory(initial);
+  const arrival=await heroPoint(page);
+  const expected=process.env.WG8_ARRIVAL_VARIANT==='reference'
+    ?{x:1540,y:1820}:{x:1528,y:1828};
+  expect(arrival).toEqual(expected);
+  console.log('WG8_ARRIVAL_PAIR '+JSON.stringify({variant:process.env.WG8_ARRIVAL_VARIANT,arrival}));
 
   async function filter(category:'all'|'armor'|'weapons'){
     const inventory=await openInventory(page);
@@ -174,6 +179,11 @@ test('WG8 final ground gloves and boots filter raster and direct pickup',async({
     await closeInventory(inventory);
   }
   for(const [kind,id] of [['gloves',gloveId],['boots',bootId]] as const){
+    // Each drop originates at the actual fresh arrival, not at the pickup
+    // stop position of the previous item. The previous sequential run
+    // demonstrated a genuine badge overlap after movement; preserve that
+    // result separately instead of mistaking it for a spawn regression.
+    expect(await heroPoint(page),kind+' independent arrival').toEqual(arrival);
     const inventory=await openInventory(page);
     const item=inventory.locator('.bag-slot[data-item-id="'+id+'"]');
     await expect(item).toHaveCount(1);
@@ -188,7 +198,7 @@ test('WG8 final ground gloves and boots filter raster and direct pickup',async({
     const dropId=await drop.getAttribute('data-loot-id');
     expect(dropId).toBeTruthy();
     const foot=await drop.evaluate(node=>({x:Number(node.getAttribute('data-loot-x')),y:Number(node.getAttribute('data-loot-y'))}));
-    expect(Number.isFinite(foot.x)&&Number.isFinite(foot.y)).toBe(true);
+    expect(foot,kind+' dropped at actual arrival').toEqual(arrival);
     await moveAway(page,canvas,foot);
     await expect(canvas).toHaveAttribute('data-loot-labels','0');
     await observeGroundLoot(page,canvas,info,kind+'-visible',foot,kind);
@@ -216,6 +226,20 @@ test('WG8 final ground gloves and boots filter raster and direct pickup',async({
     await expect(recovered.locator('.bag-slot[data-item-id="'+id+'"]')).toHaveCount(1);
     await closeInventory(recovered);
     await filter('all');
+    if(kind==='gloves'){
+      // Normal persistence/reopen creates the same deterministic world
+      // at its fresh arrival. Recover both exact items before dropping boots.
+      await saveFromMenu(page);
+      await page.reload();
+      await continueGame(page);
+      await expect(canvas).toHaveAttribute('data-area-bounds','8580,5460');
+      await expect(page.locator('.game-screen')).toHaveAttribute('data-world-seed','2246822507');
+      expect(await heroPoint(page)).toEqual(arrival);
+      const restored=await openInventory(page);
+      await expect(restored.locator('.bag-slot[data-item-id="'+gloveId+'"]')).toHaveCount(1);
+      await expect(restored.locator('.bag-slot[data-item-id="'+bootId+'"]')).toHaveCount(1);
+      await closeInventory(restored);
+    }
   }
   expect(errors).toEqual([]);
 });
