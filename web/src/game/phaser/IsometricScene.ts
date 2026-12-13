@@ -9,6 +9,7 @@ import { presentedNpcQuest, questOfferMarker } from '../quests/npcQuestPresentat
 import { itemDisplayName } from '../items/itemName';
 import { groundLootVisualKind, renderGroundLootTexture, type GroundLootKind } from './groundLootArt';
 import {ART_TEXTURE_SCALE,actorAtlasEvictions,MAX_WARM_ACTOR_ATLASES} from './nativePixelArt';
+import {enemyRigVariant,type RigVariant} from './actorRigRecipes';
 import { heroHands, type HeroHands } from './heroHandArt';
 import { heroArmor, heroEquipmentAtlasPrefix, type HeroArmor } from './heroArmorArt';
 import type { ClassId } from '../data/classes';
@@ -744,12 +745,12 @@ export class IsometricScene extends Phaser.Scene {
     this.heroAtlasPrefix=prefix;
   }
 
-  private ensureAtlas(actor: PixelActor, view: DirectionalPixelView, hands?:HeroHands, armor?:HeroArmor): string {
-    const key = hands?heroEquipmentAtlasPrefix(actor as ClassId,hands,armor)+view:directionalPixelAtlasKey(actor, view);
+  private ensureAtlas(actor: PixelActor, view: DirectionalPixelView, hands?:HeroHands, armor?:HeroArmor,variant:RigVariant=0): string {
+    const key = hands?heroEquipmentAtlasPrefix(actor as ClassId,hands,armor)+view:directionalPixelAtlasKey(actor, view,variant);
     if(hands)this.heroAtlasKeys.add(key);
     else this.actorAtlasLastUsed.set(key,this.time.now);
     if (this.textures.exists(key)) return key;
-    const texture = this.textures.addCanvas(key, renderPixelAtlas(actor, view,hands,armor,ART_TEXTURE_SCALE));
+    const texture = this.textures.addCanvas(key, renderPixelAtlas(actor, view,hands,armor,ART_TEXTURE_SCALE,variant));
     if (!texture) throw new Error('Unable to register pixel atlas: ' + key);
     PIXEL_ANIMATIONS.forEach((animation, row) => {
       for (let frame = 0; frame < PIXEL_ANIMATION_FRAMES; frame++) {
@@ -767,7 +768,10 @@ export class IsometricScene extends Phaser.Scene {
     const facing = stableFacing ?? resolveActorFacing({ position: point, previous: memory?.point, last: memory?.facing, aim });
     this.facingMemory.set(key, { point: { x: point.x, y: point.y }, facing });
     const { view, flipX } = directionalPixelView(facing);
-    const texture = this.ensureAtlas(actor, view,hands,armor);
+    // A living enemy and its later corpse share the same bounded recipe.
+    // No per-instance texture, simulation RNG or persistence fields.
+    const variant=enemyRigVariant(actor,key.startsWith('ENEMY/')?key.slice(6):'');
+    const texture = this.ensureAtlas(actor, view,hands,armor,variant);
     let sprite = this.sprites.get(key);
     if (!sprite) {
       sprite = this.add.sprite(0, 0, texture, pixelFrame(pose, frame)).setOrigin(0.5, 0.9).setScale(1/ART_TEXTURE_SCALE);

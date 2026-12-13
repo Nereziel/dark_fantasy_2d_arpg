@@ -754,3 +754,41 @@ describe('#399 V5 inactive native actor atlas cache',()=>{
     expect(keys.some(key=>scene.textures.exists(key))).toBe(false);
   });
 });
+
+
+describe('#399 V6 actual actor variant texture residency',()=>{
+  it('shares stable bandit recipe atlases across enemy instances, movement, death and zone exit',()=>{
+    const {scene,frame,transition}=setup(false,false,true);
+    frame({x:900,y:500});
+    const probe=scene as unknown as {
+      sprite(key:string,actor:'banditFighter',point:Point,pose:'idle'|'run'|'death',frame:number,aim?:Point,facing?:'s'):void;
+      sprites:Map<string,ReturnType<typeof scene.add.sprite>>;
+    };
+    const seen=new Set<string>();
+    const positions={x:910,y:510};
+    for(let i=0;i<30;i++){
+      const id='ENEMY/population-bandit-'+i;
+      probe.sprite(id,'banditFighter',positions,'idle',0,undefined,'s');
+      const sprite=probe.sprites.get(id)!;
+      const key=sprite.texture.key;
+      seen.add(key);
+      expect([sprite.scaleX,sprite.scaleY,sprite.originX,sprite.originY,sprite.depth])
+        .toEqual([.5,.5,.5,.9,1420.5]);
+      probe.sprite(id,'banditFighter',{x:912,y:511},'run',2,undefined,'s');
+      expect(probe.sprites.get(id)).toBe(sprite);
+      expect(sprite.texture.key).toBe(key);
+      probe.sprite(id,'banditFighter',positions,'death',2,undefined,'s');
+      expect(probe.sprites.get(id)).toBe(sprite);
+      expect(sprite.texture.key).toBe(key);
+    }
+    expect(seen.size,'live bandits use one fixed appearance').toBe(3);
+    expect([...seen].every(k=>scene.textures.exists(k))).toBe(true);
+    const instances=[...probe.sprites].filter(([id])=>id.startsWith('ENEMY/')).map(([,s])=>s);
+    transition('crypt');
+    expect(instances.every(s=>vi.mocked(s.destroy).mock.calls.length===1)).toBe(true);
+    expect([...probe.sprites.keys()].some(id=>id.startsWith('ENEMY/'))).toBe(false);
+    const shutdown=vi.mocked(scene.events.once).mock.calls.find(([event])=>event==='shutdown');
+    shutdown![1]();
+    expect([...seen].some(k=>scene.textures.exists(k))).toBe(false);
+  });
+});
