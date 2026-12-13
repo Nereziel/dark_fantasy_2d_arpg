@@ -26,22 +26,22 @@
 ### Task 1: RED contract and bounded recipe selection
 **Files:** web/tests/unit/ModularActorRig.test.ts; .github/workflows/wg8-modular-rig-contract.yml; web/src/game/phaser/actorRigRecipes.ts
 **Interfaces:** `enemyRigVariant(actor:PixelActor,id:string):RigVariant`, `canonicalRigVariant(actor:PixelActor,variant:number):RigVariant` (0|1|2); `enemyRigRecipe(actor:PixelActor,variant?:number):EnemyRigRecipe|undefined`.
-- [ ] Write existing-renderer behavioral tests for 3 variants, living archer, non-block wolf contour, spider gait. Run on exact V5 source: four expected failures, no crash, controls pass.
-- [ ] Implement finite recipe selector and immutable recipe data, stable unsigned hash, fighter shield in all 3, non-fighter normalization. Add direct contract tests.
-- [ ] Run focused Vitest; record output, no false GREEN.
+- [x] Write existing-renderer behavioral tests for 3 variants, living archer, non-block wolf contour, spider gait. Run on exact V5 source: four expected failures, no crash, controls pass.
+- [x] Implement finite recipe selector and immutable recipe data, stable unsigned hash, fighter shield in all 3, non-fighter normalization. Add direct contract tests.
+- [x] Run focused Vitest; record output, no false GREEN.
 
 ### Task 2: Organic pixel painter and rigs
 **Files:** web/src/game/phaser/rigPixelPainter.ts; organicActorRig.ts; pixelSpriteAtlas.ts; ModularActorRig.test.ts.
 **Interfaces:** `paintOrganicActor(ctx,recipe,look,animation,frame,view):void` draws within native cell; `renderPixelAtlas(actor,view,hands?,armor?,scale?,variant?:number)`. Painter `poly(color,points)`, `ellipse(color,cx,cy,rx,ry)`, `limb(color,a,b,radiusA,radiusB)`, `rect(color,x,y,w,h)` accept logical coords, emit clipped integer native pixels. Pose projection uses lateral/forward/height with five views.
-- [ ] Use test-first contract from Task 1. Add complete native-cell/direction/variant and weapon palette tests. Verify actual RED.
-- [ ] Implement anatomy and attachment rendering; hero/1x paths remain unchanged.
-- [ ] Run focused tests plus existing NativePixelArt, HeroHandArt, HeroArmorArt and Issue210PixelAtlasIsolation. Expected all pass.
+- [x] Use test-first contract from Task 1. Add complete native-cell/direction/variant and weapon palette tests. Verify actual RED.
+- [x] Implement anatomy and attachment rendering; hero/1x paths remain unchanged.
+- [x] Run focused tests plus existing NativePixelArt, HeroHandArt, HeroArmorArt and Issue210PixelAtlasIsolation. Expected all pass.
 
 ### Task 3: Live atlas residency
 **Files:** pixelSpriteAtlas.ts, IsometricScene.ts, Issue208IsometricAreaContext.test.ts.
 **Interfaces:** `directionalPixelAtlasKey(actor,view,variant?:number)`; default 0 legacy key, nonzero bounded recipe suffix; scene resolves enemy variant from stable ENEMY/id for living/death.
-- [ ] Test distinct canonical variant keys, non-fighter legacy keys, no per-instance cache growth; test actual scene reuse, .5 scale, same origin/depth and disposal.
-- [ ] Verify RED, implement variant routing and reuse existing LRU.
+- [x] Test distinct canonical variant keys, non-fighter legacy keys, no per-instance cache growth; test actual scene reuse, .5 scale, same origin/depth and disposal.
+- [x] Verify RED, implement variant routing and reuse existing LRU.
 - [ ] Run focused and full checks (npm run check, npm test, npm run build).
 
 ### Task 4: Visual and integration acceptance
@@ -55,3 +55,5 @@
 - RED run [49176768743](https://github.com/Nereziel/dark_fantasy_2d_arpg/actions/runs/49176768743): four expected failures, two controls passed. Extended RED run [49176896105](https://github.com/Nereziel/dark_fantasy_2d_arpg/actions/runs/49176896105): exactly six expected failures (including cache keys and live sprite variant), 27 controls passed. Implemented authored anatomy/recipe/polygon painter and live atlas integration; GREEN and visual evidence not yet observed. Ruling: preserve shieldBash visually on every melee fighter; bow attachment rotates around its real handle. No fresh subagent review available; separate review before integration.
 
 - GREEN run [49177164138](https://github.com/Nereziel/dark_fantasy_2d_arpg/actions/runs/49177164138): 35/35 focused tests passed, all six verified RED assertions resolved. Gallery typecheck [49177262612](https://github.com/Nereziel/dark_fantasy_2d_arpg/actions/runs/49177262612) identified six TypeScript-only errors: tuple-union spread and evolving any leg arrays. Fixed by explicit coordinates and leg types; also exercised movement and zone transition in the existing residency test. Awaiting fresh checks. Ruling: no rendering changes to remedy compile diagnostics.
+
+- Typed candidate `442d3110`: exact branch contract [49177370823](https://github.com/Nereziel/dark_fantasy_2d_arpg/actions/runs/49177370823) GREEN 35/35. Diagnostic branch exact `19852855` (same candidate runtime/tests, three additional gallery files) [49177391410](https://github.com/Nereziel/dark_fantasy_2d_arpg/actions/runs/49177391410): typecheck, focused compatibility suite, production build all SUCCESS; actual PNG generation in progress. Removed temporary RED-or-GREEN workflow before integration PR (historical runs retained); full quality remains strict. Ruling: no workflow accepting RED as success in the release tree. Full suite, final actual art review and integration pending.
