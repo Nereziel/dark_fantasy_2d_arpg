@@ -7,6 +7,8 @@ export type MotionPreference = 'system' | 'reduced' | 'full';
 export type CameraShakePreference = 0 | 0.5 | 1;
 export type UiScalePreference = 0.9 | 1 | 1.1;
 export type PixelFilterPreference = 'sharp' | 'smooth';
+/** Relative to the existing desktop/mobile camera fit; browser-local only. */
+export type CameraZoomPreference = 1 | 1.5 | 2;
 
 export interface VisualPreferences {
   readonly motion: MotionPreference;
@@ -16,6 +18,7 @@ export interface VisualPreferences {
   readonly highContrast: boolean;
   /** Phaser 4 pixel-art texture interpolation; world simulation unaffected. */
   readonly pixelFilter: PixelFilterPreference;
+  readonly cameraZoom: CameraZoomPreference;
 }
 
 export const VISUAL_PREFERENCES_KEY = 'aether-ruin-visual-preferences-v1';
@@ -26,13 +29,15 @@ export const DEFAULT_VISUAL_PREFERENCES: VisualPreferences = Object.freeze({
   uiScale: 1,
   floatingCombatText: true,
   highContrast: false,
-  pixelFilter: 'sharp'
+  pixelFilter: 'sharp',
+  cameraZoom: 1
 });
 
 const motionOptions: readonly MotionPreference[] = ['system', 'reduced', 'full'];
 const shakeOptions: readonly CameraShakePreference[] = [0, 0.5, 1];
 const scaleOptions: readonly UiScalePreference[] = [0.9, 1, 1.1];
 const pixelFilterOptions: readonly PixelFilterPreference[] = ['sharp','smooth'];
+const cameraZoomOptions:readonly CameraZoomPreference[]=[1,1.5,2];
 
 export function normalizeVisualPreferences(input: unknown): VisualPreferences {
   if (!input || typeof input !== 'object' || Array.isArray(input))
@@ -50,7 +55,9 @@ export function normalizeVisualPreferences(input: unknown): VisualPreferences {
     highContrast: typeof value.highContrast === 'boolean'
       ? value.highContrast : DEFAULT_VISUAL_PREFERENCES.highContrast,
     pixelFilter: pixelFilterOptions.includes(value.pixelFilter as PixelFilterPreference)
-      ? value.pixelFilter! : DEFAULT_VISUAL_PREFERENCES.pixelFilter
+      ? value.pixelFilter! : DEFAULT_VISUAL_PREFERENCES.pixelFilter,
+    cameraZoom: cameraZoomOptions.includes(value.cameraZoom as CameraZoomPreference)
+      ? value.cameraZoom! : DEFAULT_VISUAL_PREFERENCES.cameraZoom
   });
 }
 
