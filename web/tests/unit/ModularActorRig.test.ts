@@ -61,6 +61,11 @@ describe('#399 V6 enemy rig contract',()=>{
     expect(frames[2]).toEqual(frames[0]);
     expect(frames[3]).toEqual(frames[0]);
   });
+  it('separates fighter variant keys without multiplying other actor types',()=>{
+    expect(new Set([0,1,2].map(v=>key('banditFighter','s',v))).size,'fighter variant keys collide').toBe(3);
+    expect(key('banditFighter','s',99)).toBe(key('banditFighter','s',0));
+    expect(key('banditFighter','s',NaN)).toBe(key('banditFighter','s',0));
+  });
   it('keeps canonical default and non-fighter texture keys stable',()=>{
     expect(key('banditFighter','s',0)).toBe('ar-pixel-banditFighter-iso-s');
     expect(key('wolf','e',2)).toBe('ar-pixel-wolf-iso-e');

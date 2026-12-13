@@ -26,7 +26,7 @@ jobs:
       - name: Observe actual RED or GREEN contract
         run: |
           set +e
-          npx vitest run tests/unit/ModularActorRig.test.ts --reporter=json --outputFile=modular-rig-contract.json
+          npx vitest run tests/unit/ModularActorRig.test.ts tests/unit/Issue208IsometricAreaContext.test.ts --reporter=json --outputFile=modular-rig-contract.json
           status=$?
           set -e
           node --input-type=module - "$status" <<'JS'
@@ -40,11 +40,13 @@ jobs:
             ['renders three distinct bandit fighter weapons at the same idle pose','fighter variants share the same fixed weapon'],
             ['renders a living archer rather than skeleton facial anatomy','living archer incorrectly uses bone anatomy'],
             ['articulates alternating spider steps at equal body bob','spider gait is frozen at equal bob'],
-            ['has a tapered native wolf contour rather than a block-upscaled silhouette','wolf lacks native silhouette contour']
+            ['has a tapered native wolf contour rather than a block-upscaled silhouette','wolf lacks native silhouette contour'],
+            ['separates fighter variant keys without multiplying other actor types','fighter variant keys collide'],
+            ['shares stable bandit recipe atlases across enemy instances, movement, death and zone exit','live bandits use one fixed appearance']
           ];
           console.log('WG8_MODULAR_RIG_CONTRACT '+JSON.stringify({status,passed:passed.map(t=>t.title),failed:failed.map(t=>({title:t.title,messages:t.failureMessages}))}));
-          if(status===0&&failed.length===0&&passed.length>=6){console.log('GREEN');process.exit(0);}
-          if(status!==1||tests.length!==6||passed.length!==2||failed.length!==4)throw Error('Unexpected RED status');
+          if(status===0&&failed.length===0&&passed.length>=7){console.log('GREEN');process.exit(0);}
+          if(status!==1||failed.length!==expected.length||passed.length<2)throw Error('Unexpected RED status');
           for(const [title,message] of expected){
             const result=failed.find(t=>t.title===title);
             if(!result||!result.failureMessages.some(m=>m.includes(message)))throw Error('Unexpected RED failure '+title);
