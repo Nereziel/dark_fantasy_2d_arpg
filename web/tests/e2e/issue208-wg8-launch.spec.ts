@@ -26,7 +26,9 @@ test('WG8 starts from the character menu and completes and saves the starter hun
   const game = page.locator('.game-screen');
   const canvas = page.locator('canvas[data-renderer="isometric-preview"]');
   await expect(game).toHaveAttribute('data-world-seed', '2246822507');
-  await expect(game).toHaveAttribute('data-player-x', '1540');
+  // Same reference root and manifest, with the validated local arrival offset.
+  await expect(game).toHaveAttribute('data-player-x', '1528');
+  await expect(game).toHaveAttribute('data-player-y', '1828');
   await expect(canvas).toHaveAttribute('data-area-bounds', '8580,5460');
   await expect(canvas).toHaveAttribute('data-enemy-roster-count', '629');
 
@@ -67,6 +69,8 @@ test('WG8 starts from the character menu and completes and saves the starter hun
   await page.reload();
   await continueGame(page);
   await expect(canvas).toHaveAttribute('data-area-bounds', '8580,5460');
+  await expect(game).toHaveAttribute('data-player-x', '1528');
+  await expect(game).toHaveAttribute('data-player-y', '1828');
   await expect(journal).toContainText('Trail of Black Ash');
   await page.getByRole('button', { name: 'Speak to the warden' }).click();
   await expect(vesna).toBeVisible({ timeout: 15_000 });
