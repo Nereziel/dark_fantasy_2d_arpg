@@ -60,14 +60,20 @@ const STRIKES:Partial<Record<HeldWeapon,readonly HandPosture[]>>={
 function posture(kind:HeldWeapon,pose:ArtPose,side:1|-1):HandPosture{
   const guard=GUARD[kind]??GUARD.SWORD!;
   if(kind==='SHIELD')return pose.animation==='block'?[-2.7,8,-3,.25,-.08]:guard;
-  if(kind==='BOW')return guard; // string draw defines the support wrist
+  if(kind==='BOW'){
+    if(pose.animation==='attack'||pose.animation==='cast'){
+      const aim:readonly HandPosture[]=[[.3,8,1,1.3,.04],[.2,11.6,2.5,1.35,.04],[.2,11.6,2.5,1.35,.04],guard];
+      return aim[pose.frame]!;
+    }
+    return guard;
+  }
   if(pose.animation==='attack'||(kind==='STAFF'&&(pose.animation==='cast'||pose.animation==='channel')))
     return (STRIKES[kind]??STRIKES.SWORD!)[pose.frame]!;
   if(pose.moving)return [guard[0],guard[1]+pose.step*side*(kind==='empty'?3:1.2),guard[2],guard[3],guard[4]];
   return guard;
 }
 const bowPull=(pose:ArtPose)=>
-  pose.animation==='cast'||pose.animation==='attack'?[-2,-5,-.5,-.5][pose.frame]!:-.5;
+  pose.animation==='cast'||pose.animation==='attack'?[-3,-8,-.5,-.5][pose.frame]!:-.5;
 const bowNocked=(pose:ArtPose)=>(pose.animation==='cast'||pose.animation==='attack')&&pose.frame<2;
 const poly=(p:Painter,color:string,origin:RigPoint,points:readonly (readonly [number,number])[])=>
   p.poly(color,points.map(([x,y])=>offset(origin,x,y)));
@@ -209,8 +215,11 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
   const q=projection(view,pose),ground=projection(view,{...pose,bob:0}),heavy=recipe.build==='heavy',hunched=recipe.build==='hunched',bone=recipe.body==='bone';
   const [,cos]=VIEWS[view],width=heavy?9.8:recipe.build==='lean'?7:8.2,hip=heavy?5.8:4.7;
   const height=hunched?-4:heavy?1:0,lean=hunched?4:pose.reach*.28;
+  // Aiming turns the shoulder girdle toward the shot, not the head.
+  const bowAim=recipe.main==='BOW'&&(pose.animation==='attack'||pose.animation==='cast');
+  const twist=bowAim?[.8,1.05,1.05,0][pose.frame]!:0;
   const legs=[-1,1].map(side=>{
-    const f=pose.step*side*3.5+(recipe.main==='empty'?0:side*1.1);
+    const f=pose.step*side*3.5+(recipe.main==='empty'?0:side*(twist>0?3:1.1));
     const raised=swingLift(pose,side,2.1);
     const root=v(side*hip,0,16+height*.4-pose.bob);
     const solved=solveTwoBone(root,v(side*(hip+.7),f,1.1+raised),v(side*.15,1,0),8.8,9);
@@ -232,9 +241,9 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
   }
   const armHeight=29+height-pose.bob,upper=heavy?8.2:recipe.build==='lean'?7.3:7.8,lower=heavy?7.8:recipe.build==='lean'?7.1:7.3;
   function solveArm(side:1|-1,held:HeldWeapon,support?:RigVec3){
-    const root=v(side*width,lean,armHeight);
+    const root=v(side*width*Math.cos(twist),lean+side*width*Math.sin(twist),armHeight);
     const [out,forward,down,yaw,tilt]=posture(held,pose,side);
-    const desired=support??v(side*(width+out),lean+forward,armHeight+down);
+    const desired=support??v(root.l+side*out,root.f+forward,root.h+down);
     const solved=solveTwoBone(root,desired,v(side*.75,-.6,-1),upper,lower);
     return {side,held,shoulder:projectVector(ground,root),elbow:projectVector(ground,solved.joint),
       grip:projectVector(ground,solved.end),attachment:createRigAttachment(solved.end,side,yaw,tilt,held==='BOW'?6:0)};
@@ -242,7 +251,9 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
   const mainArm=solveArm(1,recipe.main);
   // Compute the second wrist from the exact string anchor used by the bow
   // painter, not from an unrelated position guessed across the chest.
-  const bowSupport=recipe.main==='BOW'?mainArm.attachment.local(bowPull(pose),0):undefined;
+  // On release the string returns to rest while the draw hand remains by
+  // the cheek for one frame. It no longer needs to chase the relaxed string.
+  const bowSupport=recipe.main==='BOW'?mainArm.attachment.local(bowAim&&pose.frame===2?-8:bowPull(pose),0):undefined;
   const offArm=solveArm(-1,recipe.off,bowSupport);
   const arms=[mainArm,offArm].sort((a,b)=>
     (a.shoulder.depth+a.grip.depth*.5)-(b.shoulder.depth+b.grip.depth*.5)||a.side-b.side);
@@ -268,7 +279,7 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
   // Rear arm behind the body; near arm and its attachment are painted last.
   arm(arms[0]!);
   const shoulder=q(0,lean,29+height),waist=q(0,0,19+height*.3),head=q(0,lean+.3,37+height);
-  const torsoW=width*(.72+.28*Math.abs(cos)),waistW=hip*(.85+.15*Math.abs(cos));
+  const torsoW=twist>0?Math.max(width*.64,Math.abs(mainArm.shoulder.x-offArm.shoulder.x)/2):width*(.72+.28*Math.abs(cos)),waistW=hip*(.85+.15*Math.abs(cos));
   if(bone){
     joint(p,look,shoulder,waist,1.65,1.25,BONE);
     oval(p,look.shadow,offset(waist,0,1.5),waistW,3.5);
@@ -505,13 +516,23 @@ function fallen(p:Painter,recipe:EnemyRigRecipe,look:Look,view:DirectionalPixelV
   for(const side of [-1,1]){
     const color=bone?BONE:tone(look.body,-.16);
     joint(p,look,q(side*2,-4,1),q(side*4,-11,.9),bone?1:2,bone?.85:1.4,color);
-    joint(p,look,q(side*3,4,1.3),q(side*7,6,.8),bone?1.05:1.9,1.1,color);
+    joint(p,look,q(side*3,4,1.3),q(side*5,4,.8),bone?1.05:1.9,1.1,color);
   }
   joint(p,look,hips,shoulders,bone?2.2:4.1,bone?2.7:5,bone?BONE:look.body);
   oval(p,look.shadow,head,4.3,3.3);
   oval(p,recipe.head==='skull'?BONE:recipe.head==='helm'?look.highlight:look.skin,offset(head,-.4,-.4),3.6,2.7);
-  if(recipe.main!=='empty'&&recipe.main!=='BOW')seam(p,STEEL,q(7,5,.6),q(12,13,.4),.85);
-  if(recipe.off==='SHIELD'){const at=q(-7,1,.7);oval(p,look.shadow,at,4.8,2.7);oval(p,SHADE,at,4.1,2.1);}
+  // Lay the actual attachment plane flat beside the wrist. Preserve the
+  // equipped part (blade/axe/mace/bow/staff/shield) rather than a generic bar.
+  const groundedPart=(kind:HeldWeapon,hand:1|-1)=>{
+    if(kind==='empty')return;
+    const grip=v(hand*5,4,.8),yaw=-.8,s=Math.sin(yaw),c=Math.cos(yaw),direction=-hand;
+    const attachment:RigAttachment={grip,local(x,y){
+      const u=x-(kind==='BOW'?6:0);
+      return v(grip.l+direction*(-u*s-y*c),grip.f+u*c-y*s,grip.h);
+    }};
+    weapon(p,kind,attachment,q,pose,look,view);
+  };
+  groundedPart(recipe.main,1);groundedPart(recipe.off,-1);
 }
 
 export function paintOrganicActor(ctx:CanvasRenderingContext2D,recipe:EnemyRigRecipe,look:Look,
