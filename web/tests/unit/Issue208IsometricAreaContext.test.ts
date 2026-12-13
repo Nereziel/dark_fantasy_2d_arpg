@@ -737,7 +737,7 @@ describe('#399 V5 inactive native actor atlas cache',()=>{
     const probe=scene as unknown as {
       ensureAtlas(actor:import('../../src/game/phaser/pixelSpriteAtlas').PixelActor,view:'s'):string;
       pruneActorAtlases():void;
-      sprites:Map<string,Phaser.GameObjects.Sprite>;
+      sprites:Map<string,ReturnType<typeof scene.add.sprite>>;
     };
     const types=['skeleton','skeletonArcher','skeletonMage','wolf','spider','ghoul','zombie','wraith','corruptedBoar','banditFighter','cultMage'] as const;
     const keys=types.map(actor=>probe.ensureAtlas(actor,'s'));
