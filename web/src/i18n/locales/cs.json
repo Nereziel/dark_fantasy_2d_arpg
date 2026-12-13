@@ -1592,6 +1592,8 @@
     "uiScale": "Velikost rozhraní",
     "floatingText": "Plovoucí text poškození",
     "highContrast": "Vysoký kontrast",
+    "cameraZoom": "Přiblížení světa",
+    "zoomDefault": "100 % (výchozí)",
     "pixelFilter": "Vyhlazení pixel artu",
     "pixelSharp": "Ostré pixely",
     "pixelSmooth": "Jemné hrany",
