@@ -1592,6 +1592,8 @@
     "uiScale": "Interface size",
     "floatingText": "Floating damage text",
     "highContrast": "High contrast",
+    "cameraZoom": "World zoom",
+    "zoomDefault": "100% (default)",
     "pixelFilter": "Pixel-art filtering",
     "pixelSharp": "Sharp pixels",
     "pixelSmooth": "Smooth edges",
