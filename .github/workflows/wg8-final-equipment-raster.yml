@@ -1,4 +1,4 @@
-name: WG8 camp arrival before/after raster (branch only)
+name: WG8 paired camp arrival raster (branch only)
 on:
   push:
     branches: [test/wg8-arrival-raster]
@@ -10,24 +10,40 @@ concurrency:
   cancel-in-progress: true
 jobs:
   raster:
-    name: Actual WG8 / ${{ matrix.stage }}
+    name: Actual WG8 / ${{ matrix.variant }}
     runs-on: ubuntu-24.04
     timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
         include:
-          - stage: limbs
-            grep: 'final limb raster'
-          - stage: filter
-            grep: 'final ground gloves'
+          - variant: reference
+            runtime: 9b2bf5816ff2e78aac2b5f1ddd8124dfa34745ab
+          - variant: shifted
+            runtime: a34d427b32b80e8892f6cf720163e2b0653996fc
     defaults:
       run:
         working-directory: web
     env:
       VITE_ACT_I_WG8: '1'
+      WG8_ARRIVAL_VARIANT: ${{ matrix.variant }}
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Preserve identical branch-only diagnostics outside the worktree
+        run: |
+          mkdir -p "$RUNNER_TEMP/arrival-diagnostics"
+          cp tests/e2e/wg8-equipment-raster.ts tests/e2e/wg8-final-equipment-raster.spec.ts "$RUNNER_TEMP/arrival-diagnostics/"
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ matrix.runtime }}
+      - name: Verify the exact runtime and install identical diagnostics
+        env:
+          EXPECTED_RUNTIME: ${{ matrix.runtime }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_RUNTIME"
+          cp "$RUNNER_TEMP/arrival-diagnostics/"*.ts tests/e2e/
+          git diff --exit-code
+          git status --short
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: '26'
@@ -37,10 +53,10 @@ jobs:
       - run: npm run check
       - run: npm run build
       - run: npx playwright install --only-shell chromium
-      - name: Observe actual rendered equipment and filter
+      - name: Compare independent spawn drops on the same reference root
         run: |
           set -o pipefail
-          npx playwright test tests/e2e/wg8-final-equipment-raster.spec.ts --grep "${{ matrix.grep }}" --workers=1 --retries=0 --reporter=list 2>&1 | tee wg8-final-equipment-raster.log
+          npx playwright test tests/e2e/wg8-final-equipment-raster.spec.ts --grep 'final ground gloves' --workers=1 --retries=0 --reporter=list 2>&1 | tee wg8-final-equipment-raster.log
       - name: Require 12 persisted PNGs for every successful lane
         run: |
           node --input-type=module <<'JS'
@@ -58,7 +74,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: wg8-final-equipment-${{ matrix.stage }}
+          name: wg8-arrival-${{ matrix.variant }}
           path: |
             web/wg8-final-equipment-raster.log
             web/test-results/
