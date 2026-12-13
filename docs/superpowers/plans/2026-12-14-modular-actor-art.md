@@ -67,3 +67,5 @@
 Ruling: continue existing #406 with user-authorized refinement before V6b, rather than merging the earlier incomplete rig or opening a parallel feature. Cost if wrong: additional CI churn; benefit: one stable integration boundary.
 
 - V6a2 RED [49178351184](https://github.com/Nereziel/dark_fantasy_2d_arpg/actions/runs/49178351184): 9 existing controls pass, all 8 expected regressions reproduced; sword drift1.2 logical px, forearm min0.835, bow support gap1.489, profile shield width14 vs front14, all three opposite swing frames identical, same final wolf/spider alpha. Direct local-space solver contract authored before production solver. Same-seed natural repro49178374239 running.
+
+- V6a2 candidate82f25305, focused run49178563613 GREEN20/20 (8 prior RED now pass +3 direct kinematics). Self-review found defensive SHIELD posture falls through to generic SWORD attack profile; add targeted RED for independent shield arm before correcting. No new gameplay change.

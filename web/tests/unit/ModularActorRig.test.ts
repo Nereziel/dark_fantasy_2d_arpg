@@ -174,3 +174,16 @@ describe('#399 V6a2 natural grips and grounded poses',()=>{
     expect(alpha('wolf'),'wolf and spider collapse to the same generic oval').not.toBe(alpha('spider'));
   });
 });
+
+describe('#399 V6a2 independent defensive arm',()=>{
+  it('keeps the shield upright while the main weapon strikes',()=>{
+    const traces=traceFrames('banditFighter','s');
+    const faces=Array.from({length:4},(_,i)=>traces[row('attack',i)]!.polys
+      .find(p=>p.color==='#1c2028'&&p.points.length===9)!);
+    for(const shield of faces){
+      expect(shield).toBeDefined();
+      const top=(shield.points[1]!.x+shield.points[2]!.x)/2;
+      expect(Math.abs(top-shield.points[6]!.x),'shield incorrectly follows the sword swing').toBeLessThan(4);
+    }
+  });
+});

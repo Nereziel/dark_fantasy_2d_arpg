@@ -38,8 +38,8 @@ jobs:
           const passed=tests.filter(t=>t.status==='passed');
           const messages=['idle sword is a vertically pasted attachment','forearm shrinks into the wrist during attack','second hand misses the bow string','shield is a billboard rather than a projected attachment','opposite swing frames are identical','wolf and spider collapse to the same generic oval'];
           console.log('WG8_POSTURE_CONTRACT '+JSON.stringify({status,passed:passed.length,failed:failed.map(t=>({title:t.title,error:t.failureMessages[0]?.split('\n')[0]}))}));
-          if(status===0&&failed.length===0&&passed.length>=20){console.log('GREEN');process.exit(0);}
-          if(status!==1||passed.length!==9||failed.length!==8||messages.some(m=>!failed.some(t=>t.failureMessages.some(e=>e.includes(m))))||failed.some(t=>!messages.some(m=>t.failureMessages.some(e=>e.includes(m)))))throw Error('Unexpected RED');
+          if(status===0&&failed.length===0&&passed.length>=21){console.log('GREEN');process.exit(0);}
+          if(status!==1||passed.length!==20||failed.length!==1||!failed[0].failureMessages.some(m=>m.includes('shield incorrectly follows the sword swing')))throw Error('Unexpected RED');
           console.log('Expected RED verified');
           JS
       - uses: actions/upload-artifact@v7.0.2
