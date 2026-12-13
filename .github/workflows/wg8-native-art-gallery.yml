@@ -1,0 +1,63 @@
+name: WG8 native 2x art gallery (branch only)
+on:
+  push:
+    branches: [test/wg8-native-art-gallery]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wg8-native-art-gallery-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gallery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: web
+    env:
+      VITE_ACT_I_WG8: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npx playwright install --only-shell chromium
+      - name: Render actual native pixel art and live game at two zooms
+        run: |
+          set -o pipefail
+          npx vite --host 127.0.0.1 --port 4174 --strictPort > "$RUNNER_TEMP/native-art-vite.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4174/native-art-gallery.html >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:4174/native-art-gallery.html >/dev/null
+          node scripts/native-art-gallery.mjs 2>&1 | tee native-art-gallery.log
+      - name: Verify native visual evidence was persisted
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync,readdirSync} from 'node:fs';
+          const root='native-art-evidence';
+          const expected=['heroes','equipment','monsters','npcs','loot','props','live-100','live-200'];
+          const pngs=readdirSync(root).filter(p=>p.endsWith('.png'));
+          if(pngs.length!==expected.length)throw Error('Missing native gallery images: '+pngs);
+          for(const name of expected){
+            const png=readFileSync(root+'/'+name+'.png');
+            if(png.length<1000||png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a')throw Error('Invalid PNG '+name);
+            console.log(name+' '+png.length+' bytes');
+          }
+          JS
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: wg8-native-art-gallery
+          path: |
+            web/native-art-evidence/
+            web/native-art-gallery.log
+          if-no-files-found: warn
+          retention-days: 14
