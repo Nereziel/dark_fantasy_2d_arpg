@@ -8,6 +8,7 @@ import { VILLAGE_QUESTS } from '../quests/villageQuests';
 import { presentedNpcQuest, questOfferMarker } from '../quests/npcQuestPresentation';
 import { itemDisplayName } from '../items/itemName';
 import { groundLootVisualKind, renderGroundLootTexture, type GroundLootKind } from './groundLootArt';
+import {ART_TEXTURE_SCALE,actorAtlasEvictions,MAX_WARM_ACTOR_ATLASES} from './nativePixelArt';
 import { heroHands, type HeroHands } from './heroHandArt';
 import { heroArmor, heroEquipmentAtlasPrefix, type HeroArmor } from './heroArmorArt';
 import type { ClassId } from '../data/classes';
@@ -105,6 +106,7 @@ export class IsometricScene extends Phaser.Scene {
   private readonly actors = new Map<string, Phaser.GameObjects.Graphics>();
   private readonly sprites = new Map<string, Phaser.GameObjects.Sprite>();
   private readonly heroAtlasKeys=new Set<string>();
+  private readonly actorAtlasLastUsed=new Map<string,number>();
   private heroAtlasPrefix:string|undefined;
   private readonly enemyMotion = new Map<string, EnemyMotionMemory>();
   private actorEnvelope:IsometricRect|null=null;
@@ -121,7 +123,7 @@ export class IsometricScene extends Phaser.Scene {
   private mobilePortrait():boolean {
     return typeof window!=='undefined' && window.matchMedia('(max-width:650px) and (orientation:portrait) and (pointer:coarse)').matches;
   }
-  private cameraZoom():number {return this.mobilePortrait()?.82:1;}
+  private cameraZoom():number {return (this.mobilePortrait()?.82:1)*getVisualPreferences().cameraZoom;}
 
   constructor(private readonly bridge: GameBridge) { super({ key: 'Isometric' }); }
 
@@ -141,6 +143,7 @@ export class IsometricScene extends Phaser.Scene {
     this.syncGround(p);
     // Stable diagnostic value retained for existing browser tooling.
     this.game.canvas.dataset.renderer = 'isometric-preview';
+    this.game.canvas.dataset.nativeArtScale=String(ART_TEXTURE_SCALE);
     this.game.canvas.dataset.projectionOrigin = ORIGIN.x + ',' + ORIGIN.y;
     this.input.mouse?.disableContextMenu();
     this.input.on('pointerdown', this.click, this);
@@ -163,10 +166,13 @@ export class IsometricScene extends Phaser.Scene {
       this.worldLabels.clear();
       this.nextLabelUpdate = 0;
       this.actors.clear();
-      // Remove only scene-owned hero atlases, after their sprite releases them.
-      this.sprites.get('hero')?.destroy();
+      // Release scene-owned actor textures only after every live sprite has
+      // released them. High-resolution atlases must not outlive the scene.
+      for(const sprite of this.sprites.values())sprite.destroy();
       this.sprites.clear();
       this.retainHeroAtlases();
+      for(const key of this.actorAtlasLastUsed.keys())if(this.textures.exists(key))this.textures.remove(key);
+      this.actorAtlasLastUsed.clear();
       this.enemyMotion.clear();
       this.actorEnvelope=null;
       this.bridge.setPopulationCamera(null);
@@ -203,6 +209,8 @@ export class IsometricScene extends Phaser.Scene {
         delete this.game.canvas.dataset.enemyHover;
         delete this.game.canvas.dataset.lootLabels;
         delete this.game.canvas.dataset.heroHandArt;
+        delete this.game.canvas.dataset.nativeArtScale;
+        delete this.game.canvas.dataset.actorAtlasCount;
         this.game.canvas.style.cursor = 'default';
       }
     });
@@ -680,12 +688,12 @@ export class IsometricScene extends Phaser.Scene {
   private renderGroundLoot(key:string,point:Readonly<Point>,kind:GroundLootKind):void {
     const texture='ar-ground-loot-'+kind;
     if(!this.textures.exists(texture)){
-      const registered=this.textures.addCanvas(texture,renderGroundLootTexture(kind));
+      const registered=this.textures.addCanvas(texture,renderGroundLootTexture(kind,ART_TEXTURE_SCALE));
       if(!registered)throw Error('Unable to register ground loot texture: '+texture);
       registered.setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
     let sprite=this.sprites.get(key);
-    if(!sprite){sprite=this.add.sprite(0,0,texture).setOrigin(.5,.5);this.sprites.set(key,sprite);}
+    if(!sprite){sprite=this.add.sprite(0,0,texture).setOrigin(.5,.5).setScale(1/ART_TEXTURE_SCALE);this.sprites.set(key,sprite);}
     else if(sprite.texture.key!==texture)sprite.setTexture(texture);
     const p=project(point);
     sprite.setPosition(p.x,p.y).setDepth(isometricDepth(point)+.5).setVisible(true);
@@ -694,12 +702,12 @@ export class IsometricScene extends Phaser.Scene {
   private renderProp(key:string,point:Readonly<Point>,preset:PropPreset,interactive:boolean):void {
     const texture='ar-prop-'+preset+(interactive?'-active':'-decor');
     if(!this.textures.exists(texture)){
-      const registered=this.textures.addCanvas(texture,renderPropTexture(preset,interactive));
+      const registered=this.textures.addCanvas(texture,renderPropTexture(preset,interactive,ART_TEXTURE_SCALE));
       if(!registered)throw Error('Unable to register prop texture: '+texture);
       registered.setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
     let sprite=this.sprites.get(key);
-    if(!sprite){sprite=this.add.sprite(0,0,texture).setOrigin(.5,56/64);this.sprites.set(key,sprite);}
+    if(!sprite){sprite=this.add.sprite(0,0,texture).setOrigin(.5,56/64).setScale(1/ART_TEXTURE_SCALE);this.sprites.set(key,sprite);}
     else if(sprite.texture.key!==texture)sprite.setTexture(texture);
     const p=project(point);
     sprite.setPosition(p.x,p.y).setDepth(isometricDepth(point)+.5).setVisible(true);
@@ -709,14 +717,14 @@ export class IsometricScene extends Phaser.Scene {
     const preset=this.npcPresets.get(id)??npcVisualPreset(id,'civilian');
     const texture='ar-npc-'+preset;
     if(!this.textures.exists(texture)){
-      const registered=this.textures.addCanvas(texture,renderNpcTexture(preset));
+      const registered=this.textures.addCanvas(texture,renderNpcTexture(preset,ART_TEXTURE_SCALE));
       if(!registered)throw Error('Unable to register NPC texture: '+texture);
       registered.setFilter(Phaser.Textures.FilterMode.NEAREST);
     }
     const key='NPC/'+id;
     let sprite=this.sprites.get(key);
     if(!sprite){
-      sprite=this.add.sprite(0,0,texture).setOrigin(.5,.9);
+      sprite=this.add.sprite(0,0,texture).setOrigin(.5,.9).setScale(1/ART_TEXTURE_SCALE);
       this.sprites.set(key,sprite);
     }else if(sprite.texture.key!==texture)sprite.setTexture(texture);
     const p=project(point);
@@ -739,14 +747,15 @@ export class IsometricScene extends Phaser.Scene {
   private ensureAtlas(actor: PixelActor, view: DirectionalPixelView, hands?:HeroHands, armor?:HeroArmor): string {
     const key = hands?heroEquipmentAtlasPrefix(actor as ClassId,hands,armor)+view:directionalPixelAtlasKey(actor, view);
     if(hands)this.heroAtlasKeys.add(key);
+    else this.actorAtlasLastUsed.set(key,this.time.now);
     if (this.textures.exists(key)) return key;
-    const texture = this.textures.addCanvas(key, renderPixelAtlas(actor, view,hands,armor));
+    const texture = this.textures.addCanvas(key, renderPixelAtlas(actor, view,hands,armor,ART_TEXTURE_SCALE));
     if (!texture) throw new Error('Unable to register pixel atlas: ' + key);
     PIXEL_ANIMATIONS.forEach((animation, row) => {
       for (let frame = 0; frame < PIXEL_ANIMATION_FRAMES; frame++) {
         texture.add(pixelFrame(animation, frame), 0,
-          frame * PIXEL_FRAME_WIDTH, row * PIXEL_FRAME_HEIGHT,
-          PIXEL_FRAME_WIDTH, PIXEL_FRAME_HEIGHT);
+          frame * PIXEL_FRAME_WIDTH*ART_TEXTURE_SCALE, row * PIXEL_FRAME_HEIGHT*ART_TEXTURE_SCALE,
+          PIXEL_FRAME_WIDTH*ART_TEXTURE_SCALE, PIXEL_FRAME_HEIGHT*ART_TEXTURE_SCALE);
       }
     });
     return key;
@@ -761,7 +770,7 @@ export class IsometricScene extends Phaser.Scene {
     const texture = this.ensureAtlas(actor, view,hands,armor);
     let sprite = this.sprites.get(key);
     if (!sprite) {
-      sprite = this.add.sprite(0, 0, texture, pixelFrame(pose, frame)).setOrigin(0.5, 0.9);
+      sprite = this.add.sprite(0, 0, texture, pixelFrame(pose, frame)).setOrigin(0.5, 0.9).setScale(1/ART_TEXTURE_SCALE);
       this.sprites.set(key, sprite);
     } else if (sprite.texture.key !== texture) sprite.setTexture(texture);
     sprite.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
@@ -775,6 +784,18 @@ export class IsometricScene extends Phaser.Scene {
       if(this.game.canvas.dataset.heroHandArt!==sprite.texture.key)
         this.game.canvas.dataset.heroHandArt=sprite.texture.key;
     }
+  }
+
+  private pruneActorAtlases():void{
+    if(this.actorAtlasLastUsed.size>MAX_WARM_ACTOR_ATLASES){
+      const active=new Set([...this.sprites.values()].map(sprite=>sprite.texture.key));
+      for(const key of actorAtlasEvictions(this.actorAtlasLastUsed,active)){
+        if(this.textures.exists(key))this.textures.remove(key);
+        this.actorAtlasLastUsed.delete(key);
+      }
+    }
+    const count=String(this.actorAtlasLastUsed.size+this.heroAtlasKeys.size);
+    if(this.game.canvas.dataset.actorAtlasCount!==count)this.game.canvas.dataset.actorAtlasCount=count;
   }
 
   private combatArea(points: readonly Point[], color: number, alpha: number): void {
@@ -1072,6 +1093,7 @@ export class IsometricScene extends Phaser.Scene {
     for (const [key, sprite] of this.sprites) {
       if (!visible.has(key)) { sprite.destroy(); this.sprites.delete(key); this.facingMemory.delete(key); }
     }
+    this.pruneActorAtlases();
     for (const id of this.enemyMotion.keys()) {
       if (!visible.has('ENEMY/' + id)) this.enemyMotion.delete(id);
     }

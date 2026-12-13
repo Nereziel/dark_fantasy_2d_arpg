@@ -17,6 +17,7 @@ import { paintHeldWeapon, type HeroHands } from './heroHandArt';
 import { paintHeroChest, paintHeroHelmet, paintHeroGreaves, paintHeroGauntletCuff,
   paintHeroGauntletGrip, type HeroArmor } from './heroArmorArt';
 import type { DirectionalPixelView } from './isometricActorFacing';
+import {paintNativeRect,paletteMaterial,pixelTone,type ArtScale,type PixelMaterial} from './nativePixelArt';
 
 export const PIXEL_ANIMATIONS = [
   'idle', 'walk', 'run', 'attack', 'cast', 'channel', 'hit', 'block', 'dodge', 'death'
@@ -92,21 +93,26 @@ export function pixelFrame(animation: PixelAnimation, frame: number): string {
   return animation + '-' + Math.max(0, Math.min(3, Math.floor(Number.isFinite(frame) ? frame : 0)));
 }
 
-/** Last line of defense: never paint into another animation cell. */
-function paintCellRect(ctx: CanvasRenderingContext2D, color: string,
-  x: number, y: number, w: number, h: number): void {
-  const left = Math.max(0, Math.round(x));
-  const top = Math.max(0, Math.round(y));
-  const right = Math.min(PIXEL_FRAME_WIDTH, Math.round(x) + w);
-  const bottom = Math.min(PIXEL_FRAME_HEIGHT, Math.round(y) + h);
-  if (right <= left || bottom <= top) return;
-  ctx.fillStyle = color;
-  ctx.fillRect(left, top, right - left, bottom - top);
+/** Material identity follows the actor's actual palette and silhouette,
+ * never an item's rarity or the game simulation. Explicit equipment colors
+ * are handled by the shared material palette. */
+function actorMaterial(look:PixelActorLook,color:string):PixelMaterial{
+  if(color===look.shadow)return 'flat';
+  const equipped=paletteMaterial(color);
+  if(equipped!=='flat')return equipped;
+  if(color===look.skin)return look.shape==='ghost'?'arcane':'skin';
+  if(color!==look.body&&color!==look.highlight&&color!==look.accent)return 'flat';
+  if(look.shape==='beast'||look.shape==='boar')return 'fur';
+  if(look.shape==='spider')return 'chitin';
+  if(look.shape==='skeleton')return 'bone';
+  if(look.shape==='ghost')return 'arcane';
+  if(look.shape==='brute'||look.shape==='warrior')return 'metal';
+  return color===look.accent?'leather':'cloth';
 }
 
 /** One 48×56 pixel-art frame, rooted at feet for collision/health-bar alignment. */
 function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: PixelActorLook,
-  animation: PixelAnimation, frame: number, view: DirectionalPixelView, hands?:HeroHands, armor?:HeroArmor): void {
+  animation: PixelAnimation, frame: number, view: DirectionalPixelView, hands?:HeroHands, armor?:HeroArmor,scale:ArtScale=1): void {
   const run = animation === 'run' || animation === 'dodge';
   const stride = animation === 'walk' || run ? [-3,1,4,-1][frame]! : 0;
   const bob = animation === 'idle' || animation === 'channel' ? [0,-1,0,1][frame]!
@@ -126,14 +132,19 @@ function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: Pixe
   const collapse = falling && frame < 3 ? [0.84,0.62,0.38][frame]! : 1;
   const rect = (target: CanvasRenderingContext2D, color: string,
     rx: number, ry: number, w: number, h: number): void => {
-    const top = Math.round(51 + (ry - 51) * collapse);
-    const bottom = Math.round(51 + (ry + h - 51) * collapse);
-    paintCellRect(target, color, rx, top, w, Math.max(1, bottom - top));
+    const top = Math.round((51 + (ry - 51) * collapse)*scale)/scale;
+    const bottom = Math.round((51 + (ry + h - 51) * collapse)*scale)/scale;
+    paintNativeRect(target,color,rx,top,w,Math.max(1/scale,bottom-top),
+      PIXEL_FRAME_WIDTH,PIXEL_FRAME_HEIGHT,scale,scale===2?actorMaterial(look,color):'flat');
   };
   if (falling && frame >= 3) {
     rect(ctx,look.shadow,10,46,29,5);
     rect(ctx,look.body,12,43,25,4);
     rect(ctx,look.accent,35,44,5,3);
+    if(scale===2){
+      rect(ctx,pixelTone(look.body,.24),13,43.5,8,.5);
+      rect(ctx,pixelTone(look.body,-.2),27,45.5,8,.5);
+    }
     return;
   }
   rect(ctx,'#10131d',x-13,50,27,4);
@@ -159,6 +170,18 @@ function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: Pixe
     } else {
       rect(ctx,look.accent,x+10,view === 'e' ? 32+y : 37+y,4,4);
     }
+    if(scale===2){
+      // Segmented legs and small pairs of eye glints, respecting native view.
+      for(let i=0;i<4;i++){
+        const lx=Math.max(0,x-22-i%2*2),rx=Math.min(PIXEL_FRAME_WIDTH-4,x+18+i%2*2);
+        rect(ctx,pixelTone(look.body,.28),lx+.5,32+i*4+y,2,.5);
+        rect(ctx,pixelTone(look.body,-.22),rx+.5,35+i*4+y,2,.5);
+      }
+      rect(ctx,pixelTone(look.highlight,.22),x-4,30+y,8,.5);
+      if(view==='s'){
+        for(const ox of [-5.5,-3.5,3.5,5.5])rect(ctx,'#d7e9a1',x+ox,36.5+y,.5,.5);
+      }else if(view!=='n')rect(ctx,'#d7e9a1',x+10.5,view==='e'?32.5+y:37.5+y,.5,.5);
+    }
     return;
   }
   if (look.shape === 'beast' || look.shape === 'boar') {
@@ -180,6 +203,24 @@ function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: Pixe
     rect(ctx,look.body,headX+10,headY-3,5,7);
     if (look.shape==='boar' && view !== 'n') rect(ctx,BONE,headX+12,headY+13,7,3);
     else rect(ctx,look.shadow,Math.max(0,x-23),30+y,9,4);
+    if(scale===2){
+      // Fur ridge, narrow ear interiors, muzzle and tusk details.
+      rect(ctx,pixelTone(look.highlight,.24),x-6,29+y,8,.5);
+      for(const dx of [-10,-4,2]){
+        rect(ctx,pixelTone(look.body,-.23),x+dx,35+y,3,.5);
+        rect(ctx,pixelTone(look.body,.22),x+dx+2,35.5+y,1,.5);
+      }
+      rect(ctx,look.shadow,headX+3.5,headY-2,2,2.5);
+      rect(ctx,look.shadow,headX+11,headY-1.5,1.5,2);
+      if(view!=='n'){
+        rect(ctx,look.shadow,headX+8,headY+5.5,2.5,1);
+        rect(ctx,'#e7d5ad',headX+9.5,headY+5.5,.5,.5);
+        rect(ctx,look.shadow,headX+12,headY+9.5,3,1.5);
+        rect(ctx,pixelTone(look.skin,-.35),headX+10,headY+12,5,.5);
+        if(look.shape==='boar')rect(ctx,'#f1e2bb',headX+13,headY+13,.5,2);
+        else rect(ctx,BONE,headX+13,headY+12.5,1,1);
+      }
+    }
     return;
   }
   if (look.shape === 'ghost') {
@@ -197,6 +238,15 @@ function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: Pixe
     } else {
       rect(ctx,look.accent,x+(view === 'e' ? 7 : 4),23+y,5,4);
       rect(ctx,look.shadow,x+4,30+y,6,11);
+    }
+    if(scale===2){
+      for(const dx of [-10,-6,5,9]){
+        rect(ctx,pixelTone(look.highlight,.22),x+dx,32+y,1,5);
+        rect(ctx,pixelTone(look.body,-.28),x+dx+.5,37+y,1,6);
+      }
+      if(view==='s'){
+        rect(ctx,'#f4d8ff',x-6,22.5+y,2,.5);rect(ctx,'#f4d8ff',x+4,22.5+y,2,.5);
+      }else if(view==='e'||view==='se')rect(ctx,'#f4d8ff',x+(view==='e'?8:5),23.5+y,2,.5);
     }
     return;
   }
@@ -223,7 +273,14 @@ function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: Pixe
   if (view === 'n' || view === 'ne') rect(ctx,look.shadow,x-3,26+y,6,13);
   else rect(ctx,look.accent,x-3,26+y,6,13);
   if (skeleton) {
-    for(let i=0;i<3;i++) rect(ctx,look.shadow,x-8,28+i*4+y,16,2);
+    for(let i=0;i<3;i++){
+      rect(ctx,look.shadow,x-8,28+i*4+y,16,2);
+      if(scale===2){
+        rect(ctx,BONE,x-7,27.5+i*4+y,6,.5);
+        rect(ctx,BONE,x+1,27.5+i*4+y,6,.5);
+        rect(ctx,pixelTone(BONE,-.25),x-1,29+i*4+y,2,1.5);
+      }
+    }
   } else if (view === 'n' || view === 'ne') {
     rect(ctx,look.highlight,x-7,27+y,14,2);
     rect(ctx,look.shadow,x-8,35+y,16,3);
@@ -241,7 +298,29 @@ function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: Pixe
     if(look.shape==='cleric') rect(ctx,look.accent,x-2,7+y,4,18);
     if(look.shape==='brute') rect(ctx,look.accent,x-14,9+y,28,5);
     const eye = skeleton?'#252b34':'#24232d';
-    if (view === 's') {
+    if(scale===2){
+      // Native facial planes and brows. Back views never receive front eyes.
+      const skin=skeleton?BONE:look.skin,shade=pixelTone(skin,-.28),light=pixelTone(skin,.24);
+      const eyes=view==='s'?[-5.5,3.5]:view==='se'?[1.5,7.5]:view==='e'?[6.5]:[];
+      for(const ox of eyes){
+        rect(ctx,shade,x+ox-.5,16.5+y,3.5,.5);
+        rect(ctx,eye,x+ox,17.5+y,skeleton?3:2.5,skeleton?2.5:1.5);
+        if(!skeleton)rect(ctx,light,x+ox+.5,17.5+y,.5,.5);
+      }
+      if(eyes.length){
+        const nose=view==='s'?-.5:view==='se'?5:10;
+        rect(ctx,shade,x+nose,18.5+y,1,2.5);
+        rect(ctx,light,x+nose-.5,18.5+y,.5,1.5);
+        rect(ctx,skeleton?eye:shade,x+(view==='s'?-2.5:nose-1.5),22+y,view==='s'?5:3,.5);
+        if(skeleton)for(let tooth=0;tooth<4;tooth++)
+          rect(ctx,eye,x+(view==='s'?-2:nose-1)+tooth,22.5+y,.5,1);
+        if(look.shape==='undead'){
+          rect(ctx,pixelTone(look.accent,-.25),x+(view==='s'?-5:4),21+y,2,.5);
+          rect(ctx,pixelTone(skin,-.42),x+(view==='s'?-4.5:4.5),21.5+y,.5,1.5);
+        }
+      }else if(view==='ne')rect(ctx,shade,x+7.5,17+y,1.5,2.5);
+      rect(ctx,pixelTone(hood?look.body:look.highlight,.18),x-8,9+y,8,.5);
+    }else if (view === 's') {
       rect(ctx,eye,x-6,17+y,4,3);
       rect(ctx,eye,x+3,17+y,4,3);
     } else if (view === 'se') {
@@ -341,24 +420,24 @@ function paintFrame(ctx: CanvasRenderingContext2D, actor: PixelActor, look: Pixe
 }
 
 /** Generates a complete Phaser-ready atlas canvas with named frames. */
-export function renderPixelAtlas(actor: PixelActor, view: DirectionalPixelView = 's', hands?:HeroHands, armor?:HeroArmor): HTMLCanvasElement {
+export function renderPixelAtlas(actor: PixelActor, view: DirectionalPixelView = 's', hands?:HeroHands, armor?:HeroArmor,scale:ArtScale=1): HTMLCanvasElement {
   const look = PIXEL_ACTOR_LOOKS[actor];
   const hero=HERO_GLYPH_CLASSES.includes(actor as ClassId);
   const equipped=hero?hands:undefined;
   const equippedArmor=hero?armor:undefined;
   const canvas = document.createElement('canvas');
-  canvas.width = PIXEL_FRAME_WIDTH * PIXEL_ANIMATION_FRAMES;
-  canvas.height = PIXEL_FRAME_HEIGHT * PIXEL_ANIMATIONS.length;
+  canvas.width = PIXEL_FRAME_WIDTH * PIXEL_ANIMATION_FRAMES * scale;
+  canvas.height = PIXEL_FRAME_HEIGHT * PIXEL_ANIMATIONS.length * scale;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Pixel atlas requires Canvas2D');
   ctx.imageSmoothingEnabled = false;
   PIXEL_ANIMATIONS.forEach((animation,row) => {
     for(let frame=0;frame<PIXEL_ANIMATION_FRAMES;frame++) {
       ctx.save();
-      ctx.translate(frame*PIXEL_FRAME_WIDTH,row*PIXEL_FRAME_HEIGHT);
+      ctx.translate(frame*PIXEL_FRAME_WIDTH*scale,row*PIXEL_FRAME_HEIGHT*scale);
       // A stationary pose must not translate the body or its ground contact.
       // Preserve the four named cells, but use the planted idle drawing in all.
-      paintFrame(ctx,actor,look,animation,animation === 'idle' ? 0 : frame,view,equipped,equippedArmor);
+      paintFrame(ctx,actor,look,animation,animation === 'idle' ? 0 : frame,view,equipped,equippedArmor,scale);
       ctx.restore();
     }
   });

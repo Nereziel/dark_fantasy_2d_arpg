@@ -1,5 +1,6 @@
 // MIT — original isometric prop art. Presentation, never game authority.
 import type {Point} from '../core/types';
+import {paintNativeRect,paletteMaterial,type ArtScale} from './nativePixelArt';
 import type {CryptThemePlan,CryptProp} from '../world/cryptTheme';
 
 export const PROP_PRESETS=['chest','crate','barrel','sarcophagus','coffin','urn','evidence','shrine','door','lockedDoor','lever','trap','rune','secret','lore','gravestone','lantern','candelabrum','ossuary','poisonUrn'] as const;
@@ -166,14 +167,26 @@ export function propArt(preset:PropPreset,interactive:boolean):PropShape[]{
   return shapes;
 }
 
-export function renderPropTexture(preset:PropPreset,interactive:boolean):HTMLCanvasElement{
-  const canvas=document.createElement('canvas');canvas.width=64;canvas.height=64;
+export function renderPropTexture(preset:PropPreset,interactive:boolean,scale:ArtScale=1):HTMLCanvasElement{
+  const canvas=document.createElement('canvas');canvas.width=64*scale;canvas.height=64*scale;
   const ctx=canvas.getContext('2d');if(!ctx)throw Error('Prop art requires Canvas2D');
-  ctx.translate(32,56);
   ctx.imageSmoothingEnabled=false;
+  if(scale===1)ctx.translate(32,56);
   for(const shape of propArt(preset,interactive)){
     ctx.fillStyle=shape.color;ctx.beginPath();
-    shape.points.forEach((p,i)=>i===0?ctx.moveTo(p.x,p.y):ctx.lineTo(p.x,p.y));ctx.closePath();ctx.fill();
+    shape.points.forEach((p,i)=>{
+      const x=scale===1?p.x:(p.x+32)*scale,y=scale===1?p.y:(p.y+56)*scale;
+      if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+    });
+    ctx.closePath();
+    const material=scale===2?paletteMaterial(shape.color):'flat';
+    if(material==='flat'){ctx.fill();continue;}
+    // Native material detail clipped to the actual authored polygon.
+    const xs=shape.points.map(p=>p.x+32),ys=shape.points.map(p=>p.y+56);
+    const x=Math.min(...xs),y=Math.min(...ys);
+    ctx.save();ctx.clip();
+    paintNativeRect(ctx,shape.color,x,y,Math.max(...xs)-x,Math.max(...ys)-y,64,64,scale,material);
+    ctx.restore();
   }
   return canvas;
 }

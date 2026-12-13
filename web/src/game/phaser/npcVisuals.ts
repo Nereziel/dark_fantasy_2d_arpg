@@ -1,6 +1,7 @@
 // MIT — original civilian pixel art. Visual identity is not gameplay authority.
 import type { TownServiceRole } from '../world/townManifest';
 import { VILLAGE_QUESTS } from '../quests/villageQuests';
+import {paintNativeRect,paletteMaterial,pixelTone,type ArtScale,type PixelMaterial} from './nativePixelArt';
 
 export const NPC_FRAME_WIDTH=48;
 export const NPC_FRAME_HEIGHT=56;
@@ -48,7 +49,7 @@ const PALETTES:Readonly<Record<Exclude<NpcVisualPreset,'waystone'>,Palette>>={
  * Transparent background, planted feet at y=50; costume/props are inside the
  * same frame and depth as the body. No weapons, combat class or status tint.
  */
-export function npcPixels(preset:NpcVisualPreset):NpcPixel[]{
+export function npcPixels(preset:NpcVisualPreset,fine=false):NpcPixel[]{
   const pixels:NpcPixel[]=[];
   const rect=(color:string,x:number,y:number,w:number,h:number)=>{pixels.push({color,x,y,w,h});};
   const outline='#171b22',boot='#29262b',metal='#aebbc0',gold='#cfaa66',paper='#e6d3a2',leather='#563b2b';
@@ -58,6 +59,10 @@ export function npcPixels(preset:NpcVisualPreset):NpcPixel[]{
     rect(outline,17,15,14,27);rect('#4a545c',18,16,12,26);rect('#8b9896',20,16,3,24);
     rect('#64777a',20,8,8,8);rect('#a2bcba',22,6,4,3);
     rect('#88d7cc',23,20,3,10);rect('#88d7cc',20,25,9,3);
+    if(fine){
+      rect('#ddf4e4',24,20.5,.5,8);rect('#ddf4e4',21,25.5,7,.5);
+      rect('#353f43',19.5,33,3,.5);rect('#a2bcba',22,34,.5,3);
+    }
     return pixels;
   }
   const [cloth,light,shade,trim,skin,hair]=PALETTES[preset];
@@ -79,8 +84,20 @@ export function npcPixels(preset:NpcVisualPreset):NpcPixel[]{
   rect(outline,24+wide,26,6,13);rect(cloth,24+wide,25,5,10);rect(skin,24+wide,35,5,4);
   rect(outline,15,10,18,14);rect(hair,16,9,16,8);
   rect(skin,18,13,13,10);rect('#b98d74',18,19,4,4);
-  rect(outline,24,16,2,2);rect(outline,29,16,2,2);
-  rect(hair,16,12,3,8);rect('#302b2e',25,21,5,1);
+  if(fine){
+    // Native three-quarter face: brow, two narrow eyes, nose, jaw and lips.
+    rect(pixelTone(skin,-.28),23.5,15,3,.5);rect(pixelTone(skin,-.28),28.5,15,3,.5);
+    rect(outline,24,16,2,1.5);rect(outline,29,16,1.5,1.5);
+    rect(pixelTone(skin,.35),24,16,.5,.5);
+    rect(pixelTone(skin,.22),27,17,1,2.5);
+    rect(pixelTone(skin,-.30),28,18,.5,2);
+    rect('#302b2e',25.5,21,4,.5);
+    rect(pixelTone(skin,.19),23,20,2,.5);
+    rect(hair,16,12,3,8);
+  }else{
+    rect(outline,24,16,2,2);rect(outline,29,16,2,2);
+    rect(hair,16,12,3,8);rect('#302b2e',25,21,5,1);
+  }
   rect(shade,17,34,14,3);rect(trim,23,34,4,3);
 
   switch(preset){
@@ -154,15 +171,63 @@ export function npcPixels(preset:NpcVisualPreset):NpcPixel[]{
       rect(shade,12,27,4,13);rect(cloth,31,34,8,10);
       break;
   }
+  if(fine){
+    // Small profession-specific details inside the existing costume/props.
+    const seam=pixelTone(cloth,-.25),glint=pixelTone(trim,.3);
+    switch(preset){
+      case 'warden':
+        rect(glint,26,22.5,2,.5);rect(seam,10,26,1,12);
+        rect('#a68159',38,28.5,3,.5);rect('#a68159',38,33.5,3,.5);break;
+      case 'smith':case 'village-smith':
+        rect('#dce2d8',30,13.5,8,.5);rect('#32363b',41,14.5,.5,4);
+        for(let i=0;i<4;i++){rect('#cfaa66',19+i*2.5,41,1,.5);}
+        rect(pixelTone(skin,-.28),8,34,3,.5);rect(pixelTone(skin,-.28),37,34,3,.5);break;
+      case 'merchant':
+        rect(glint,36.5,39.5,1.5,.5);rect('#563b2b',32,35.5,9,.5);
+        for(let i=0;i<3;i++)rect(glint,9+i*2,36,.5,1);break;
+      case 'healer':
+        rect('#d9f4e4',39,7.5,4,.5);rect(pixelTone(trim,-.2),23,28,.5,4);break;
+      case 'village-healer':
+        rect('#dce7dc',38.5,32,1,6);rect(glint,16,26,3,.5);break;
+      case 'apothecary':
+        rect('#d6f1dd',35,31,.5,6);rect('#f3cfd5',41,33,.5,5);
+        rect('#563b2b',35,39.5,8,.5);break;
+      case 'keeper':
+        for(let i=0;i<3;i++)rect('#967f5e',9,34+i*2,4,.5);
+        rect(glint,39,41,1,.5);break;
+      case 'village-quest':
+        for(let i=0;i<3;i++)rect('#a68159',36,33+i*1.5,6,.5);break;
+      case 'village-supplies':
+        rect('#f1ddb3',38.5,34,.5,7);rect('#f1ddb3',34,35.5,8,.5);break;
+      case 'resident-mira':
+        rect(pixelTone(hair,.24),14,17,.5,7);rect(seam,19,38,1,6);break;
+      case 'resident-toma':
+        rect(glint,10,39,3,.5);rect(seam,17,26,.5,9);break;
+      case 'resident-lio':
+        rect(glint,17,25.5,3,.5);rect(seam,33,36,1,5);break;
+    }
+  }
   return pixels;
 }
 
-export function renderNpcTexture(preset:NpcVisualPreset):HTMLCanvasElement{
+function npcMaterial(preset:NpcVisualPreset,color:string):PixelMaterial{
+  const explicit=paletteMaterial(color);
+  if(explicit!=='flat'||preset==='waystone')return explicit;
+  const [cloth,light,shade,trim,skin,hair]=PALETTES[preset];
+  if(color===shade)return 'flat';
+  if(color===skin)return 'skin';
+  if(color===hair)return 'fur';
+  if(color===cloth||color===light)return 'cloth';
+  return color===trim?'leather':'flat';
+}
+
+export function renderNpcTexture(preset:NpcVisualPreset,scale:ArtScale=1):HTMLCanvasElement{
   const canvas=document.createElement('canvas');
-  canvas.width=NPC_FRAME_WIDTH;canvas.height=NPC_FRAME_HEIGHT;
+  canvas.width=NPC_FRAME_WIDTH*scale;canvas.height=NPC_FRAME_HEIGHT*scale;
   const ctx=canvas.getContext('2d');
   if(!ctx)throw Error('NPC art requires Canvas2D');
   ctx.imageSmoothingEnabled=false;
-  for(const p of npcPixels(preset)){ctx.fillStyle=p.color;ctx.fillRect(p.x,p.y,p.w,p.h);}
+  for(const p of npcPixels(preset,scale===2))paintNativeRect(ctx,p.color,p.x,p.y,p.w,p.h,
+    NPC_FRAME_WIDTH,NPC_FRAME_HEIGHT,scale,scale===2?npcMaterial(preset,p.color):'flat');
   return canvas;
 }

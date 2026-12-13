@@ -1,7 +1,7 @@
 <script lang="ts">
   import { _ as t } from 'svelte-i18n';
   import type { VisualPreferences, MotionPreference, CameraShakePreference,
-    UiScalePreference, PixelFilterPreference } from '../game/ui/visualPreferences';
+    UiScalePreference, PixelFilterPreference, CameraZoomPreference } from '../game/ui/visualPreferences';
   import type { AudioPreferences } from '../game/audio/audioPreferences';
   import type { WorldHudPreferences, LootLabelMode } from '../game/ui/worldReadability';
   import AudioVolumePanel from './AudioVolumePanel.svelte';
@@ -79,6 +79,15 @@
         <option value="0.9">90%</option>
         <option value="1">100%</option>
         <option value="1.1">110%</option>
+      </select>
+    </div>
+    <div class="setting-row">
+      <label for="visual-camera-zoom">{$t('visualSettings.cameraZoom')}</label>
+      <select id="visual-camera-zoom" data-testid="visual-camera-zoom" value={String(preferences.cameraZoom)}
+        onchange={event=>change({cameraZoom:Number(event.currentTarget.value) as CameraZoomPreference})}>
+        <option value="1">{$t('visualSettings.zoomDefault')}</option>
+        <option value="1.5">150%</option>
+        <option value="2">200%</option>
       </select>
     </div>
     <div class="setting-row">
