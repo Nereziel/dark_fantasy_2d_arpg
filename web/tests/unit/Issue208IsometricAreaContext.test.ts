@@ -55,10 +55,11 @@ vi.mock('phaser', () => {
     getWorldPoint = (x: number, y: number) => ({ x, y });
   }
   class Sprite {
-    originX = 0; originY = 0; depth = 0; visible = true;
+    originX = 0; originY = 0; depth = 0; visible = true; scaleX=1; scaleY=1;
     texture: { key: string;setFilter:ReturnType<typeof vi.fn> };
     constructor(public x: number, public y: number, key: string) { this.texture = { key,setFilter:vi.fn() }; }
     setOrigin = vi.fn((x: number, y: number) => { this.originX = x; this.originY = y; return this; });
+    setScale=vi.fn((x:number,y=x)=>{this.scaleX=x;this.scaleY=y;return this;});
     setPosition = vi.fn((x: number, y: number) => { this.x = x; this.y = y; return this; });
     setDepth = vi.fn((depth: number) => { this.depth = depth; return this; });
     setVisible = vi.fn((visible: boolean) => { this.visible = visible; return this; });
@@ -290,6 +291,7 @@ describe('#329 static NPC scene stability', () => {
     const textures = vi.mocked(scene.textures.addCanvas);
     expect(creation).toHaveBeenCalledTimes(town.length);
     expect(textures).toHaveBeenCalledTimes(town.length);
+    expect(textures.mock.calls.every(([,canvas])=>canvas.width===96&&canvas.height===112)).toBe(true);
     const sprites = creation.mock.results.map(result => result.value);
     for (let tick = 0; tick < 120; tick++) {
       const travel = Math.min(tick, 60) * 0.75;
@@ -308,6 +310,7 @@ describe('#329 static NPC scene stability', () => {
       expect(sprite.depth).toBe(isometricDepth(npc.position) + 0.5);
       expect(sprite.originX).toBe(0.5);
       expect(sprite.originY).toBe(0.9);
+      expect([sprite.scaleX,sprite.scaleY]).toEqual([.5,.5]);
       expect(sprite.visible).toBe(true);
       expect(vi.mocked(sprite.setPosition).mock.calls).toEqual(
         Array.from({ length: 121 }, () => [p.x, p.y]));
@@ -509,6 +512,7 @@ describe('#399 ground loot sprite lifecycle',()=>{
     frame({x:900,y:450});
     expect(creation).toHaveBeenCalledTimes(4);
     expect(textures).toHaveBeenCalledTimes(3);
+    expect(textures.mock.calls.every(([,canvas])=>canvas.width===64&&canvas.height===40)).toBe(true);
     const sprites=creation.mock.results.map(result=>result.value);
     for(const [index,drop] of [first,second,small,armor].entries()){
       const sprite=sprites[index]!;
@@ -516,6 +520,7 @@ describe('#399 ground loot sprite lifecycle',()=>{
       expect([sprite.x,sprite.y,sprite.depth,sprite.originX,sprite.originY])
         .toEqual([p.x,p.y,isometricDepth(drop)+.5,.5,.5]);
       expect(sprite.texture.key).toBe('ar-ground-loot-'+['sword','sword','pouch','armor'][index]);
+      expect([sprite.scaleX,sprite.scaleY]).toEqual([.5,.5]);
       expect(pick(drop).context).toEqual({kind:'LOOT',id:drop.id});
     }
     frame({x:950,y:450});
@@ -552,6 +557,9 @@ describe('#399 V2 hero hand atlas residency',()=>{
     expect(creation).toHaveBeenCalledTimes(1);
     const hero=creation.mock.results[0]!.value;
     const initial=hero.texture.key;
+    expect([hero.scaleX,hero.scaleY]).toEqual([.5,.5]);
+    expect([textures.mock.calls[0]![1].width,textures.mock.calls[0]![1].height]).toEqual([384,1120]);
+    expect(scene.game.canvas.dataset.nativeArtScale).toBe('2');
     expect(initial).toBe('ar-hero-PALADIN-empty-empty-s');
     expect(scene.textures.exists(initial)).toBe(true);
     gear.MAIN_HAND=rollItemForBase('broadsword','a',100,'COMMON',new SeededRng(7))!;
@@ -586,6 +594,7 @@ describe('#399 V2 hero hand atlas residency',()=>{
     const shutdown=vi.mocked(scene.events.once).mock.calls.find(([event])=>event==='shutdown');
     shutdown![1]();
     expect(scene.game.canvas.dataset.heroHandArt).toBeUndefined();
+    expect(scene.game.canvas.dataset.nativeArtScale).toBeUndefined();
     expect(scene.textures.exists(equipped)).toBe(false);
     expect(scene.textures.exists(current.texture.key)).toBe(false);
   });
@@ -717,5 +726,31 @@ describe('#399 V4b glove and boot atlas residency',()=>{
     expect(scene.game.canvas.dataset.heroHandArt).toBeUndefined();
     expect(scene.textures.exists(beforeZone)).toBe(false);
     expect(scene.textures.exists(current.texture.key)).toBe(false);
+  });
+});
+
+
+describe('#399 V5 inactive native actor atlas cache',()=>{
+  it('evicts only unused native actor views and releases the retained ones on shutdown',()=>{
+    const {scene,frame}=setup(false,false,true);
+    frame({x:900,y:500});
+    const probe=scene as unknown as {
+      ensureAtlas(actor:import('../../src/game/phaser/pixelSpriteAtlas').PixelActor,view:'s'):string;
+      pruneActorAtlases():void;
+      sprites:Map<string,Phaser.GameObjects.Sprite>;
+    };
+    const types=['skeleton','skeletonArcher','skeletonMage','wolf','spider','ghoul','zombie','wraith','corruptedBoar','banditFighter','cultMage'] as const;
+    const keys=types.map(actor=>probe.ensureAtlas(actor,'s'));
+    const live=scene.add.sprite(0,0,keys[0]!);
+    probe.sprites.set('ENEMY/native-fixture',live);
+    probe.pruneActorAtlases();
+    expect(scene.textures.exists(keys[0]!)).toBe(true);
+    expect(keys.filter(key=>scene.textures.exists(key))).toHaveLength(9);
+    probe.sprites.delete('ENEMY/native-fixture');live.destroy();
+    probe.pruneActorAtlases();
+    expect(keys.filter(key=>scene.textures.exists(key))).toHaveLength(8);
+    const shutdown=vi.mocked(scene.events.once).mock.calls.find(([event])=>event==='shutdown');
+    shutdown![1]();
+    expect(keys.some(key=>scene.textures.exists(key))).toBe(false);
   });
 });
