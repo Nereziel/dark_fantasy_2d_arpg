@@ -50,6 +50,17 @@ describe('Issue 102: visual preference validation and browser persistence', () =
     });
   });
 
+  it('validates the new browser-only camera zoom and preserves old preference defaults',()=>{
+    expect(normalizeVisualPreferences({pixelFilter:'sharp'}).cameraZoom).toBe(1);
+    for(const cameraZoom of [1,1.5,2])expect(normalizeVisualPreferences({cameraZoom}).cameraZoom).toBe(cameraZoom);
+    for(const cameraZoom of [0,3,-1,NaN,'2',null])expect(normalizeVisualPreferences({cameraZoom}).cameraZoom).toBe(1);
+    const map=new Map<string,string>();
+    const storage={getItem:(key:string)=>map.get(key)??null,setItem:(key:string,value:string)=>map.set(key,value)};
+    expect(writeVisualPreferences(storage,{cameraZoom:2}).cameraZoom).toBe(2);
+    expect(readVisualPreferences(storage).cameraZoom).toBe(2);
+    expect([...map.keys()]).toEqual([VISUAL_PREFERENCES_KEY]);
+  });
+
   it('honors system reduced-motion unless overridden, without changing game timing', () => {
     for (const osReduced of [false, true]) {
       expect(shouldReduceMotion({ ...DEFAULT_VISUAL_PREFERENCES, motion: 'system' }, osReduced))
