@@ -7,12 +7,13 @@ import type {EnemyRigRecipe,HumanoidRecipe,QuadrupedRecipe} from './actorRigReci
 import {createRigPixelPainter,point,offset,type RigPoint,type RigPixelPainter} from './rigPixelPainter';
 import {pixelTone} from './nativePixelArt';
 import {paintHeldWeapon,type HeldWeapon} from './heroHandArt';
+import {createRigAttachment,rigVector as v,solveTwoBone,type RigVec3,type RigAttachment} from './rigKinematics';
 
 type Painter=RigPixelPainter;
 type Look=PixelActorLook;
 type Projected=RigPoint&{depth:number};
 type Project=(lateral:number,forward:number,height:number)=>Projected;
-type ArtPose={animation:PixelAnimation;frame:number;step:number;bob:number;reach:number;lift:number;shift:number};
+type ArtPose={animation:PixelAnimation;frame:number;moving:boolean;step:number;bob:number;reach:number;lift:number;shift:number};
 const DARK='#1c2028', BONE='#d8cba9', STEEL='#a8b7bd', EDGE='#e0e5dd', SHADE='#5b6971',
   WOOD='#815a3d', LEATHER='#523d30', GOLD='#c8a265';
 const tone=pixelTone;
@@ -24,7 +25,7 @@ function poseFor(animation:PixelAnimation,frame:number):ArtPose{
   const walking=animation==='walk'||animation==='run'||animation==='dodge';
   const attack=animation==='attack';
   const casting=animation==='cast'||animation==='channel';
-  return {animation,frame,step:walking?[-1,0,1,0][frame]!:0,
+  return {animation,frame,moving:walking,step:walking?[-1,0,1,0][frame]!:0,
     bob:walking?[0,-1,0,-1][frame]!:0,
     reach:attack?[-3,1,7,2][frame]!:casting?3:0,
     lift:attack?[8,12,4,0][frame]!:casting?[4,9,7,4][frame]!:0,
@@ -37,6 +38,37 @@ function projection(view:DirectionalPixelView,pose:ArtPose):Project{
     return {x:24+pose.shift+l*c+f*s,y:49.5+depth*.34-h+pose.bob,depth};
   };
 }
+const projectVector=(q:Project,a:RigVec3)=>q(a.l,a.f,a.h);
+// Contact frames 0/2 keep both feet on the floor. Opposite limbs lift in
+// frames 1/3; body bob is applied to hips/shoulders, not to planted toes.
+const swingLift=(pose:ArtPose,group:number,amount:number)=>
+  pose.moving&&((pose.frame===1&&group>0)||(pose.frame===3&&group<0))?amount:0;
+type HandPosture=readonly [out:number,forward:number,down:number,yaw:number,tilt:number];
+const GUARD:Partial<Record<HeldWeapon,HandPosture>>={
+  SWORD:[.5,5,-9,.55,.60],AXE:[-.7,5,-10,.7,.78],MACE:[-.9,4.7,-10,.65,.68],
+  DAGGER:[1,5,-8,.45,1.05],STAFF:[1.6,3,-11,.2,.12],
+  BOW:[-1.6,8,-6.6,.5,.12],SHIELD:[-2.2,6,-7,.25,-.10],empty:[1,1,-13,0,0]
+};
+const STRIKES:Partial<Record<HeldWeapon,readonly HandPosture[]>>={
+  SWORD:[[.5,0,-7,.45,-.20],[.5,-2,-3,.5,-.48],[0,8,-5,.55,1.30],[.1,5,-9,.55,.75]],
+  AXE:[[-.6,0,-6,.65,-.18],[-1.5,-2,-2,.7,-.55],[-2,8,-6,.7,1.50],[-1,4,-10,.7,.90]],
+  MACE:[[-.3,-1,-6,.65,-.28],[-1.5,-2,-2,.65,-.65],[-1.9,8,-7,.65,1.65],[-1,4,-10,.65,1.05]],
+  DAGGER:[[1,0,-8,.45,.5],[1,-1,-7,.45,.6],[-1,10,-7,.45,1.55],[1,4,-9,.45,1.1]],
+  STAFF:[[1,3,-11,.3,.16],[.7,5,-9,.4,.32],[.4,8,-8,.55,.66],[1,4,-10,.3,.28]],
+  empty:[[1.2,0,-10,0,0],[1,-2,-7,0,0],[.5,10,-6,0,0],[1,4,-11,0,0]]
+};
+function posture(kind:HeldWeapon,pose:ArtPose,side:1|-1):HandPosture{
+  const guard=GUARD[kind]??GUARD.SWORD!;
+  if(kind==='SHIELD'&&pose.animation==='block')return [-2.7,8,-3,.25,-.08];
+  if(kind==='BOW')return guard; // string draw defines the support wrist
+  if(pose.animation==='attack'||(kind==='STAFF'&&(pose.animation==='cast'||pose.animation==='channel')))
+    return (STRIKES[kind]??STRIKES.SWORD!)[pose.frame]!;
+  if(pose.moving)return [guard[0],guard[1]+pose.step*side*(kind==='empty'?3:1.2),guard[2],guard[3],guard[4]];
+  return guard;
+}
+const bowPull=(pose:ArtPose)=>
+  pose.animation==='cast'||pose.animation==='attack'?[-2,-5,-.5,-.5][pose.frame]!:-.5;
+const bowNocked=(pose:ArtPose)=>(pose.animation==='cast'||pose.animation==='attack')&&pose.frame<2;
 const poly=(p:Painter,color:string,origin:RigPoint,points:readonly (readonly [number,number])[])=>
   p.poly(color,points.map(([x,y])=>offset(origin,x,y)));
 const oval=(p:Painter,color:string,at:RigPoint,rx:number,ry:number)=>p.ellipse(color,at.x,at.y,rx,ry);
@@ -51,15 +83,14 @@ function shadow(p:Painter,wide=14){p.ellipse('#10131d',24,51,wide,3.2);}
 /** Actual grip attachment with a shaped blade, curved bow, rounded shield or
  * articulated shaft. Unknown future families use the established hand art.
  * The arm rig owns the grip; no separately drifting weapon sprite. */
-function weapon(p:Painter,kind:HeldWeapon,grip:RigPoint,side:1|-1,pose:ArtPose,look:Look){
+function weapon(p:Painter,kind:HeldWeapon,attachment:RigAttachment,q:Project,pose:ArtPose,look:Look,view:DirectionalPixelView){
   if(kind==='empty')return;
-  const angle=kind==='SHIELD'?0:pose.animation==='attack'?[ -.22,-.45,.7,.12 ][pose.frame]!*side:0;
-  const c=Math.cos(angle),s=Math.sin(angle);
-  // The wooden bow grip is six local pixels into the arc, even when tilted.
-  const local=(x:number,y:number)=>{const u=(x-(kind==='BOW'?6:0))*side;return point(grip.x+u*c-y*s,grip.y+u*s+y*c);};
+  const local=(x:number,y:number)=>projectVector(q,attachment.local(x,y));
   const shape=(ink:string,points:readonly (readonly [number,number])[])=>p.poly(ink,points.map(([x,y])=>local(x,y)));
   const line=(ink:string,x1:number,y1:number,x2:number,y2:number,a:number,b=a)=>p.limb(ink,local(x1,y1),local(x2,y2),a,b);
-  const dot=(ink:string,x:number,y:number,rx:number,ry:number)=>oval(p,ink,local(x,y),rx,ry);
+  const dot=(ink:string,x:number,y:number,rx:number,ry:number)=>p.poly(ink,Array.from({length:12},(_,i)=>{
+    const a=i*Math.PI/6;return local(x+Math.cos(a)*rx,y+Math.sin(a)*ry);
+  }));
   const handle=()=>{line(DARK,0,-2,0,5,1.4);line(LEATHER,0,-1,0,4,.85);dot(GOLD,0,5,1.3,1);};
   switch(kind){
     case 'SWORD':case 'DAGGER':{
@@ -84,7 +115,7 @@ function weapon(p:Painter,kind:HeldWeapon,grip:RigPoint,side:1|-1,pose:ArtPose,l
       handle();return;
     case 'BOW':{
       const arc=[[0,-16],[4,-12],[6,-6],[6,0],[4,7],[0,13]] as const;
-      const stringPull=pose.animation==='cast'||pose.animation==='attack'?-5:-.5;
+      const stringPull=bowPull(pose);
       line(tone(STEEL,-.12),0,-16,stringPull,0,.4);
       line(tone(STEEL,-.12),stringPull,0,0,13,.4);
       for(let i=0;i<arc.length-1;i++){
@@ -93,7 +124,7 @@ function weapon(p:Painter,kind:HeldWeapon,grip:RigPoint,side:1|-1,pose:ArtPose,l
       }
       line(GOLD,4,-12,6,-6,.65);line(GOLD,6,0,4,7,.6);
       line(LEATHER,6,-2,6,2,1);
-      if(pose.animation==='cast'||pose.animation==='attack'){
+      if(bowNocked(pose)){
         line(WOOD,stringPull,0,9,0,.45);shape(EDGE,[[10,0],[7,-1.5],[7,1.5]]);
       }
       return;
@@ -108,10 +139,17 @@ function weapon(p:Painter,kind:HeldWeapon,grip:RigPoint,side:1|-1,pose:ArtPose,l
       shape(DARK,[[-7,-9],[-3,-12],[3,-12],[7,-9],[7,1],[4,6],[0,9],[-4,6],[-7,1]]);
       shape(SHADE,[[-6,-8],[-2.5,-11],[2.5,-11],[6,-8],[6,1],[3.3,5.5],[0,8],[-3.3,5.5],[-6,1]]);
       shape(tone(look.body,.05),[[-4.8,-7],[-2,-9],[2,-9],[4.8,-7],[4.8,1],[0,6],[-4.8,1]]);
-      line(EDGE,-5.5,-6,-5.5,1,.6);line(GOLD,0,-8,0,5,.65);
-      dot(DARK,0,-2,2.7,2.7);dot(STEEL,-.3,-2.5,2,2);dot(EDGE,-1,-3.3,.7,.7);return;
+      if(back(view)){
+        // The back has a forearm strap and grip instead of a floating boss.
+        line(LEATHER,-4,-5,4,-3,1.25);line(DARK,-4,1,3,3,1.4);
+        line(GOLD,-3,-5,-1,-4,.6);line(LEATHER,-2,1,2,2,.75);
+      }else{
+        line(EDGE,-5.5,-6,-5.5,1,.6);line(GOLD,0,-8,0,5,.65);
+        dot(DARK,0,-2,2.7,2.7);dot(STEEL,-.3,-2.5,2,2);dot(EDGE,-1,-3.3,.7,.7);
+      }
+      return;
     default:
-      paintHeldWeapon(kind,grip.x,grip.y,side,(ink,x,y,w,h)=>p.rect(ink,x,y,w,h));
+      paintHeldWeapon(kind,0,0,1,(ink,x,y,w,h)=>shape(ink,[[x,y],[x+w,y],[x+w,y+h],[x,y+h]]));
   }
 }
 
@@ -168,14 +206,17 @@ function humanoidHead(p:Painter,recipe:HumanoidRecipe,look:Look,view:Directional
 }
 
 function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixelView,pose:ArtPose){
-  const q=projection(view,pose),heavy=recipe.build==='heavy',hunched=recipe.build==='hunched',bone=recipe.body==='bone';
+  const q=projection(view,pose),ground=projection(view,{...pose,bob:0}),heavy=recipe.build==='heavy',hunched=recipe.build==='hunched',bone=recipe.body==='bone';
   const [,cos]=VIEWS[view],width=heavy?9.8:recipe.build==='lean'?7:8.2,hip=heavy?5.8:4.7;
   const height=hunched?-4:heavy?1:0,lean=hunched?4:pose.reach*.28;
   const legs=[-1,1].map(side=>{
-    const f=pose.step*side*3.5;
-    const raised=pose.step*side>0?1.6:0;
-    return {side,hip:q(side*hip,0,16+height*.4),knee:q(side*(hip+.6),f*.5+1,8+raised),
-      foot:q(side*(hip+.7),f,1.1+raised),toe:q(side*(hip+.7),f+2.2,1.1+raised)};
+    const f=pose.step*side*3.5+(recipe.main==='empty'?0:side*1.1);
+    const raised=swingLift(pose,side,2.1);
+    const root=v(side*hip,0,16+height*.4-pose.bob);
+    const solved=solveTwoBone(root,v(side*(hip+.7),f,1.1+raised),v(side*.15,1,0),8.8,9);
+    const toe=v(solved.end.l,solved.end.f+2.2,solved.end.h);
+    return {side,hip:projectVector(ground,root),knee:projectVector(ground,solved.joint),
+      foot:projectVector(ground,solved.end),toe:projectVector(ground,toe)};
   }).sort((a,b)=>a.foot.depth-b.foot.depth);
   for(const leg of legs){
     const color=bone?BONE:tone(look.body,-.18),r=bone?1.15:heavy?2.45:2.05;
@@ -189,19 +230,22 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
     p.limb(look.shadow,leg.foot,leg.toe,r*.85+ .5,r*.88+.35);
     p.limb(bone?BONE:tone(look.body,-.25),offset(leg.foot,-.15,-.4),offset(leg.toe,0,-.4),r*.63,r*.75);
   }
-  const arms=[-1,1].map(side=>{
-    const main=side===1,held=main?recipe.main:recipe.off;
-    const lift=main?pose.lift:pose.animation==='block'?5:0;
-    // Bow is held at the bow grip. Support hand is drawn across the chest
-    // while drawing/casting; all three joints share the same projected pose.
-    const bow=recipe.main==='BOW';
-    const f=main?2+pose.reach:bow?5:1;
-    const lateral=side*(width+2.5);
-    const grip=bow&&main?q(lateral+3,f,20+lift*.45+height):
-      bow&&!main?q(2,f+1,23+lift*.2+height):q(lateral,f,16+lift+height);
-    return {side,held,shoulder:q(side*width,lean,29+height),
-      elbow:q(side*(width+2.1),f*.55+lean,21+lift*.45+height),grip};
-  }).sort((a,b)=>a.shoulder.depth-b.shoulder.depth||a.side-b.side);
+  const armHeight=29+height-pose.bob,upper=heavy?8.2:recipe.build==='lean'?7.3:7.8,lower=heavy?7.8:recipe.build==='lean'?7.1:7.3;
+  function solveArm(side:1|-1,held:HeldWeapon,support?:RigVec3){
+    const root=v(side*width,lean,armHeight);
+    const [out,forward,down,yaw,tilt]=posture(held,pose,side);
+    const desired=support??v(side*(width+out),lean+forward,armHeight+down);
+    const solved=solveTwoBone(root,desired,v(side*.75,-.6,-1),upper,lower);
+    return {side,held,shoulder:projectVector(ground,root),elbow:projectVector(ground,solved.joint),
+      grip:projectVector(ground,solved.end),attachment:createRigAttachment(solved.end,side,yaw,tilt,held==='BOW'?6:0)};
+  }
+  const mainArm=solveArm(1,recipe.main);
+  // Compute the second wrist from the exact string anchor used by the bow
+  // painter, not from an unrelated position guessed across the chest.
+  const bowSupport=recipe.main==='BOW'?mainArm.attachment.local(bowPull(pose),0):undefined;
+  const offArm=solveArm(-1,recipe.off,bowSupport);
+  const arms=[mainArm,offArm].sort((a,b)=>
+    (a.shoulder.depth+a.grip.depth*.5)-(b.shoulder.depth+b.grip.depth*.5)||a.side-b.side);
   function arm(a:typeof arms[number]){
     const raw=bone?BONE:recipe.body==='rag'&&recipe.build==='hunched'?look.skin:look.body;
     const r=bone?1.05:heavy?2.4:2;
@@ -212,11 +256,11 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
       oval(p,look.highlight,offset(a.shoulder,-.35,-.65),r+.4,r*.65);
       if(recipe.body==='plate'||recipe.body==='leather')seam(p,tone(look.highlight,-.25),offset(a.grip,-1.5,-2.5),offset(a.grip,1.5,-2.5),.7);
     }
-    const handSide:1|-1=cos<-.1?(a.side===1?-1:1):(a.side===1?1:-1);
-    weapon(p,a.held,a.grip,handSide,pose,look);
+    weapon(p,a.held,a.attachment,ground,pose,look,view);
     if(a.held!=='SHIELD'){
       oval(p,look.shadow,a.grip,bone?1.45:1.85,1.8);
       oval(p,bone?BONE:look.skin,offset(a.grip,-.25,-.2),bone?1.05:1.45,1.4);
+      if(!bone&&a.held!=='empty')seam(p,tone(look.skin,-.18),offset(a.grip,-.6,.4),offset(a.grip,.8,.2),.35);
       if(recipe.body==='rag'&&recipe.build==='hunched'&&a.held==='empty')
         for(let i=-1;i<=1;i++)seam(p,tone(look.skin,.34),offset(a.grip,i*.8,1),offset(a.grip,i*1.1,3),.42);
     }
@@ -277,6 +321,12 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
   joint(p,look,shoulder,offset(head,0,4.2),1.65,1.85,recipe.head==='skull'?BONE:look.skin);
   humanoidHead(p,recipe,look,view,head,heavy?5.65:5);
   arm(arms[1]!);
+  if(recipe.main==='BOW'&&!back(view)&&arms[0]===offArm){
+    // Fingers cover the string at its real draw point, even when the arm
+    // was rendered behind the torso and the near bow was painted afterward.
+    oval(p,look.shadow,offArm.grip,bone?1.45:1.85,1.8);
+    oval(p,bone?BONE:look.skin,offset(offArm.grip,-.25,-.2),bone?1.05:1.45,1.4);
+  }
   // A small rear quiver or cultist pendant follows the torso, not the weapon.
   if(recipe.main==='BOW'&&back(view)){
     const a=offset(shoulder,-3,-5),b=offset(waist,3,-2);
@@ -286,7 +336,7 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
 }
 
 function quadruped(p:Painter,recipe:QuadrupedRecipe,look:Look,view:DirectionalPixelView,pose:ArtPose){
-  const boar=recipe.breed==='boar',q=projection(view,pose),reach=pose.reach*.45;
+  const boar=recipe.breed==='boar',q=projection(view,pose),ground=projection(view,{...pose,bob:0}),reach=pose.reach*.45;
   const chest=q(0,7+reach,boar?15:16),rump=q(0,-8,boar?13:14);
   const head=q(0,13+reach,boar?17:20+pose.lift*.1),snout=q(0,19+reach,boar?15:17);
   const tailBase=q(0,-12,14),tailMid=q(0,-17,boar?13:18),tailTip=q(0,boar?-19:-21,boar?16:16+pose.step);
@@ -294,10 +344,14 @@ function quadruped(p:Painter,recipe:QuadrupedRecipe,look:Look,view:DirectionalPi
   joint(p,look,tailMid,tailTip,boar?.7:2,boar?.45:.6);
   const legs:{hip:Projected;knee:Projected;ankle:Projected;paw:Projected;front:boolean}[]=[];
   for(const side of [-1,1])for(const front of [false,true]){
-    const phase=pose.step*side*(front?1:-1),f=front?7:-8,l=side*(boar?5:4.5);
-    const raised=phase>0?1.6:0;
-    legs.push({hip:q(l,f,12),knee:q(l,f+(front?1:4)+phase*1.5,7+raised),ankle:q(l,f+(front?0:-1)+phase*3.2,3+raised),
-      paw:q(l,f+phase*4+1,1.1+raised),front});
+    const group=side*(front?1:-1),phase=pose.step*group,f=front?7:-8,l=side*(boar?5:4.5);
+    const raised=swingLift(pose,group,2);
+    const root=v(l,f,12-pose.bob);
+    const paw=v(l,f+phase*4+1,1.1+raised);
+    const solved=solveTwoBone(root,v(l,paw.f-(front?.8:1.8),3.3+raised),
+      v(side*.15,front?-1:1,0),front?5.7:6,front?5.5:5.8);
+    legs.push({hip:projectVector(ground,root),knee:projectVector(ground,solved.joint),
+      ankle:projectVector(ground,solved.end),paw:projectVector(ground,paw),front});
   }
   legs.sort((a,b)=>a.hip.depth-b.hip.depth||a.paw.depth-b.paw.depth);
   const leg=(l:typeof legs[number])=>{
@@ -347,14 +401,15 @@ function quadruped(p:Painter,recipe:QuadrupedRecipe,look:Look,view:DirectionalPi
 }
 
 function arachnid(p:Painter,look:Look,view:DirectionalPixelView,pose:ArtPose){
-  const q=projection(view,pose),abdomen=q(0,-5,9),head=q(0,6+pose.reach*.25,7.8);
+  const q=projection(view,pose),ground=projection(view,{...pose,bob:0}),abdomen=q(0,-5,9),head=q(0,6+pose.reach*.25,7.8);
   const legs:{a:Projected;b:Projected;c:Projected;d:Projected}[]=[];
   for(const side of [-1,1])for(let i=0;i<4;i++){
-    const f=-6+i*4,phase=pose.step*((i+(side===1?1:0))%2===0?1:-1);
-    const stretch=side*(i===0||i===3?17.5:20);
-    const spread=(i-1.5)*3;
-    legs.push({a:q(side*3,f,8),b:q(side*(9.5+(i%2)),f+spread*.55,15+phase),
-      c:q(stretch*.84,f+spread+phase*2,8),d:q(stretch,f+spread+phase*3,phase>0?1.5:0)});
+    const f=-6+i*4,group=(i+(side===1?1:0))%2===0?1:-1,phase=pose.step*group;
+    const stretch=side*(i===0||i===3?17.5:20),spread=(i-1.5)*3,raised=swingLift(pose,group,2.3);
+    const root=v(side*3,f,8-pose.bob);
+    const solved=solveTwoBone(root,v(stretch*.84,f+spread+phase*2,8+raised*.4),v(side*.35,0,1),10.5,10.5);
+    legs.push({a:projectVector(ground,root),b:projectVector(ground,solved.joint),c:projectVector(ground,solved.end),
+      d:ground(stretch,f+spread+phase*3,raised)});
   }
   legs.sort((a,b)=>a.a.depth-b.a.depth||a.d.depth-b.d.depth);
   const leg=(l:typeof legs[number])=>{
@@ -409,19 +464,64 @@ function specter(p:Painter,look:Look,view:DirectionalPixelView,pose:ArtPose){
   }
 }
 
+/** Low, family-specific final silhouettes. Ground origin and footprint
+ * remain presentation-only, and all parts are still clipped by the painter. */
+function fallen(p:Painter,recipe:EnemyRigRecipe,look:Look,view:DirectionalPixelView,pose:ArtPose){
+  const q=projection(view,{...pose,bob:0});
+  if(recipe.family==='quadruped'){
+    const rump=q(0,-8,2),chest=q(0,6,2.5),head=q(0,13,1.9),snout=q(0,18,1);
+    const boar=recipe.breed==='boar';
+    for(const side of [-1,1]){
+      joint(p,look,q(side*3,-6,1),q(side*7,-10,.8),2.3,1.15);
+      joint(p,look,q(side*3,5,1),q(side*7,8,.8),2,1);
+    }
+    joint(p,look,q(0,-12,1),q(0,-19,.8),boar?1:2,.6);
+    joint(p,look,rump,chest,boar?6.4:5.1,boar?6.9:5.5);
+    joint(p,look,head,snout,boar?4.1:3.5,2);
+    seam(p,look.shadow,offset(snout,-1,.3),offset(snout,1,.3),.65);
+    poly(p,look.body,head,[[-2,-1],[-3,-4],[.4,-2],[2,0]]);
+    if(boar)poly(p,BONE,snout,[[0,0],[3,1],[2,-1]]);
+    return;
+  }
+  if(recipe.family==='arachnid'){
+    const abdomen=q(0,-5,3),head=q(0,5,1.5);
+    for(const side of [-1,1])for(let i=0;i<4;i++){
+      const f=-5+i*3;
+      joint(p,look,q(side*2,f,1.2),q(side*(8+i%2*2),f+2,1.6),1.25,.8);
+      joint(p,look,q(side*(8+i%2*2),f+2,1.6),q(side*(5+i%2*3),f+5,.4),.8,.4);
+    }
+    oval(p,look.shadow,abdomen,8.7,4.6);oval(p,look.body,offset(abdomen,-.3,-.4),7.8,4);
+    oval(p,look.highlight,offset(abdomen,-1.5,-1),4.3,2);
+    oval(p,look.shadow,head,5.2,3.2);oval(p,look.body,head,4.4,2.5);
+    return;
+  }
+  if(recipe.family==='specter'){
+    const middle=q(0,0,1.5);
+    poly(p,look.shadow,middle,[[-15,-1],[-8,-5],[2,-4],[12,-2],[15,1],[7,4],[1,2],[-5,4],[-11,1]]);
+    poly(p,look.body,middle,[[-12,-1],[-7,-4],[1,-3],[10,-1],[12,1],[5,2],[-2,1],[-6,3]]);
+    seam(p,look.highlight,offset(middle,-8,-2),offset(middle,6,.5),.85);return;
+  }
+  const hips=q(0,-4,1.7),shoulders=q(0,5,2),head=q(0,11,1.4),bone=recipe.body==='bone';
+  for(const side of [-1,1]){
+    const color=bone?BONE:tone(look.body,-.16);
+    joint(p,look,q(side*2,-4,1),q(side*4,-11,.9),bone?1:2,bone?.85:1.4,color);
+    joint(p,look,q(side*3,4,1.3),q(side*7,6,.8),bone?1.05:1.9,1.1,color);
+  }
+  joint(p,look,hips,shoulders,bone?2.2:4.1,bone?2.7:5,bone?BONE:look.body);
+  oval(p,look.shadow,head,4.3,3.3);
+  oval(p,recipe.head==='skull'?BONE:recipe.head==='helm'?look.highlight:look.skin,offset(head,-.4,-.4),3.6,2.7);
+  if(recipe.main!=='empty'&&recipe.main!=='BOW')seam(p,STEEL,q(7,5,.6),q(12,13,.4),.85);
+  if(recipe.off==='SHIELD'){const at=q(-7,1,.7);oval(p,look.shadow,at,4.8,2.7);oval(p,SHADE,at,4.1,2.1);}
+}
+
 export function paintOrganicActor(ctx:CanvasRenderingContext2D,recipe:EnemyRigRecipe,look:Look,
   animation:PixelAnimation,frame:number,view:DirectionalPixelView):void{
-  const collapse=animation==='death'?[.84,.62,.38,.16][frame]!:1;
+  const collapse=animation==='death'?[.84,.62,.38,1][frame]!:1;
   const p=createRigPixelPainter(ctx,48,56,collapse),pose=poseFor(animation,frame);
   shadow(p,recipe.family==='quadruped'||recipe.family==='arachnid'?18:13);
   // Collapse the same modular parts about the planted foot line, including
   // weapon attachments. The final low silhouette is stable, no out-of-cell art.
-  if(animation==='death'&&frame===3){
-    oval(p,look.shadow,point(24,36),15,10);oval(p,look.body,point(23,32),12,8);
-    oval(p,look.highlight,point(15,28),5,6);
-    if(recipe.family==='humanoid'&&recipe.head==='skull')oval(p,BONE,point(13,25),4,5);
-    return;
-  }
+  if(animation==='death'&&frame===3){fallen(p,recipe,look,view,pose);return;}
   switch(recipe.family){
     case 'humanoid':humanoid(p,recipe,look,view,pose);break;
     case 'quadruped':quadruped(p,recipe,look,view,pose);break;

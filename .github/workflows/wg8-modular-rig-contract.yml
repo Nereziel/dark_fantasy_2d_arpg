@@ -26,7 +26,7 @@ jobs:
       - name: Observe actual RED or GREEN posture contract
         run: |
           set +e
-          npx vitest run tests/unit/ModularActorRig.test.ts --reporter=json --outputFile=rig-posture.json
+          npx vitest run tests/unit/ModularActorRig.test.ts tests/unit/RigKinematics.test.ts --reporter=json --outputFile=rig-posture.json
           status=$?
           set -e
           node --input-type=module - "$status" <<'JS'
@@ -38,7 +38,7 @@ jobs:
           const passed=tests.filter(t=>t.status==='passed');
           const messages=['idle sword is a vertically pasted attachment','forearm shrinks into the wrist during attack','second hand misses the bow string','shield is a billboard rather than a projected attachment','opposite swing frames are identical','wolf and spider collapse to the same generic oval'];
           console.log('WG8_POSTURE_CONTRACT '+JSON.stringify({status,passed:passed.length,failed:failed.map(t=>({title:t.title,error:t.failureMessages[0]?.split('\n')[0]}))}));
-          if(status===0&&failed.length===0&&passed.length>=17){console.log('GREEN');process.exit(0);}
+          if(status===0&&failed.length===0&&passed.length>=20){console.log('GREEN');process.exit(0);}
           if(status!==1||passed.length!==9||failed.length!==8||messages.some(m=>!failed.some(t=>t.failureMessages.some(e=>e.includes(m))))||failed.some(t=>!messages.some(m=>t.failureMessages.some(e=>e.includes(m)))))throw Error('Unexpected RED');
           console.log('Expected RED verified');
           JS
