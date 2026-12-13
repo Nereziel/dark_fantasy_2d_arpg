@@ -1,0 +1,54 @@
+name: WG8 label clearance RED contract (branch only)
+on:
+  push:
+    branches: [test/wg8-label-clearance-red]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  red:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Require only the two known overlap assertions to fail
+        run: |
+          set +e
+          npx vitest run tests/unit/NpcLabelClearance.test.ts --reporter=json --outputFile=label-clearance-red.json
+          status=$?
+          set -e
+          test "$status" -eq 1
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          const report=JSON.parse(readFileSync('label-clearance-red.json','utf8'));
+          const tests=report.testResults.flatMap(r=>r.assertionResults);
+          const failed=tests.filter(t=>t.status==='failed');
+          const passed=tests.filter(t=>t.status==='passed');
+          const expected=[
+            ['moves a smith badge clear of the projected hero','NPC badge overlaps hero art'],
+            ['moves a smith badge clear of loot without covering its existing label','NPC badge overlaps ground equipment art']
+          ];
+          if(tests.length!==4||failed.length!==2||passed.length!==2)
+            throw Error('Unexpected RED result: '+JSON.stringify(tests));
+          for(const [title,message] of expected){
+            const result=failed.find(t=>t.title===title);
+            if(!result||!result.failureMessages.some(m=>m.includes(message)))throw Error('Missing expected assertion: '+title);
+          }
+          console.log('WG8_LABEL_CLEARANCE_RED '+JSON.stringify({failed:failed.map(t=>t.title),passed:passed.map(t=>t.title)}));
+          JS
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: wg8-label-clearance-red
+          path: web/label-clearance-red.json
+          if-no-files-found: warn
+          retention-days: 7
