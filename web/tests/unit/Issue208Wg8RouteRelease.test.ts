@@ -6,6 +6,9 @@ import {ACT_I_WG8_CANDIDATE_OPTIONS,generateActIRegionManifest,refineActIRegionR
   from '../../src/game/world/actIRegionManifest';
 import {buildWg8Wilderness,installWg8Wilderness} from '../../src/game/world/wg8Wilderness';
 import {createWorldRecord,readWorldRecord} from '../../src/persistence/WorldProgressRepository';
+import {campArrivalOverlap,chooseCampArrival,MAX_CAMP_ARRIVAL_SHIFT} from '../../src/game/world/campArrival';
+import {ACTOR_RADIUS,createZoneNavigation} from '../../src/game/world/navigation';
+import {CAMP_RADIUS} from '../../src/game/world/generator';
 const characterId='char-'+'d'.repeat(32);
 const sessionId='wg8-route-release';
 const bridge=(seed:number)=>new GameBridge({region:'wg8',nextSeed:()=>seed,nextSessionId:()=>sessionId});
@@ -26,11 +29,38 @@ describe('WG8 route placement through the normal live world entry point',()=>{
     const first=game.snapshot();
     expect(first.worldSeed).toBe(seed);
     expect(first.wildernessPopulation?.sessionId).toBe(sessionId);
+    // Actual fresh live start, not a relocated world manifest or a test teleport.
+    const exterior=game.wildernessPresentation();
+    const camp=exterior.layout.camp,residents=exterior.campResidents,obstacles=exterior.layout.obstacles;
+    const nav=createZoneNavigation(exterior.terrain,obstacles);
+    const arrival=chooseCampArrival(camp,residents,nav,obstacles);
+    const distance=(a:Readonly<{x:number;y:number}>,b:Readonly<{x:number;y:number}>)=>Math.hypot(a.x-b.x,a.y-b.y);
+    expect({x:first.player.x,y:first.player.y}).toEqual(arrival);
+    const shift=distance(camp,arrival),before=campArrivalOverlap(camp,residents),after=campArrivalOverlap(arrival,residents);
+    expect(shift).toBeLessThanOrEqual(MAX_CAMP_ARRIVAL_SHIFT);
+    expect(shift+ACTOR_RADIUS).toBeLessThan(CAMP_RADIUS);
+    expect(nav.canOccupy(arrival,ACTOR_RADIUS,obstacles)).toBe(true);
+    expect(nav.movementSegmentClear(camp,arrival,obstacles,ACTOR_RADIUS)).toBe(true);
+    expect(after).toBeLessThanOrEqual(before);
+    for(const n of residents){
+      if(distance(camp,n.position)<=n.interactionRange&&nav.hasLineOfSight(camp,n.position,obstacles)){
+        expect(distance(arrival,n.position),n.id).toBeLessThanOrEqual(n.interactionRange);
+        expect(nav.hasLineOfSight(arrival,n.position,obstacles),n.id).toBe(true);
+      }
+    }
+    // Reference seed has the documented smith-badge overlap. A no-op is
+    // acceptable on other seeds, but must not silently pass this regression.
+    if(seed===2246822507){
+      expect(shift).toBeGreaterThan(0);
+      expect(after).toBeLessThan(before);
+    }
+    console.log('WG8_CAMP_ARRIVAL '+JSON.stringify({seed,camp,arrival,shift,before,after}));
     expect(first.enemies.map(u=>({id:u.actor.id,type:u.actor.type,x:u.actor.x,y:u.actor.y}))
       .sort((a,b)=>a.id.localeCompare(b.id))).toEqual(expected);
     const recreated=bridge(seed);
     expect(recreated.openLiveCharacter(game.character())).toBe(true);
     expect(recreated.snapshot().enemies).toEqual(first.enemies);
+    expect({x:recreated.snapshot().player.x,y:recreated.snapshot().player.y}).toEqual(arrival);
     expect(recreated.restore(structuredClone(first))).toBe(true);
     expect(recreated.snapshot()).toEqual(first);
   },60000);
