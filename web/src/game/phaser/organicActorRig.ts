@@ -535,7 +535,7 @@ function fallen(p:Painter,recipe:EnemyRigRecipe,look:Look,view:DirectionalPixelV
   groundedPart(recipe.main,1);groundedPart(recipe.off,-1);
 }
 
-export function paintOrganicActor(ctx:CanvasRenderingContext2D,recipe:EnemyRigRecipe,look:Look,
+export function paintOrganicActor(ctx:Pick<CanvasRenderingContext2D,'fillStyle'|'fillRect'>,recipe:EnemyRigRecipe,look:Look,
   animation:PixelAnimation,frame:number,view:DirectionalPixelView):void{
   const collapse=animation==='death'?[.84,.62,.38,1][frame]!:1;
   const p=createRigPixelPainter(ctx,48,56,collapse),pose=poseFor(animation,frame);

@@ -20,6 +20,7 @@ import type { DirectionalPixelView } from './isometricActorFacing';
 import {paintNativeRect,paletteMaterial,pixelTone,type ArtScale,type PixelMaterial} from './nativePixelArt';
 import {canonicalRigVariant,enemyRigRecipe} from './actorRigRecipes';
 import {paintOrganicActor} from './organicActorRig';
+import {createRigRasterBuffer} from './rigRasterBuffer';
 
 export const PIXEL_ANIMATIONS = [
   'idle', 'walk', 'run', 'attack', 'cast', 'channel', 'hit', 'block', 'dodge', 'death'
@@ -435,6 +436,21 @@ export function renderPixelAtlas(actor: PixelActor, view: DirectionalPixelView =
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Pixel atlas requires Canvas2D');
   ctx.imageSmoothingEnabled = false;
+  // Organic art is integer opaque spans; stage it in the final atlas once.
+  // No readback, alpha blend, quality reduction or changed animation names.
+  if(recipe&&typeof ctx.createImageData==='function'&&typeof ctx.putImageData==='function'){
+    const raster=createRigRasterBuffer(ctx,canvas.width,canvas.height,
+      PIXEL_FRAME_WIDTH*scale,PIXEL_FRAME_HEIGHT*scale);
+    PIXEL_ANIMATIONS.forEach((animation,row)=>{
+      for(let frame=0;frame<PIXEL_ANIMATION_FRAMES;frame++){
+        if(animation==='idle'&&frame>0){raster.copyCell(0,frame,row);continue;}
+        raster.selectCell(frame,row);
+        paintOrganicActor(raster.sink,recipe,look,animation,frame,view);
+      }
+    });
+    raster.upload();
+    return canvas;
+  }
   PIXEL_ANIMATIONS.forEach((animation,row) => {
     for(let frame=0;frame<PIXEL_ANIMATION_FRAMES;frame++) {
       ctx.save();

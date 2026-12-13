@@ -3,9 +3,9 @@
 **Goal**: identical appearance, fewer CPU/API operations. **Base** 422c7e9e. **Branch** perf/native-renderer-budget.
 
 ## Task 1 — RED
-- [ ] Add RigRasterBudget.test.ts (real production renderer, opaque rect sink vs bulk ImageData sink; assert one upload and no direct rect commands, byte equality of all native views/variants).
-- [ ] Extend scene GPU mock to preserve actual frame/flip state, update stationary NPC contract to one placement in 121 updates, test filter initialization and unchanged wolf writes. Expected three scene failures + one raster failure, remaining tests pass.
-- [ ] Run isolated strict named RED harness, confirm only intended failures.
+- [x] Add RigRasterBudget.test.ts (real production renderer, opaque rect sink vs bulk ImageData sink; assert one upload and no direct rect commands, byte equality of all native views/variants).
+- [x] Extend scene GPU mock to preserve actual frame/flip state, update stationary NPC contract to one placement in 121 updates, test filter initialization and unchanged wolf writes. Expected three scene failures + one raster failure, remaining tests pass.
+- [x] Run isolated strict named RED harness, confirm only intended failures.
 
 ## Task 2 — GREEN
 - [ ] Implement rigRasterBuffer.ts, createRigRasterBuffer(ctx, width,height,cellWidth,cellHeight), typed 32-bit RGBA words with native-endian conversion, per-atlas palette, bounded integer spans; offset cells, copy idle, finish single putImageData. No antialias, no alpha changes. Only native organic painter chooses bulk path; fallback direct rect for old test sink/contexts without ImageData, other painters unchanged.
@@ -19,3 +19,5 @@
 
 ## Ledger
 Ruling: prioritize P1 before the unmodified V6b1 branch because user explicitly requested renderer efficiency. Keep 96x112 and all art. Baseline full CI 2025 PASS; direct cold bake median V6a2 332.4ms/16 atlases in previous gallery. Not hardware FPS.
+
+- Verified RED [49181517545](https://github.com/Nereziel/dark_fantasy_2d_arpg/actions/runs/49181517545): 41 controls pass, exactly four expected failures; stationary NPC 121 writes instead of 1, atlas initialization 0, unchanged sprite100 mutations instead of0, bulk uploads0 instead of1. Implemented one-time filter, actual property-delta placement/frame/flip, bounded RGBA staging buffer and copied planted idle cells. Reference opaque painter is preserved as fallback and comparison. GREEN pending.

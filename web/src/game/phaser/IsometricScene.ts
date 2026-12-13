@@ -686,6 +686,15 @@ export class IsometricScene extends Phaser.Scene {
     }
   }
 
+  /** Phaser setters are not free: depth changes schedule display-list work,
+   * and frame/texture changes can update render state. Only publish deltas. */
+  private placeSprite(sprite:Phaser.GameObjects.Sprite,point:Readonly<Point>):void{
+    const p=project(point),depth=isometricDepth(point)+.5;
+    if(sprite.x!==p.x||sprite.y!==p.y)sprite.setPosition(p.x,p.y);
+    if(sprite.depth!==depth)sprite.setDepth(depth);
+    if(!sprite.visible)sprite.setVisible(true);
+  }
+
   private renderGroundLoot(key:string,point:Readonly<Point>,kind:GroundLootKind):void {
     const texture='ar-ground-loot-'+kind;
     if(!this.textures.exists(texture)){
@@ -696,8 +705,7 @@ export class IsometricScene extends Phaser.Scene {
     let sprite=this.sprites.get(key);
     if(!sprite){sprite=this.add.sprite(0,0,texture).setOrigin(.5,.5).setScale(1/ART_TEXTURE_SCALE);this.sprites.set(key,sprite);}
     else if(sprite.texture.key!==texture)sprite.setTexture(texture);
-    const p=project(point);
-    sprite.setPosition(p.x,p.y).setDepth(isometricDepth(point)+.5).setVisible(true);
+    this.placeSprite(sprite,point);
   }
 
   private renderProp(key:string,point:Readonly<Point>,preset:PropPreset,interactive:boolean):void {
@@ -710,8 +718,7 @@ export class IsometricScene extends Phaser.Scene {
     let sprite=this.sprites.get(key);
     if(!sprite){sprite=this.add.sprite(0,0,texture).setOrigin(.5,56/64).setScale(1/ART_TEXTURE_SCALE);this.sprites.set(key,sprite);}
     else if(sprite.texture.key!==texture)sprite.setTexture(texture);
-    const p=project(point);
-    sprite.setPosition(p.x,p.y).setDepth(isometricDepth(point)+.5).setVisible(true);
+    this.placeSprite(sprite,point);
   }
 
   private renderNpc(id:string,point:Readonly<Point>):NpcVisualPreset {
@@ -728,8 +735,7 @@ export class IsometricScene extends Phaser.Scene {
       sprite=this.add.sprite(0,0,texture).setOrigin(.5,.9).setScale(1/ART_TEXTURE_SCALE);
       this.sprites.set(key,sprite);
     }else if(sprite.texture.key!==texture)sprite.setTexture(texture);
-    const p=project(point);
-    sprite.setPosition(p.x,p.y).setDepth(isometricDepth(point)+.5).setVisible(true);
+    this.placeSprite(sprite,point);
     return preset;
   }
 
@@ -752,6 +758,7 @@ export class IsometricScene extends Phaser.Scene {
     if (this.textures.exists(key)) return key;
     const texture = this.textures.addCanvas(key, renderPixelAtlas(actor, view,hands,armor,ART_TEXTURE_SCALE,variant));
     if (!texture) throw new Error('Unable to register pixel atlas: ' + key);
+    texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
     PIXEL_ANIMATIONS.forEach((animation, row) => {
       for (let frame = 0; frame < PIXEL_ANIMATION_FRAMES; frame++) {
         texture.add(pixelFrame(animation, frame), 0,
@@ -772,15 +779,15 @@ export class IsometricScene extends Phaser.Scene {
     // No per-instance texture, simulation RNG or persistence fields.
     const variant=enemyRigVariant(actor,key.startsWith('ENEMY/')?key.slice(6):'');
     const texture = this.ensureAtlas(actor, view,hands,armor,variant);
+    const frameName=pixelFrame(pose,frame);
     let sprite = this.sprites.get(key);
     if (!sprite) {
-      sprite = this.add.sprite(0, 0, texture, pixelFrame(pose, frame)).setOrigin(0.5, 0.9).setScale(1/ART_TEXTURE_SCALE);
+      sprite = this.add.sprite(0, 0, texture, frameName).setOrigin(0.5, 0.9).setScale(1/ART_TEXTURE_SCALE);
       this.sprites.set(key, sprite);
-    } else if (sprite.texture.key !== texture) sprite.setTexture(texture);
-    sprite.texture.setFilter(Phaser.Textures.FilterMode.NEAREST);
-    const p = project(point);
-    sprite.setPosition(p.x, p.y).setDepth(isometricDepth(point) + 0.5)
-      .setFlipX(flipX).setFrame(pixelFrame(pose, frame)).setVisible(true);
+    } else if (sprite.texture.key !== texture) sprite.setTexture(texture,frameName);
+    else if(sprite.frame.name!==frameName)sprite.setFrame(frameName);
+    if(sprite.flipX!==flipX)sprite.setFlipX(flipX);
+    this.placeSprite(sprite,point);
     if(key==='hero'&&hands){
       // At most the five native views of the current loadout. Switch the live
       // sprite first so removing a previous family cannot invalidate its frame.
