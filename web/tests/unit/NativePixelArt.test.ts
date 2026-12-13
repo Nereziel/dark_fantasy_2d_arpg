@@ -101,7 +101,7 @@ describe('#399 native detail art',()=>{
   });
 
   it('bounds idle actor atlases and never evicts an atlas referenced by a live sprite',()=>{
-    const entries=new Map(Array.from({length:MAX_WARM_ACTOR_ATLASES+5},(_,i)=>['a'+i,i]));
+    const entries=new Map<string,number>(Array.from({length:MAX_WARM_ACTOR_ATLASES+5},(_,i)=>['a'+i,i] as const));
     const active=new Set(['a0','a1']);
     const remove=actorAtlasEvictions(entries,active);
     expect(remove).toEqual(['a2','a3','a4']);
