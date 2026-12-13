@@ -10,7 +10,7 @@ const errors=[];page.on('pageerror',error=>errors.push(error.message));
 try{
   await page.goto('http://127.0.0.1:4174/native-rig-gallery.html');
   const result=await page.evaluate(async()=>{
-    const old=await import('/src/game/phaser/v5ReferenceAtlas.ts');
+    const old=await import('/src/game/phaser/v6aReferenceAtlas.ts');
     const art=await import('/src/game/phaser/pixelSpriteAtlas.ts');
     const {ENEMY_RIG_RECIPES,enemyRigRecipe}=await import('/src/game/phaser/actorRigRecipes.ts');
     const actors=Object.keys(ENEMY_RIG_RECIPES);
@@ -18,11 +18,11 @@ try{
     const W=96,H=112;
     const canvas=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c;};
     const atlases=new Map();
-    function frame(id,view,pose='idle',index=0,variant=0,version='V6'){
+    function frame(id,view,pose='idle',index=0,variant=0,version='V6a2'){
       const key=[id,view,variant,version].join('/');
       let atlas=atlases.get(key);
       if(!atlas){
-        atlas=(version==='V5'?old:art).renderPixelAtlas(id,view,undefined,undefined,2,variant);
+        atlas=(version==='V6a'?old:art).renderPixelAtlas(id,view,undefined,undefined,2,variant);
         atlases.set(key,atlas);
       }
       const c=canvas(W,H),ctx=c.getContext('2d');ctx.imageSmoothingEnabled=false;
@@ -58,21 +58,25 @@ try{
       return c.toDataURL('image/png').split(',')[1];
     }
     const rows=actors.map(id=>({label:id,frames:[
-      {label:'V5 native 96x112',image:frame(id,'s','idle',0,0,'V5')},
-      {label:'V6 native 96x112',image:frame(id,'s')}
+      {label:'V6a before',image:frame(id,'s','idle',0,0,'V6a')},
+      {label:'V6a2 refined',image:frame(id,'s')}
     ]}));
-    const statsRows=actors.map(id=>({id,old:stats(frame(id,'s','idle',0,0,'V5')),native:stats(frame(id,'s'))}));
+    const statsRows=actors.map(id=>({id,old:stats(frame(id,'s','idle',0,0,'V6a')),native:stats(frame(id,'s'))}));
     const images={};
-    images.enemies=sheet('Aether & Ruin — enemy anatomy','Same source resolution. Left: V5; right: articulated V6.',rows,3,2);
+    images.enemies=sheet('Aether & Ruin — enemy anatomy','Same source resolution. Left: initial rig; right: refined anatomical rig.',rows,3,2);
     images.directions=sheet('Native views','Each family uses shared projected joints; west views are mirrored.',
       ['banditFighter','skeleton','wolf','spider','corruptedBoar','wraith'].map(id=>({label:id,frames:views.map(v=>({label:v,image:frame(id,v)}))})),1,2);
-    images.weapons=sheet('Bandit fighter — shared humanoid, three actual held parts','Sword / axe / mace, all with shield; no gameplay stat changes.',
-      [0,1,2].map(variant=>({label:enemyRigRecipe('banditFighter',variant).main+' + SHIELD',
-        frames:[{label:'idle',image:frame('banditFighter','s','idle',0,variant)},...Array.from({length:4},(_,i)=>({label:'attack '+i,image:frame('banditFighter','s','attack',i,variant)}))]})),1,2);
-    images.gait=sheet('Articulated movement and death','Four run frames and final death cell; stationary idle remains planted.',
-      ['wolf','spider','banditArcher','skeleton'].map(id=>({label:id,frames:[...Array.from({length:4},(_,i)=>({label:'run '+i,image:frame(id,'se','run',i)})),{label:'death 3',image:frame(id,'se','death',3)}]})),1,2);
+    images.weapons=sheet('Bandit fighter — independently posed weapons and shield','Before/after: original V6a and refined V6a2 in the same 96x112 cells.',
+      [0,1,2].flatMap(variant=>['V6a','V6a2'].map(version=>({label:enemyRigRecipe('banditFighter',variant).main+' + SHIELD / '+version,
+        frames:[{label:'idle',image:frame('banditFighter','s','idle',0,variant,version)},...Array.from({length:4},(_,i)=>({label:'attack '+i,image:frame('banditFighter','s','attack',i,variant,version)}))]}))),1,2);
+    images.archery=sheet('Archery and shield profile','Both hands share the same bow-string transform; arrow leaves after draw. Actual raster.',
+      ['s','se','e'].flatMap(view=>['V6a','V6a2'].map(version=>({label:'banditArcher / '+view+' / '+version,
+        frames:[{label:'idle',image:frame('banditArcher',view,'idle',0,0,version)},...Array.from({length:4},(_,i)=>({label:'attack '+i,image:frame('banditArcher',view,'attack',i,0,version)}))]}))),1,2);
+    images.gait=sheet('Ground contact, alternate swing and family-specific death','Before/after: four running poses and final death in the same view.',
+      ['wolf','spider','banditArcher','skeleton'].flatMap(id=>['V6a','V6a2'].map(version=>({label:id+' / '+version,
+        frames:[...Array.from({length:4},(_,i)=>({label:'run '+i,image:frame(id,'se','run',i,0,version)})),{label:'death 3',image:frame(id,'se','death',3,0,version)}]}))),1,2);
     const timings={};
-    for(const [version,renderer] of [['V5',old],['V6',art]]){
+    for(const [version,renderer] of [['V6a',old],['V6a2',art]]){
       const rounds=[];
       for(let round=0;round<3;round++){
         const start=performance.now();

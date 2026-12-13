@@ -1,4 +1,4 @@
-name: WG8 modular organic rig gallery (branch only)
+name: WG8 refined anatomical rig gallery (branch only)
 on:
   push:
     branches: [test/wg8-modular-rig-gallery]
@@ -28,14 +28,15 @@ jobs:
       - run: npm ci --prefer-offline --no-audit --no-fund
       - run: npm run check
       - name: Require actual focused GREEN and preserve V5 compatibility tests
-        run: npx vitest run tests/unit/ModularActorRig.test.ts tests/unit/NativePixelArt.test.ts tests/unit/HeroArmorArt.test.ts tests/unit/HeroHandArt.test.ts tests/unit/Issue210PixelAtlasIsolation.test.ts tests/unit/Issue208IsometricAreaContext.test.ts
+        run: npx vitest run tests/unit/ModularActorRig.test.ts tests/unit/RigKinematics.test.ts tests/unit/NativePixelArt.test.ts tests/unit/HeroArmorArt.test.ts tests/unit/HeroHandArt.test.ts tests/unit/Issue210PixelAtlasIsolation.test.ts tests/unit/Issue208IsometricAreaContext.test.ts
       - run: npm run build
       - run: npx playwright install --only-shell chromium
-      - name: Render pinned original V5 and candidate V6 source art plus actual live game
+      - name: Render pinned V6a before and V6a2 after source art plus actual live game
         run: |
           set -o pipefail
-          git fetch --no-tags --depth=1 origin 878b2dd9497d7da6996e1290371a03fb07735dfd
-          git show 878b2dd9497d7da6996e1290371a03fb07735dfd:web/src/game/phaser/pixelSpriteAtlas.ts > src/game/phaser/v5ReferenceAtlas.ts
+          git fetch --no-tags --depth=1 origin 4f144cc8dc100156526f1b47f961001bb2e85f7b
+          git show 4f144cc8dc100156526f1b47f961001bb2e85f7b:web/src/game/phaser/pixelSpriteAtlas.ts | sed "s|'./organicActorRig'|'./v6aReferenceRig'|" > src/game/phaser/v6aReferenceAtlas.ts
+          git show 4f144cc8dc100156526f1b47f961001bb2e85f7b:web/src/game/phaser/organicActorRig.ts > src/game/phaser/v6aReferenceRig.ts
           npx vite --host 127.0.0.1 --port 4174 --strictPort > "$RUNNER_TEMP/modular-rig-vite.log" 2>&1 &
           server=$!
           trap 'cp "$RUNNER_TEMP/modular-rig-vite.log" modular-rig-vite.log; kill "$server" 2>/dev/null || true' EXIT
@@ -45,12 +46,12 @@ jobs:
           done
           curl -fsS http://127.0.0.1:4174/native-rig-gallery.html >/dev/null
           node scripts/native-rig-gallery.mjs 2>&1 | tee modular-rig-gallery.log
-      - name: Verify the six persisted PNG files
+      - name: Verify the seven persisted PNG files
         run: |
           node --input-type=module <<'JS'
           import {readFileSync,readdirSync} from 'node:fs';
           const root='modular-rig-evidence';
-          const expected=['enemies','directions','weapons','gait','live-approach','live-engagement'];
+          const expected=['enemies','directions','weapons','archery','gait','live-approach','live-engagement'];
           const pngs=readdirSync(root).filter(p=>p.endsWith('.png'));
           if(pngs.length!==expected.length)throw Error('Missing gallery images: '+pngs);
           for(const name of expected){

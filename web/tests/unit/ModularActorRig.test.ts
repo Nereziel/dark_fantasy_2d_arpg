@@ -1,6 +1,9 @@
 // MIT — observable V6 enemy silhouettes using the real production atlas painter.
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {renderPixelAtlas,directionalPixelAtlasKey,type PixelActor} from '../../src/game/phaser/pixelSpriteAtlas';
+import {renderPixelAtlas,directionalPixelAtlasKey,PIXEL_ANIMATIONS,PIXEL_ACTOR_LOOKS,type PixelActor} from '../../src/game/phaser/pixelSpriteAtlas';
+import * as rigPainter from '../../src/game/phaser/rigPixelPainter';
+import {pixelTone} from '../../src/game/phaser/nativePixelArt';
+import type {RigPoint} from '../../src/game/phaser/rigPixelPainter';
 import type {DirectionalPixelView} from '../../src/game/phaser/isometricActorFacing';
 import type {HeroHands} from '../../src/game/phaser/heroHandArt';
 import type {HeroArmor} from '../../src/game/phaser/heroArmorArt';
@@ -35,7 +38,7 @@ function mixedAlpha(pixels:string[]){
   }
   return mixed;
 }
-afterEach(()=>vi.unstubAllGlobals());
+afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();});
 
 describe('#399 V6 enemy rig contract',()=>{
   it('renders three distinct bandit fighter weapons at the same idle pose',()=>{
@@ -98,5 +101,89 @@ describe('#399 V6 reusable recipe coverage',()=>{
       expect(frames.every(f=>f.some(Boolean))).toBe(true);
     }
     expect(Object.keys(ENEMY_RIG_RECIPES)).toHaveLength(16);
+  });
+});
+
+
+// Observe the actual geometry fed into the real scan converter. The wrapper
+// delegates every draw call, so the geometry and raster both exercise production.
+type Trace={polys:{color:string;points:readonly RigPoint[]}[];
+  limbs:{color:string;a:RigPoint;b:RigPoint;ra:number;rb:number}[];
+  ellipses:{color:string;x:number;y:number;rx:number;ry:number}[]};
+function traceFrames(actor:PixelActor,view:DirectionalPixelView,variant=0){
+  const traces:Trace[]=[];
+  const original=rigPainter.createRigPixelPainter;
+  const spy=vi.spyOn(rigPainter,'createRigPixelPainter').mockImplementation((...args)=>{
+    const actual=original(...args);
+    const trace:Trace={polys:[],limbs:[],ellipses:[]};traces.push(trace);
+    return {...actual,
+      poly(color,points){trace.polys.push({color,points});actual.poly(color,points);},
+      limb(color,a,b,ra,rb){trace.limbs.push({color,a,b,ra,rb});actual.limb(color,a,b,ra,rb);},
+      ellipse(color,x,y,rx,ry){trace.ellipses.push({color,x,y,rx,ry});actual.ellipse(color,x,y,rx,ry);}
+    };
+  });
+  try{cells(actor,view,variant);}finally{spy.mockRestore();}
+  expect(traces.length).toBe(40);
+  return traces;
+}
+const row=(pose:typeof PIXEL_ANIMATIONS[number],frame=0)=>PIXEL_ANIMATIONS.indexOf(pose)*4+frame;
+const dist=(a:RigPoint,b:RigPoint)=>Math.hypot(a.x-b.x,a.y-b.y);
+const widthOf=(points:readonly RigPoint[])=>Math.max(...points.map(p=>p.x))-Math.min(...points.map(p=>p.x));
+describe('#399 V6a2 natural grips and grounded poses',()=>{
+  it('carries a sword diagonally in the actual front idle pose',()=>{
+    const trace=traceFrames('banditFighter','s')[0]!;
+    const blade=trace.polys.find(p=>p.color==='#e0e5dd'&&p.points.length===5)!;
+    expect(blade).toBeDefined();
+    const [tip,,a,b]=blade.points;
+    const heel={x:(a!.x+b!.x)/2,y:(a!.y+b!.y)/2};
+    expect(Math.abs(tip!.x-heel.x),'idle sword is a vertically pasted attachment').toBeGreaterThan(4);
+  });
+  it('does not collapse the visible forearm during the four front melee attack poses',()=>{
+    const traces=traceFrames('banditFighter','s');
+    const skin=pixelTone(PIXEL_ACTOR_LOOKS.banditFighter.skin,-.12);
+    const lengths=Array.from({length:4},(_,i)=>traces[row('attack',i)]!.limbs
+      .filter(l=>l.color===skin&&Math.abs(l.ra-1.7)<1e-6&&Math.abs(l.rb-1.36)<1e-6)
+      .map(l=>dist(l.a,l.b))).flat();
+    expect(lengths).toHaveLength(8);
+    expect(Math.min(...lengths),'forearm shrinks into the wrist during attack').toBeGreaterThan(2.5);
+  });
+  it('places the archer support hand on the drawn bow string',()=>{
+    const trace=traceFrames('banditArcher','s')[row('attack',1)]!;
+    const lines=trace.limbs.filter(l=>l.color===pixelTone('#a8b7bd',-.12)&&l.ra===.4&&l.rb===.4);
+    expect(lines).toHaveLength(2);
+    const pull=lines[0]!.b;
+    expect(dist(pull,lines[1]!.a)).toBeLessThan(1e-6);
+    const hands=trace.ellipses.filter(e=>e.color===PIXEL_ACTOR_LOOKS.banditArcher.skin&&e.rx===1.45&&e.ry===1.4)
+      .map(e=>({x:e.x+.25,y:e.y+.2}));
+    expect(hands.length).toBeGreaterThanOrEqual(2);
+    expect(Math.min(...hands.map(h=>dist(h,pull))),'second hand misses the bow string').toBeLessThan(.25);
+  });
+  it('foreshortens the actual shield face in the side view',()=>{
+    const shield=(view:DirectionalPixelView)=>traceFrames('banditFighter',view)[0]!.polys
+      .find(p=>p.color==='#1c2028'&&p.points.length===9)!;
+    const front=shield('s'),profile=shield('e');
+    expect(front).toBeDefined();expect(profile).toBeDefined();
+    expect(widthOf(profile.points),'shield is a billboard rather than a projected attachment').toBeLessThan(widthOf(front.points)*.7);
+  });
+  it.each(['banditFighter','wolf','spider'] as const)('uses distinct alternating swing phases for %s',actor=>{
+    const f=cells(actor,'se');
+    expect(f[row('run',1)]!.join(','),'opposite swing frames are identical').not.toBe(f[row('run',3)]!.join(','));
+  });
+  it('keeps recognizable different wolf and spider silhouettes in final death',()=>{
+    const alpha=(actor:PixelActor)=>cells(actor,'se')[row('death',3)]!.map(Boolean).join('');
+    expect(alpha('wolf'),'wolf and spider collapse to the same generic oval').not.toBe(alpha('spider'));
+  });
+});
+
+describe('#399 V6a2 independent defensive arm',()=>{
+  it('keeps the shield upright while the main weapon strikes',()=>{
+    const traces=traceFrames('banditFighter','s');
+    const faces=Array.from({length:4},(_,i)=>traces[row('attack',i)]!.polys
+      .find(p=>p.color==='#1c2028'&&p.points.length===9)!);
+    for(const shield of faces){
+      expect(shield).toBeDefined();
+      const top=(shield.points[1]!.x+shield.points[2]!.x)/2;
+      expect(Math.abs(top-shield.points[6]!.x),'shield incorrectly follows the sword swing').toBeLessThan(4);
+    }
   });
 });
