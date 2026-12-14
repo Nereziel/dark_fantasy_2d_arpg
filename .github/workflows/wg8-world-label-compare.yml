@@ -1,0 +1,99 @@
+name: WG8 paired world label budget (branch only)
+on:
+  push:
+    branches: [test/wg8-world-label-compare]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Label parity and CPU / ${{ matrix.profile }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [desktop,mobile]
+    defaults:
+      run:
+        working-directory: web
+    env:
+      VITE_ACT_I_WG8: '1'
+      WG8_ART_PROFILE: ${{ matrix.profile }}
+      REFERENCE: 95fb30eead7bd6c8ced22eeae944cce6b4b01316
+      CANDIDATE: c52a0d4e4dd981a442b30dba375cdef51198e43a
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Require actual focused GREEN
+        run: npx vitest run tests/unit/Issue208IsometricAreaContext.test.ts
+      - run: npx playwright install --only-shell chromium
+      - name: Compare identical label probes on pinned runtime copies
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/world-label-budget" world-label-budget
+          cp tests/e2e/wg8-world-label-budget.spec.ts "$RUNNER_TEMP/world-label-budget/"
+          git fetch --no-tags --depth=1 origin "$REFERENCE" "$CANDIDATE"
+          test -z "$(git diff "$REFERENCE" "$CANDIDATE" -- package-lock.json)"
+          status=0
+          for variant in reference candidate; do
+            if [ "$variant" = reference ]; then ref="$REFERENCE"; else ref="$CANDIDATE"; fi
+            git checkout --detach "$ref"
+            test "$(git rev-parse HEAD)" = "$ref"
+            cp "$RUNNER_TEMP/world-label-budget/wg8-world-label-budget.spec.ts" tests/e2e/
+            git diff --exit-code
+            node --input-type=module <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const path='src/game/phaser/IsometricScene.ts';
+          const source=readFileSync(path,'utf8');
+          const anchor='    this.updateWorldLabels(state);';
+          if(source.split(anchor).length!==2)throw Error('Missing unique label update site');
+          const probe=[
+            '    const labelMeter=(globalThis as typeof globalThis & {__worldLabelBudget?:{capture?:boolean;snapshot?:unknown;samples?:{ms:number;refreshed:boolean}[]}}).__worldLabelBudget;',
+            '    const labelStarted=labelMeter?.samples?performance.now():0;',
+            '    const labelDeadline=this.nextLabelUpdate;',
+            anchor,
+            '    const labelRefreshed=labelDeadline!==this.nextLabelUpdate;',
+            '    if(labelMeter?.samples)labelMeter.samples.push({ms:performance.now()-labelStarted,refreshed:labelRefreshed});',
+            '    if(labelMeter?.capture&&labelRefreshed){',
+            '      const d=this.game.canvas.dataset;',
+            '      labelMeter.snapshot={labels:[...this.worldLabels].map(([id,label])=>({id,text:label.text,x:label.x,y:label.y,visible:label.visible,color:String(label.style.color),fontSize:String(label.style.fontSize),depth:label.depth})).sort((a,b)=>a.id.localeCompare(b.id)),markers:d.npcMarkers??"[]",names:d.npcLabels??"[]",focus:d.focusedWorldObject??"",loot:d.lootLabels??"0"};',
+            '      labelMeter.capture=false;',
+            '    }'
+          ].join('\n');
+          writeFileSync(path,source.replace(anchor,probe));
+          JS
+            git diff --stat
+            npm run build 2>&1 | tee "world-label-budget/$variant-build.log"
+            if ! WG8_ART_VARIANT="$variant" npx playwright test tests/e2e/wg8-world-label-budget.spec.ts --workers=1 --retries=0 --reporter=list 2>&1 | tee "world-label-budget/$variant-test.log"; then status=1; fi
+            git restore --source=HEAD -- src/game/phaser/IsometricScene.ts
+            git diff --exit-code
+          done
+          exit "$status"
+      - name: Require exact label state parity and summarize measured time
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          const a=JSON.parse(readFileSync('world-label-budget/reference.json','utf8'));
+          const b=JSON.parse(readFileSync('world-label-budget/candidate.json','utf8'));
+          assert.equal(a.profile,b.profile);
+          assert.deepEqual(b.parity,a.parity,'Actual stationary label state differs');
+          const result={profile:a.profile,parity:true,labels:Object.fromEntries(Object.entries(a.parity).map(([k,v])=>[k,v.labels.length])),reference:a.results,candidate:b.results};
+          writeFileSync('world-label-budget/comparison.json',JSON.stringify(result,null,2));
+          console.log('WG8_WORLD_LABEL_COMPARE '+JSON.stringify(result));
+          JS
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: world-label-budget-${{ matrix.profile }}
+          path: |
+            web/world-label-budget/
+            web/test-results/
+          if-no-files-found: warn
+          retention-days: 14
