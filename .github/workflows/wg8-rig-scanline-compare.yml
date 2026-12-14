@@ -1,0 +1,54 @@
+name: WG8 rig scanline budget paired comparison (branch only)
+on:
+  push:
+    branches: [test/wg8-rig-scanline-compare]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm run check
+      - name: Require actual GREEN and rig compatibility
+        run: npx vitest run tests/unit/RigScanlineBudget.test.ts tests/unit/HeroPoseBudget.test.ts tests/unit/ModularHeroRig.test.ts tests/unit/ModularActorRig.test.ts tests/unit/RigRasterBudget.test.ts
+      - run: npm run build
+      - run: npx playwright install --only-shell chromium
+      - name: Compare exact pinned reference and candidate pixels and bake timings
+        run: |
+          set -o pipefail
+          git fetch --no-tags --depth=1 origin fc9f12713153d79407d934f11c749d4c9d11515a
+          git show fc9f12713153d79407d934f11c749d4c9d11515a:web/src/game/phaser/rigPixelPainter.ts > src/game/phaser/rigScanlineReferencePainter.ts
+          git show fc9f12713153d79407d934f11c749d4c9d11515a:web/src/game/phaser/organicActorRig.ts | sed "s|'./rigPixelPainter'|'./rigScanlineReferencePainter'|" > src/game/phaser/rigScanlineReferenceRig.ts
+          git show fc9f12713153d79407d934f11c749d4c9d11515a:web/src/game/phaser/pixelSpriteAtlas.ts | sed "s|'./organicActorRig'|'./rigScanlineReferenceRig'|" > src/game/phaser/rigScanlineReferenceAtlas.ts
+          printf '%s\n' '<!doctype html><meta charset="utf-8"><title>Rig scanline budget</title>' > rig-scanline-budget.html
+          npx vite --host 127.0.0.1 --port 4174 --strictPort > "$RUNNER_TEMP/rig-scanline-vite.log" 2>&1 &
+          server=$!
+          trap 'cp "$RUNNER_TEMP/rig-scanline-vite.log" rig-scanline-vite.log; kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4174/rig-scanline-budget.html >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:4174/rig-scanline-budget.html >/dev/null
+          node scripts/rig-scanline-budget.mjs 2>&1 | tee rig-scanline-budget.log
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: rig-scanline-budget
+          path: |
+            web/rig-scanline-evidence/
+            web/rig-scanline-budget.log
+            web/rig-scanline-vite.log
+          if-no-files-found: warn
+          retention-days: 14
