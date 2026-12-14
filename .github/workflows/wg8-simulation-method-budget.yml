@@ -1,0 +1,38 @@
+name: WG8 simulation method budget (branch only)
+on:
+  push:
+    branches: [test/wg8-simulation-method-budget]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: web
+    env:
+      WG8_SIMULATION_PROFILE: '1'
+      REFERENCE: 95fb30eead7bd6c8ced22eeae944cce6b4b01316
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Require pinned simulation and unchanged runtime source
+        run: |
+          git fetch --no-tags --depth=1 origin "$REFERENCE"
+          git diff --exit-code "$REFERENCE" HEAD -- src package-lock.json
+      - name: Profile actual deterministic campaign fixed steps
+        run: npx vitest run tests/unit/Wg8SimulationMethodBudget.profile.test.ts --reporter=default
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: simulation-method-budget
+          path: web/simulation-method-budget/
+          if-no-files-found: warn
+          retention-days: 14
