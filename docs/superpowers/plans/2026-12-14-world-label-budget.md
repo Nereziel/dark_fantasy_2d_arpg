@@ -1,0 +1,6 @@
+# P4a — world-label CPU budget
+Base 95fb30ee, refs #399/#119. P4 diagnostic49296285028 on fc9f1271 showed desktop100% moving CPU labels2.825ms/update out of11.197ms; mobile0.694/3.288ms. No hardware FPS claim.
+- Test first: actual mocked Phaser scene and translation store, visible and offscreen NPCs/loot, camera return, unchanged label transform budget, quest marker and loot-off focus ring.
+- Move the existing projected camera/opaque-wall checks ahead of description resolution. Non-NPC labels with neither visible text nor a focus ring need no projection or name. Preserve source iteration order, exact margin inequalities, depth, label collision layout, focus refresh, capture, locale, preference invalidation and 100ms cadence. Name translation only when required. Reuse unchanged transforms; no state cache beyond existing labels.
+- Branch-only RED and paired browser comparison, production source pinned to exact reference and candidate, same seed, desktop/mobile profiles and zoom. Measure phase time; check actual label text/positions/markers/focus and camera transitions. Keep full quality and WG8 exact-head CI before merge.
+- No world, simulation, timing, item, save, graphics or dependency changes. Deeper simulation and GPU profiling separate.

@@ -7,6 +7,8 @@ import { IsometricScene } from '../../src/game/phaser/IsometricScene';
 import { isometricDepth, projectIsometric } from '../../src/game/phaser/isometricProjection';
 import { getTownManifest } from '../../src/game/world/townManifest';
 import { npcVisualPreset } from '../../src/game/phaser/npcVisuals';
+import { getWorldHud, setWorldHud } from '../../src/game/ui/worldReadability';
+import type { VillageResident } from '../../src/game/world/villagePopulation';
 import type { IsometricPick } from '../../src/game/phaser/isometricPicking';
 import type { GameBridge } from '../../src/game/bridge/GameBridge';
 import type { GameEvent, GameSnapshot, Point } from '../../src/game/core/types';
@@ -15,10 +17,11 @@ import {createEquipment,rollItemForBase, SeededRng, type GroundItem,type Equipme
 
 // Localized strings are incidental to the renderer depth contract; use a
 // readable identity translator instead of depending on browser i18n startup.
+const labelTranslation=vi.hoisted(()=>vi.fn((key:string)=>key));
 vi.mock('svelte-i18n', async importOriginal => {
   const actual = await importOriginal<typeof import('svelte-i18n')>();
   const { readable } = await import('svelte/store');
-  return { ...actual, _: readable((key: string) => key), locale: readable('en') };
+  return { ...actual, _: readable(labelTranslation), locale: readable('en') };
 });
 
 vi.mock('phaser', () => {
@@ -918,5 +921,107 @@ describe('#399 P2a Phaser event boundary',()=>{
     setPaused(true);
     callback.call(scene,pointer,[]);
     expect(scene.game.canvas.style.cursor).toBe('default');
+  });
+});
+
+
+describe('#399 P4a world-label work budget',()=>{
+  function fixture(){
+    const f=setup(false,true);
+    const probe=f.scene as unknown as {
+      updateWorldLabels(state:GameSnapshot):void;
+      campResidents:ReturnType<typeof getTownManifest>;
+      villageResidents:VillageResident[];
+      focusedWorldId:string;focusUntil:number;
+      worldLabels:Map<string,{text:string;x:number;y:number;visible:boolean;
+        setPosition:ReturnType<typeof vi.fn>;setVisible:ReturnType<typeof vi.fn>;destroy:ReturnType<typeof vi.fn>}>;
+      focusRing:{strokeEllipse:ReturnType<typeof vi.fn>};
+    };
+    const near={...getTownManifest()[0]!,position:{x:400,y:400}};
+    const far={...near,id:'far_warden',nameKey:'town.entry.far_warden.name',position:{x:5000,y:4000}};
+    probe.campResidents=[near,far];
+    probe.villageResidents=[{id:'far_villager',role:'civilian',position:{x:5000,y:4100},capability:'planned'}];
+    f.camera.scrollX=1000;f.camera.scrollY=200;
+    const drop=(id:string,templateId:string,x:number,y:number):GroundItem=>({
+      id,x,y,item:rollItemForBase(templateId,'item-'+id,100,'COMMON',new SeededRng(7))!
+    });
+    f.setVisibleDrops([drop('near','broadsword',420,400),drop('far','shield',5000,4000)]);
+    const refresh=()=>{
+      (f.scene.time as {now:number}).now+=101;
+      probe.updateWorldLabels(f.presentationSnapshot());
+    };
+    return {...f,probe,near,far,refresh};
+  }
+
+  it('resolves names only after projected camera and label eligibility checks, and refreshes newly visible names',()=>{
+    const previous=getWorldHud();
+    try{
+      setWorldHud({...previous,npcNames:true,loot:'always',highlight:true});
+      const {probe,near,far,camera,refresh}=fixture();
+      labelTranslation.mockClear();
+      refresh();
+      const names=labelTranslation.mock.calls.map(([key])=>key);
+      expect(names).toContain(near.nameKey);
+      expect(names).toContain('item.base.broadsword');
+      expect(names,'offscreen names must not be resolved').not.toContain(far.nameKey);
+      expect(names).not.toContain('village.far_villager.name');
+      expect(names).not.toContain('item.base.shield');
+      const old=probe.worldLabels.get('npc/'+near.id)!;
+      expect(old.text).toBe(near.nameKey);
+      expect(probe.worldLabels.has('loot/near')).toBe(true);
+      expect(probe.worldLabels.has('npc/'+far.id)).toBe(false);
+      const p=projectIsometric(far.position,48,origin);
+      camera.scrollX=p.x-400;camera.scrollY=p.y-300;
+      labelTranslation.mockClear();
+      refresh();
+      expect(labelTranslation.mock.calls.map(([key])=>key)).toContain(far.nameKey);
+      expect(probe.worldLabels.get('npc/'+far.id)?.text).toBe(far.nameKey);
+      expect(probe.worldLabels.has('loot/far')).toBe(true);
+      expect(probe.worldLabels.has('npc/'+near.id)).toBe(false);
+      expect(old.destroy).toHaveBeenCalledTimes(1);
+    }finally{setWorldHud(previous);}
+  });
+
+  it('does not rewrite unchanged label transforms on the next 100ms refresh',()=>{
+    const previous=getWorldHud();
+    try{
+      setWorldHud({...previous,npcNames:true,loot:'always'});
+      const {probe,refresh}=fixture();
+      refresh();
+      const labels=[...probe.worldLabels.values()];
+      expect(labels.length).toBeGreaterThanOrEqual(2);
+      const positions=labels.map(l=>[l.x,l.y]);
+      for(const label of labels){label.setPosition.mockClear();label.setVisible.mockClear();}
+      refresh();
+      expect([...probe.worldLabels.values()]).toEqual(labels);
+      expect(labels.map(l=>[l.x,l.y])).toEqual(positions);
+      expect(labels.reduce((n,l)=>n+l.setPosition.mock.calls.length+l.setVisible.mock.calls.length,0),
+        'unchanged labels must not mutate Phaser transforms').toBe(0);
+    }finally{setWorldHud(previous);}
+  });
+
+  it('preserves quest punctuation, focused loot highlighting with names off, and preference invalidation',()=>{
+    const previous=getWorldHud();
+    try{
+      setWorldHud({...previous,npcNames:false,loot:'off',highlight:true});
+      const {probe,near,refresh}=fixture();
+      probe.focusedWorldId='loot/near';probe.focusUntil=100000;
+      probe.focusRing.strokeEllipse.mockClear();
+      refresh();
+      expect(probe.worldLabels.get('npc/'+near.id)?.text).toBe('!');
+      expect(probe.worldLabels.has('loot/near')).toBe(false);
+      const foot=projectIsometric({x:420,y:400},0,origin);
+      expect(probe.focusRing.strokeEllipse).toHaveBeenLastCalledWith(foot.x,foot.y,48,24);
+      setWorldHud({...previous,npcNames:true,loot:'hover',highlight:true});
+      refresh();
+      expect(probe.worldLabels.get('npc/'+near.id)?.text).toBe(near.nameKey);
+      expect(probe.worldLabels.has('loot/near')).toBe(true);
+      setWorldHud({...previous,npcNames:false,loot:'off',highlight:false});
+      probe.focusRing.strokeEllipse.mockClear();
+      refresh();
+      expect(probe.worldLabels.get('npc/'+near.id)?.text).toBe('!');
+      expect(probe.worldLabels.has('loot/near')).toBe(false);
+      expect(probe.focusRing.strokeEllipse).not.toHaveBeenCalled();
+    }finally{setWorldHud(previous);}
   });
 });
