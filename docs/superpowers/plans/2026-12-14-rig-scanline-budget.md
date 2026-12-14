@@ -1,0 +1,6 @@
+# P3b — native scanline work budget
+Base fc9f1271, refs #399/#119. Preserve all shapes, joints, colors, layer order, dimensions and sampling math.
+- Current polygon path allocates a crossings array and calls generic sort on every row; all convex shapes need at most two crossings. Build transformed vertex bounds in one pass, precompute non-horizontal edge deltas and min/max y once, reuse per-polygon crossings storage, use direct two-value ordering for length two, sort only multiple crossings. Keep original floating arithmetic (no inverse/rounding changes).
+- Test first: count generic sorts on actual polygon/ellipse/limb paths, compare pixel-center coverage against independent parity oracle with adversarial and deterministic randomized polygons, all death collapses, both winding orders.
+- Isolated RED and GREEN; actual native Canvas paired comparison against pinned main for all six classes, 14 weapon families, gear/armor and all enemy variants/views. Paired bake timings; no physical FPS claim. Keep no new cache or dependencies.
+- Full exact-head quality, campaign, desktop/touch and mobile gates plus actual raster equality before merge. If benchmark regresses, investigate rather than claim acceleration.
