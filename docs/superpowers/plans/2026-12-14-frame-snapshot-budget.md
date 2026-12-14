@@ -11,9 +11,9 @@
 No gameplay, save, quality, resolution, input timing, or dependency changes. Base f98e7478. Single feature PR. No stale state reuse. Zoom and actual event state reads preserved.
 
 ## Task 1 — RED
-- [ ] Extend existing scene test boundary with snapshot spy and pause/DOM state, current aim. 20 ordinary frames must read20 snapshots, standalone pick1, hover1, held/focus frame1. UI capture cannot collect world targets. Verify four specific RED failures.
+- [x] Extend existing scene test boundary with snapshot spy and pause/DOM state, current aim. 20 ordinary frames must read20 snapshots, standalone pick1, hover1, held/focus frame1. UI capture cannot collect world targets. Verify four specific RED failures.
 ## Task 2 — GREEN
-- [ ] `captured(state:Pick<GameSnapshot,'paused'>)`; `pick(pointer,state=this.bridge.presentationSnapshot())`, conditional targets when UI captured. `hover(pointer,state=this.bridge.presentationSnapshot())`; `lootLabelAt(pointer,state:GameSnapshot)`. Click takes one fresh snapshot, reuses it before command dispatch. Existing story evidence check uses that state. updateWorldLabels uses supplied state; update passes state to hover. No persistent cache. Preserve combat dispatcher.
+- [x] `captured(state:Pick<GameSnapshot,'paused'>)`; `pick(pointer,state=this.bridge.presentationSnapshot())`, conditional targets when UI captured. `hover(pointer,state=this.bridge.presentationSnapshot())`; `lootLabelAt(pointer,state:GameSnapshot)`. Click takes one fresh snapshot, reuses it before command dispatch. Existing story evidence check uses that state. updateWorldLabels uses supplied state; update passes state to hover. No persistent cache. Preserve combat dispatcher.
 - [ ] Run focused scene contract, typecheck/full quality. Remove temporary RED harness after observed GREEN.
 ## Task 3 — measured acceptance
 - [ ] Pinned reference and candidate same seed browser benchmark, both zooms desktop and touch. Identical source-only diagnostic probe counts presentationSnapshot calls, cumulative elapsed; no changed behavior. Record timings as software observations, not physical hardware FPS. Full exact-head quality, campaign, mobile, observation gates.
@@ -24,3 +24,5 @@ Fresh standalone pointer after pause/overlay toggles, visible drop filter, held 
 
 ## Ledger
 Ruling: prioritize precise state lifetime and count reduction rather than change public GameSnapshot or simulation ownership; future narrow render projection only after evidence. P1 deployed49229991671 SUCCESS. Author review only.
+
+- Verified RED [49230342221](https://github.com/Nereziel/dark_fantasy_2d_arpg/actions/runs/49230342221): 28 existing tests passed, all four specific failures reproduced:20 normal frames→40 reads; standalone pick2; hover4; held/focus frame13. Implemented explicit per-action state passing and skip target allocation under UI. No persistent memoization or changed gameplay. Await focused GREEN.
