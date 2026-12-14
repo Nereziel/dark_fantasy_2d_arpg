@@ -8,6 +8,7 @@ import type {HeroHands} from '../../src/game/phaser/heroHandArt';
 import type {HeroArmor} from '../../src/game/phaser/heroArmorArt';
 import * as painter from '../../src/game/phaser/rigPixelPainter';
 import type {RigPoint} from '../../src/game/phaser/rigPixelPainter';
+import {pixelTone} from '../../src/game/phaser/nativePixelArt';
 const views=['s','se','e','ne','n'] as const;
 const bare:HeroArmor={helmet:'empty',chest:'empty'};
 const all:HeroArmor={helmet:'helm',chest:'hauberk',gloves:'gauntlets',boots:'greaves'};
@@ -87,10 +88,7 @@ describe('#399 V6b1 shared humanoid hero rigs',()=>{
       for(const f of [0,1]){
         const t=traces[row('attack',f)]!;
         const handle=t.limbs.find(l=>l.color==='#523d30'&&l.ra===1&&l.rb===1)!;
-        const string=t.limbs.filter(l=>l.ra===.4&&l.rb===.4&&l.color==='#94a1a6');
-        // Identify the string independently from palette rounding: the two
-        // narrow lines share the nock and are painted before the bow arc.
-        const lines=string.length===2?string:t.limbs.filter(l=>l.ra===.4&&l.rb===.4).slice(0,2);
+        const lines=t.limbs.filter(l=>l.ra===.4&&l.rb===.4&&l.color===pixelTone('#a8b7bd',-.12));
         expect(handle).toBeDefined();expect(lines).toHaveLength(2);
         expect(distance(lines[0]!.b,lines[1]!.a)).toBeLessThan(1e-6);
         checkHands(t,[midpoint(handle.a,handle.b),lines[0]!.b],PIXEL_ACTOR_LOOKS.ROGUE.skin,'bow/'+view+'/'+f);

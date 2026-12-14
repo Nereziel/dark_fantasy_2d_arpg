@@ -18,7 +18,7 @@ import { paintHeroChest, paintHeroHelmet, paintHeroGreaves, paintHeroGauntletCuf
   paintHeroGauntletGrip, type HeroArmor } from './heroArmorArt';
 import type { DirectionalPixelView } from './isometricActorFacing';
 import {paintNativeRect,paletteMaterial,pixelTone,type ArtScale,type PixelMaterial} from './nativePixelArt';
-import {canonicalRigVariant,enemyRigRecipe} from './actorRigRecipes';
+import {canonicalRigVariant,enemyRigRecipe,heroRigRecipe} from './actorRigRecipes';
 import {paintOrganicActor} from './organicActorRig';
 import {createRigRasterBuffer} from './rigRasterBuffer';
 
@@ -429,7 +429,7 @@ export function renderPixelAtlas(actor: PixelActor, view: DirectionalPixelView =
   const hero=HERO_GLYPH_CLASSES.includes(actor as ClassId);
   const equipped=hero?hands:undefined;
   const equippedArmor=hero?armor:undefined;
-  const recipe=scale===2?enemyRigRecipe(actor,variant):undefined;
+  const recipe=scale===2?(hero&&equipped?heroRigRecipe(actor as ClassId,equipped,equippedArmor):enemyRigRecipe(actor,variant)):undefined;
   const canvas = document.createElement('canvas');
   canvas.width = PIXEL_FRAME_WIDTH * PIXEL_ANIMATION_FRAMES * scale;
   canvas.height = PIXEL_FRAME_HEIGHT * PIXEL_ANIMATIONS.length * scale;

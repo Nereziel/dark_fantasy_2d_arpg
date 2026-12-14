@@ -38,3 +38,28 @@ export function createRigAttachment(grip:RigVec3,side:1|-1,yaw:number,tilt:numbe
   const axis=rigVector(side*c*t,s*t,u),cross=rigVector(side*c*u,s*u,-t);
   return {grip,local(x,y){return add(grip,add(scale(cross,x-anchorX),scale(axis,-y)));}};
 }
+
+/** Fit the weapon as a single rigid object. The secondary reach sphere is
+ * translated by the support offset. Both wrists can reach the same weapon.
+ * Equal reach for both arms; authored offsets must leave an intersection. */
+export function fitSharedGrip(desired:RigVec3,mainRoot:RigVec3,offRoot:RigVec3,supportDelta:RigVec3,reach:number):RigVec3{
+  const other=sub(offRoot,supportDelta);
+  const center=scale(add(mainRoot,other),.5);
+  const ray=sub(desired,center);
+  const aa=dot(ray,ray);
+  if(aa<1e-12)return center;
+  let t=1;
+  for(const root of [mainRoot,other]){
+    const d=sub(center,root),b=dot(d,ray),c=dot(d,d)-reach*reach;
+    if(c>0)throw new RangeError('Unreachable shared grip geometry');
+    t=Math.min(t,(-b+Math.sqrt(Math.max(0,b*b-aa*c)))/aa);
+  }
+  return add(center,scale(ray,Math.max(0,t)));
+}
+/** Crossbow stock and bow limbs lie in a horizontal plane, pitched slightly
+ * downward at rest. The second hand is forward of the trigger grip. */
+export function createCrossbowAttachment(grip:RigVec3,yaw:number,pitch:number):RigAttachment{
+  const c=Math.cos(yaw),s=Math.sin(yaw),cp=Math.cos(pitch);
+  const axis=rigVector(c*cp,s*cp,Math.sin(pitch)),cross=rigVector(-s,c,0);
+  return {grip,local(x,y){return add(grip,add(scale(cross,x),scale(axis,-y)));}};
+}
