@@ -463,7 +463,13 @@ export class IsometricScene extends Phaser.Scene {
     this.game.canvas.style.cursor = label ? 'grab' : cursors[cursorForContext(context)];
   }
 
-  private hover(pointer: Phaser.Input.Pointer,state=this.bridge.presentationSnapshot()): void {
+  // Phaser's pointermove callback also receives currentlyOver[]. Keep the
+  // event boundary separate from the internal frame-state helper.
+  private hover(pointer: Phaser.Input.Pointer): void {
+    this.hoverWithState(pointer,this.bridge.presentationSnapshot());
+  }
+
+  private hoverWithState(pointer: Phaser.Input.Pointer,state:GameSnapshot): void {
     const { context, ground, aim } = this.pick(pointer,state);
     const label = this.lootLabelAt(pointer,state);
     this.focusTarget(context,pointer.wasTouch,label);
@@ -1007,7 +1013,7 @@ export class IsometricScene extends Phaser.Scene {
     }
     this.updateCutaway(state.player);
     if (this.held.active && this.input.activePointer.isDown && state.player.alive) {
-      this.hover(this.input.activePointer,state);
+      this.hoverWithState(this.input.activePointer,state);
     }
     else if (this.held.active) this.release();
     const hero = project(state.player);
