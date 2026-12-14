@@ -1,0 +1,48 @@
+name: WG8 modular hero rig contract (branch only)
+on:
+  push:
+    branches: [feat/modular-hero-rig]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wg8-hero-rig-contract-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Observe actual RED or GREEN hero rig contract
+        run: |
+          set +e
+          npx vitest run tests/unit/ModularHeroRig.test.ts --reporter=json --outputFile=hero-rig.json
+          status=$?
+          set -e
+          node --input-type=module - "$status" <<'JS'
+          import {readFileSync} from 'node:fs';
+          const status=Number(process.argv[2]);
+          const tests=JSON.parse(readFileSync('hero-rig.json','utf8')).testResults.flatMap(r=>r.assertionResults);
+          const failed=tests.filter(t=>t.status==='failed'),passed=tests.filter(t=>t.status==='passed');
+          console.log('WG8_HERO_RIG_CONTRACT '+JSON.stringify({status,passed:passed.length,failed:failed.map(t=>({title:t.title,error:t.failureMessages[0]?.split('\n')[0]}))}));
+          if(status===0&&failed.length===0&&passed.length===7){console.log('GREEN');process.exit(0);}
+          if(status!==1||passed.length!==1||failed.length!==6||failed.some(t=>!t.failureMessages.some(e=>e.includes('explicit equipped hero bypasses shared articulated painter'))))throw Error('Unexpected RED');
+          console.log('Expected RED verified');
+          JS
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: hero-rig-contract
+          path: web/hero-rig.json
+          if-no-files-found: warn
+          retention-days: 7
