@@ -1,0 +1,49 @@
+name: WG8 frame snapshot budget contract (branch only)
+on:
+  push:
+    branches: [perf/frame-snapshot-budget]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: wg8-frame-snapshot-contract-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Observe actual RED or GREEN
+        run: |
+          set +e
+          npx vitest run tests/unit/Issue208IsometricAreaContext.test.ts --reporter=json --outputFile=frame-budget.json
+          status=$?
+          set -e
+          node --input-type=module - "$status" <<'JS'
+          import {readFileSync} from 'node:fs';
+          const status=Number(process.argv[2]);
+          const tests=JSON.parse(readFileSync('frame-budget.json','utf8')).testResults.flatMap(r=>r.assertionResults);
+          const failed=tests.filter(t=>t.status==='failed'),passed=tests.filter(t=>t.status==='passed');
+          const expected=['duplicate frame snapshots','duplicate standalone pick snapshots','duplicate hover snapshots','duplicate held/focus frame snapshots'];
+          console.log('WG8_FRAME_SNAPSHOT_CONTRACT '+JSON.stringify({status,passed:passed.length,failed:failed.map(t=>({title:t.title,error:t.failureMessages[0]?.split('\n')[0]}))}));
+          if(status===0&&failed.length===0&&passed.length>=32){console.log('GREEN');process.exit(0);}
+          if(status!==1||failed.length!==4||expected.some(m=>!failed.some(t=>t.failureMessages.some(e=>e.includes(m)))))throw Error('Unexpected RED');
+          console.log('Expected RED verified');
+          JS
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: frame-snapshot-contract
+          path: web/frame-budget.json
+          if-no-files-found: warn
+          retention-days: 7

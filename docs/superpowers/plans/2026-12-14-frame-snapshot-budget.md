@@ -1,0 +1,26 @@
+# P2a Frame Snapshot Budget Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: use superpowers:executing-plans.
+
+**Goal:** one snapshot per normal frame/input, preserve behavior.
+**Architecture:** explicit GameSnapshot parameter through captured, pick, hover and lootLabelAt; state lifetime limited to synchronous action. UI capture bypasses target allocation.
+**Tech stack:** TypeScript, Phaser 4.2.1, Vitest, Playwright.
+**Spec:** docs/superpowers/specs/2026-12-14-frame-snapshot-budget-design.md
+
+## Constraints
+No gameplay, save, quality, resolution, input timing, or dependency changes. Base f98e7478. Single feature PR. No stale state reuse. Zoom and actual event state reads preserved.
+
+## Task 1 — RED
+- [ ] Extend existing scene test boundary with snapshot spy and pause/DOM state, current aim. 20 ordinary frames must read20 snapshots, standalone pick1, hover1, held/focus frame1. UI capture cannot collect world targets. Verify four specific RED failures.
+## Task 2 — GREEN
+- [ ] `captured(state:Pick<GameSnapshot,'paused'>)`; `pick(pointer,state=this.bridge.presentationSnapshot())`, conditional targets when UI captured. `hover(pointer,state=this.bridge.presentationSnapshot())`; `lootLabelAt(pointer,state:GameSnapshot)`. Click takes one fresh snapshot, reuses it before command dispatch. Existing story evidence check uses that state. updateWorldLabels uses supplied state; update passes state to hover. No persistent cache. Preserve combat dispatcher.
+- [ ] Run focused scene contract, typecheck/full quality. Remove temporary RED harness after observed GREEN.
+## Task 3 — measured acceptance
+- [ ] Pinned reference and candidate same seed browser benchmark, both zooms desktop and touch. Identical source-only diagnostic probe counts presentationSnapshot calls, cumulative elapsed; no changed behavior. Record timings as software observations, not physical hardware FPS. Full exact-head quality, campaign, mobile, observation gates.
+- [ ] Record results and integrate only if verified.
+
+## Review focus
+Fresh standalone pointer after pause/overlay toggles, visible drop filter, held movement and stationary mouse refresh; zone and zoom transitions; no stale input across commands. Existing lifecycle/picking and full browser suites retained. Actual impact snapshots intentionally deferred to P2b.
+
+## Ledger
+Ruling: prioritize precise state lifetime and count reduction rather than change public GameSnapshot or simulation ownership; future narrow render projection only after evidence. P1 deployed49229991671 SUCCESS. Author review only.

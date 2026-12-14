@@ -139,8 +139,9 @@ function makeExterior(seed: number, width: number, height: number) {
 function setup(realNpc = false, realOverlays = false, realHero=false) {
   ground.rebuild.mockClear();
   ground.sync.mockClear();
+  let overlayCaptured=false;
   vi.stubGlobal('document', {
-    querySelector: () => null,
+    querySelector: () => overlayCaptured?{}:null,
     createElement: () => ({
       width: 0, height: 0,
       getContext: () => ({ fillStyle: '', imageSmoothingEnabled: false, fillRect: vi.fn(),save:vi.fn(),restore:vi.fn(),translate:vi.fn() })
@@ -158,8 +159,9 @@ function setup(realNpc = false, realOverlays = false, realHero=false) {
   let interiorWorld: ReturnType<typeof makeInterior> | null = null;
   let eventListener: ((event: GameEvent) => void) | undefined;
   let visibleDrops:GroundItem[]=[];
+  const presentationSnapshot=vi.fn(()=>state),setPointerAim=vi.fn(),visibleGroundLoot=vi.fn(()=>visibleDrops);
   const bridge = {
-    presentationSnapshot: () => state,
+    presentationSnapshot,setPointerAim,
     wildernessPresentation: () => exteriorWorld,
     dungeonPresentation: () => interiorWorld,
     dungeonExitPosition: () => ({ x: 310, y: 705 }),
@@ -167,7 +169,7 @@ function setup(realNpc = false, realOverlays = false, realHero=false) {
       eventListener = listener; return () => { eventListener = undefined; };
     },
     tick: vi.fn(), finitePopulationEnabled: false,
-    setPopulationCamera: vi.fn(), visibleGroundLoot: () => visibleDrops
+    setPopulationCamera: vi.fn(), visibleGroundLoot
   } as unknown as GameBridge;
   const scene = new IsometricScene(bridge);
   // Art-only frame work is irrelevant to spatial lifecycle assertions.
@@ -207,7 +209,10 @@ function setup(realNpc = false, realOverlays = false, realHero=false) {
   }
   const setVisibleDrops=(drops:GroundItem[])=>{visibleDrops=drops;};
   const setEquipment=(equipment:Equipment)=>{state={...state,equipment};};
-  return { scene, camera, pick, transition, frame, emit, replaceExterior, setVisibleDrops,setEquipment };
+  const setPaused=(paused:boolean)=>{state={...state,paused};};
+  const setOverlayCaptured=(captured:boolean)=>{overlayCaptured=captured;};
+  return { scene, camera, pick, transition, frame, emit, replaceExterior, setVisibleDrops,setEquipment,
+    presentationSnapshot,setPointerAim,visibleGroundLoot,setPaused,setOverlayCaptured };
 }
 afterEach(() => vi.unstubAllGlobals());
 
@@ -828,5 +833,73 @@ describe('#399 P1 renderer mutation budget',()=>{
     expect(sprite.texture.key).toBe('ar-pixel-wolf-iso-e');
     expect([sprite.x,sprite.y,sprite.depth]).toEqual([1800,810,1420.5]);
     expect(sprite.frame.name).toBe('run-2');
+  });
+});
+
+
+describe('#399 P2a frame-local read budget',()=>{
+  it('reads one fresh presentation snapshot per ordinary frame including labels',()=>{
+    const {frame,presentationSnapshot}=setup(false,true);
+    presentationSnapshot.mockClear();
+    for(let i=0;i<20;i++)frame({x:390,y:470});
+    expect(presentationSnapshot.mock.calls.length,'duplicate frame snapshots').toBe(20);
+  });
+
+  it('uses a single fresh snapshot for a standalone pointer pick and never builds targets under UI',()=>{
+    const {pick,presentationSnapshot,visibleGroundLoot,setPaused,setOverlayCaptured}=setup();
+    const point={x:3000,y:500};
+    presentationSnapshot.mockClear();visibleGroundLoot.mockClear();
+    expect(pick(point).context).toEqual({kind:'GROUND',position:point});
+    expect(presentationSnapshot.mock.calls.length,'duplicate standalone pick snapshots').toBe(1);
+    expect(visibleGroundLoot.mock.calls.length).toBe(1);
+    setPaused(true);
+    presentationSnapshot.mockClear();visibleGroundLoot.mockClear();
+    expect(pick(point).context).toEqual({kind:'UI'});
+    expect(presentationSnapshot.mock.calls.length).toBe(1);
+    expect(visibleGroundLoot.mock.calls.length).toBe(0);
+    setPaused(false);setOverlayCaptured(true);
+    expect(pick(point).context).toEqual({kind:'UI'});
+    expect(visibleGroundLoot.mock.calls.length).toBe(0);
+    setOverlayCaptured(false);
+    expect(pick(point).context).toEqual({kind:'GROUND',position:point});
+    expect(visibleGroundLoot.mock.calls.length).toBe(1);
+  });
+
+  it('uses one current state for hover, label lookup and aim without retaining it across input events',()=>{
+    const {scene,presentationSnapshot,setPointerAim,setPaused}=setup();
+    const probe=scene as unknown as {hover(pointer:Point&{isDown:boolean;wasTouch:boolean}):void};
+    const point={x:3000,y:500};
+    const pointer={...projectIsometric(point,0,origin),isDown:false,wasTouch:false};
+    presentationSnapshot.mockClear();
+    probe.hover(pointer);
+    expect(presentationSnapshot.mock.calls.length,'duplicate hover snapshots').toBe(1);
+    expect(setPointerAim).toHaveBeenLastCalledWith(point,null);
+    expect(scene.game.canvas.style.cursor).toBe('crosshair');
+    setPaused(true);presentationSnapshot.mockClear();
+    probe.hover(pointer);
+    expect(presentationSnapshot.mock.calls.length).toBe(1);
+    expect(scene.game.canvas.style.cursor).toBe('default');
+    setPaused(false);probe.hover(pointer);
+    expect(scene.game.canvas.style.cursor).toBe('crosshair');
+  });
+
+  it('reuses the tick snapshot for held movement and stationary focus refresh',()=>{
+    const {scene,frame,presentationSnapshot,setPointerAim}=setup(false,true);
+    const probe=scene as unknown as {held:{begin(point:Point,time:number):void};focusUntil:number};
+    const point={x:3000,y:500},projected=projectIsometric(point,0,origin);
+    Object.assign(scene.input.activePointer,{...projected,isDown:true,wasTouch:false});
+    Object.assign(scene.game.canvas,{getBoundingClientRect:()=>({left:0,top:0,width:800,height:600})});
+    Object.assign(scene,{scale:{width:800,height:600}});
+    Object.assign(document,{elementFromPoint:()=>scene.game.canvas});
+    probe.held.begin(point,0);
+    presentationSnapshot.mockClear();
+    frame({x:390,y:470});
+    expect(setPointerAim).toHaveBeenLastCalledWith(point,null);
+    expect(probe.focusUntil).toBe(Infinity);
+    expect(presentationSnapshot.mock.calls.length,'duplicate held/focus frame snapshots').toBe(1);
+    Object.assign(scene.input.activePointer,{isDown:false});
+    presentationSnapshot.mockClear();
+    for(let i=0;i<7;i++)frame({x:390,y:470});
+    expect(presentationSnapshot.mock.calls.length).toBe(7);
   });
 });
