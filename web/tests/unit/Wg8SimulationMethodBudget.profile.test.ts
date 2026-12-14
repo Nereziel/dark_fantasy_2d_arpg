@@ -45,6 +45,24 @@ it.runIf(process.env.WG8_SIMULATION_PROFILE === '1')('profiles fixed steps throu
       }
     };
   }
+  type TacticsProbe=<T>(name:string,run:()=>T)=>T;
+  const global=globalThis as typeof globalThis & {__wg8TacticsProbe?:TacticsProbe};
+  global.__wg8TacticsProbe=<T>(name:string,run:()=>T):T=>{
+    const phase=active;
+    if(!phase)return run();
+    const frame={childMs:0},parent=stack.at(-1),start=performance.now();
+    stack.push(frame);
+    try{return run();}
+    finally{
+      const elapsed=performance.now()-start;
+      stack.pop();
+      if(parent)parent.childMs+=elapsed;
+      const key='tactics.'+name;
+      const c=phase.methods[key]??={count:0,inclusiveMs:0,exclusiveMs:0,maxMs:0};
+      c.count++;c.inclusiveMs+=elapsed;c.exclusiveMs+=Math.max(0,elapsed-frame.childMs);
+      c.maxMs=Math.max(c.maxMs,elapsed);
+    }
+  };
   function measuredAdvance(game:GameSimulation,label:string,ms:number){
     const group=label==='approach Vesna'||label==='report ready'?'camp':
       label.startsWith('crypt_lord')||label.startsWith('crypt_')||label.includes('crypt')?'crypt':
@@ -144,6 +162,7 @@ it.runIf(process.env.WG8_SIMULATION_PROFILE === '1')('profiles fixed steps throu
   game.command({ type: 'questTurnIn', questId: 'vesnas_report' });
   expect(story('vesnas_report')).toMatchObject({ status: 'completed', rewardClaimed: true });
   }finally{
+    delete global.__wg8TacticsProbe;
     for(const [name,original] of originals)proto[name]=original;
     const summary=Object.entries(phases).filter(([,p])=>p.steps.length).map(([name,p])=>{
       const sorted=[...p.steps].sort((a,b)=>a-b);
