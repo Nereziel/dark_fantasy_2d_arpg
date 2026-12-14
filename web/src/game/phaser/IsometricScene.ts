@@ -564,90 +564,119 @@ export class IsometricScene extends Phaser.Scene {
         this.bridge.setPointerAim(aim,context.kind==='ENEMY'?context.id:null);
       }else{this.focusedWorldId='';this.focusUntil=0;this.game.canvas.style.cursor='default';}
     }
-    const t=get(translate),camera=this.cameras.main;
-    const specs:{id:string;point:Readonly<Point>;elevation:number;text:string;color:string;marker?:string}[]=[];
-    if(state.zone==='wilderness'){
-      const story=presentedNpcQuest(ACT_I_QUEST_CATALOG,state.questLedger);
-      for(const npc of this.campResidents) {
-        const marker=npc.role==='quest'?questOfferMarker(story?.state.status??state.quest.status):roleMarker(npc.role);
-        specs.push({id:'npc/'+npc.id,point:npc.position,elevation:48,text:t(npc.nameKey),marker,color:npc.role==='quest'&&marker?'#f4d18d':'#e4d9c6'});
-      }
-      for(const npc of this.villageResidents){
-        const local=VILLAGE_QUESTS.find(q=>q.giverId===npc.id);
-        const status=state.questLedger?.quests.find(q=>q.questId===local?.id)?.status;
-        const questMarker=questOfferMarker(status);
-        const marker=questMarker||(npc.role==='quest'?'':roleMarker(npc.role));
-        specs.push({id:'npc/'+npc.id,point:npc.position,elevation:56,text:t('village.'+npc.id+'.name'),marker,color:questMarker?'#f4d18d':'#e4d9c6'});
-      }
-    }
-    for(const portal of dungeonPortalTargets(state,this.dungeonEntrances,
-      state.zone==='crypt'?this.bridge.dungeonExitPosition():undefined)){
-      const name=state.zone==='crypt'?t('worldLabels.portalExit'):t(portal.id.endsWith(':mine')?'dungeon.mineName':portal.id.endsWith(':cave')?'dungeon.caveName':'dungeon.name');
-      specs.push({id:'object/'+portal.id,point:portal.position,elevation:64,text:'◇  '+name,color:'#b9dcff'});
-    }
-    if(state.storyEvidence)specs.push({id:'object/story-evidence',point:state.storyEvidence.position,elevation:36,
-      text:t('quest.actI.inspectEvidence'),color:'#f4d18d'});
-    for(const obj of state.environmentObjects??[])specs.push({id:'object/'+obj.id,point:obj.position,elevation:(propBody(propPreset(obj.id)??'crate').bodyHeight+9),text:t('environment.objects.'+obj.id.slice(4)),color:'#ecd8af'});
-    for(const obj of state.interactables)specs.push({id:'object/'+obj.id,point:obj.position,elevation:propBody(propPreset(obj.id)??'chest').bodyHeight+9,text:t(obj.kind==='shrine'?'worldLabels.shrine':'worldLabels.treasure'),color:'#ecd8af'});
-    for(const obj of state.cryptInteractables??[]){
-      const preset=propPreset(obj.id,obj.eventKey);
-      const text=preset==='sarcophagus'||preset==='urn'||preset==='rune'||preset==='poisonUrn'
-        ?t('worldLabels.prop.'+preset):t(obj.capability==='lootContainer'?'worldLabels.treasure':obj.capability==='breakable'?'worldLabels.breakable':obj.capability==='trap'?'worldLabels.trap':'worldLabels.secret');
-      specs.push({id:'object/'+obj.id,point:obj.position,elevation:propBody(preset??'crate').bodyHeight+9,text,color:'#ecd8af'});
-    }
-    for(const drop of this.bridge.visibleGroundLoot(state)){
-      specs.push({id:'loot/'+drop.id,point:drop,elevation:19,
-        text:itemDisplayName(drop.item,language,t('item.base.'+drop.item.templateId)),color:RARITIES[drop.item.rarity].color});
-    }
-    const hoveredEnemy=state.enemies.find(u=>u.actor.alive&&'enemy/'+u.actor.id===this.focusedWorldId);
-    if(hoveredEnemy){
-      const identity=enemyHoverIdentity(hoveredEnemy,state.zone,state.dungeonId,state.level);
-      const rank=identity.rank==='normal'?'':' · '+t('worldLabels.enemyRank.'+identity.rank);
-      specs.push({id:'enemy/'+hoveredEnemy.actor.id,point:hoveredEnemy.actor,elevation:66,
-        text:t(identity.nameKey)+'  ·  '+t('worldLabels.enemyLevel',{values:{level:identity.level}})+rank,
-        color:identity.rank==='boss'?'#f4ce84':identity.rank==='elite'?'#efcc91':'#f1c2b8'});
-    }
+    const t=get(translate),w=this.cameras.main.worldView,focusedId=this.focusedWorldId;
     const live=new Set<string>(),npcMarkers=new Set<string>(),npcLabels=new Set<string>(),rects:{id:string;x:number;y:number;width:number;height:number}[]=[];
-    for(const spec of specs){
-      const p=project(spec.point,spec.elevation),foot=project(spec.point);
-      const w=camera.worldView;
-      if(p.x<w.x-100||p.x>w.right+100||p.y<w.y-80||p.y>w.bottom+80)continue;
-      // Respect opaque walls. No labels above actors/items hidden behind geometry.
-      if(occluderDepthAt(foot,this.opaqueOccluders)>=isometricDepth(spec.point)+.5&&
-        occluderDepthAt(p,this.opaqueOccluders)>=isometricDepth(spec.point)+.5)continue;
-      const focused=spec.id===this.focusedWorldId;
+    type LabelKind='npc'|'object'|'loot'|'enemy';
+    // Resolve localized text, item affixes and quest metadata only after
+    // eligibility, camera bounds and opaque-wall checks. Highlighting remains
+    // independent of text visibility (including focused loot with names off).
+    const append=(kind:LabelKind,id:string,point:Readonly<Point>,elevation:number,
+      describe:(showName:boolean)=>{text:string;color:string;marker?:string})=>{
+      const focused=id===focusedId,showName=worldLabelVisible(kind,focused,prefs);
+      if(kind!=='npc'&&!showName&&!(focused&&prefs.highlight))return;
+      const p=project(point,elevation);
+      if(p.x<w.x-100||p.x>w.right+100||p.y<w.y-80||p.y>w.bottom+80)return;
+      const foot=project(point),depth=isometricDepth(point)+.5;
+      if(occluderDepthAt(foot,this.opaqueOccluders)>=depth&&
+        occluderDepthAt(p,this.opaqueOccluders)>=depth)return;
       if(focused&&prefs.highlight){
-        const accent=spec.id.startsWith('enemy/')?0xe58170:0xffd58e;
+        const accent=kind==='enemy'?0xe58170:0xffd58e;
         this.focusRing.lineStyle(2,accent,.96).strokeEllipse(foot.x,foot.y,48,24);
         this.focusRing.fillStyle(accent,.14).fillEllipse(foot.x,foot.y,48,24);
       }
-      const kind=spec.id.split('/')[0]!;
+      if(kind!=='npc'&&!showName)return;
+      const spec=describe(showName);
       const npc=kind==='npc'?npcWorldLabel(spec.text,spec.marker??'',focused,prefs):null;
-      if(kind==='npc'?!npc:!worldLabelVisible(kind,focused,prefs))continue;
-      // On touch, keep quest punctuation and focused names, not a floating
-      // service badge above every villager. Explicit names remain respected.
-      if(this.mobilePortrait() && npc?.markerOnly && !focused && !['!','?','…'].includes(npc.text))continue;
+      if(kind==='npc'&&!npc)return;
+      // Preserve touch punctuation and explicit names, not service badges.
+      if(this.mobilePortrait() && npc?.markerOnly && !focused && !['!','?','…'].includes(npc.text))return;
       const text=npc?.text??spec.text;
       const color=npc?.markerOnly?'#f4d18d':spec.color;
       const fontSize=npc?.markerOnly?'16px':'13px';
-      if(npc)(npc.markerOnly?npcMarkers:npcLabels).add(spec.id);
-      live.add(spec.id);
-      let label=this.worldLabels.get(spec.id);
+      if(npc)(npc.markerOnly?npcMarkers:npcLabels).add(id);
+      live.add(id);
+      let label=this.worldLabels.get(id);
       if(!label){
         label=this.add.text(p.x,p.y,text,{fontFamily:'Arial, sans-serif',fontSize,fontStyle:'bold',
           color,backgroundColor:'#0d1119e8',stroke:'#080b0f',strokeThickness:2,padding:{x:5,y:3}})
           .setOrigin(.5,1).setDepth(this.overlayDepthBase + OVERLAY_OFFSET.worldLabel);
-        this.worldLabels.set(spec.id,label);
+        this.worldLabels.set(id,label);
       }else{
         if(label.text!==text)label.setText(text);
         if(label.style.color!==color)label.setColor(color);
         if(label.style.fontSize!==fontSize)label.setFontSize(fontSize);
       }
-      rects.push({id:spec.id,x:p.x,y:p.y-label.height/2,width:label.width,height:label.height});
+      rects.push({id,x:p.x,y:p.y-label.height/2,width:label.width,height:label.height});
+    };
+    if(state.zone==='wilderness'){
+      const story=presentedNpcQuest(ACT_I_QUEST_CATALOG,state.questLedger);
+      for(const npc of this.campResidents){
+        append('npc','npc/'+npc.id,npc.position,48,showName=>{
+          const marker=npc.role==='quest'?questOfferMarker(story?.state.status??state.quest.status):roleMarker(npc.role);
+          return {text:showName?t(npc.nameKey):'',marker,color:npc.role==='quest'&&marker?'#f4d18d':'#e4d9c6'};
+        });
+      }
+      for(const npc of this.villageResidents){
+        append('npc','npc/'+npc.id,npc.position,56,showName=>{
+          const local=VILLAGE_QUESTS.find(q=>q.giverId===npc.id);
+          const status=state.questLedger?.quests.find(q=>q.questId===local?.id)?.status;
+          const questMarker=questOfferMarker(status);
+          const marker=questMarker||(npc.role==='quest'?'':roleMarker(npc.role));
+          return {text:showName?t('village.'+npc.id+'.name'):'',marker,color:questMarker?'#f4d18d':'#e4d9c6'};
+        });
+      }
+    }
+    for(const portal of dungeonPortalTargets(state,this.dungeonEntrances,
+      state.zone==='crypt'?this.bridge.dungeonExitPosition():undefined)){
+      append('object','object/'+portal.id,portal.position,64,()=>{
+        const name=state.zone==='crypt'?t('worldLabels.portalExit'):t(portal.id.endsWith(':mine')?'dungeon.mineName':portal.id.endsWith(':cave')?'dungeon.caveName':'dungeon.name');
+        return {text:'◇  '+name,color:'#b9dcff'};
+      });
+    }
+    if(state.storyEvidence)append('object','object/story-evidence',state.storyEvidence.position,36,
+      ()=>({text:t('quest.actI.inspectEvidence'),color:'#f4d18d'}));
+    for(const obj of state.environmentObjects??[]){
+      const id='object/'+obj.id;
+      if(id!==focusedId)continue;
+      append('object',id,obj.position,propBody(propPreset(obj.id)??'crate').bodyHeight+9,
+        ()=>({text:t('environment.objects.'+obj.id.slice(4)),color:'#ecd8af'}));
+    }
+    for(const obj of state.interactables){
+      const id='object/'+obj.id;
+      if(id!==focusedId)continue;
+      append('object',id,obj.position,propBody(propPreset(obj.id)??'chest').bodyHeight+9,
+        ()=>({text:t(obj.kind==='shrine'?'worldLabels.shrine':'worldLabels.treasure'),color:'#ecd8af'}));
+    }
+    for(const obj of state.cryptInteractables??[]){
+      const id='object/'+obj.id;
+      if(id!==focusedId)continue;
+      const preset=propPreset(obj.id,obj.eventKey);
+      append('object',id,obj.position,propBody(preset??'crate').bodyHeight+9,()=>{
+        const text=preset==='sarcophagus'||preset==='urn'||preset==='rune'||preset==='poisonUrn'
+          ?t('worldLabels.prop.'+preset):t(obj.capability==='lootContainer'?'worldLabels.treasure':obj.capability==='breakable'?'worldLabels.breakable':obj.capability==='trap'?'worldLabels.trap':'worldLabels.secret');
+        return {text,color:'#ecd8af'};
+      });
+    }
+    for(const drop of this.bridge.visibleGroundLoot(state)){
+      append('loot','loot/'+drop.id,drop,19,()=>({
+        text:itemDisplayName(drop.item,language,t('item.base.'+drop.item.templateId)),color:RARITIES[drop.item.rarity].color
+      }));
+    }
+    const hoveredEnemy=focusedId.startsWith('enemy/')?state.enemies.find(u=>u.actor.alive&&u.actor.id===focusedId.slice(6)):undefined;
+    if(hoveredEnemy){
+      append('enemy','enemy/'+hoveredEnemy.actor.id,hoveredEnemy.actor,66,()=>{
+        const identity=enemyHoverIdentity(hoveredEnemy,state.zone,state.dungeonId,state.level);
+        const rank=identity.rank==='normal'?'':' · '+t('worldLabels.enemyRank.'+identity.rank);
+        return {text:t(identity.nameKey)+'  ·  '+t('worldLabels.enemyLevel',{values:{level:identity.level}})+rank,
+          color:identity.rank==='boss'?'#f4ce84':identity.rank==='elite'?'#efcc91':'#f1c2b8'};
+      });
     }
     for(const placed of layoutWorldLabels(rects)){
       const label=this.worldLabels.get(placed.id);
-      label?.setPosition(placed.x,placed.y+placed.height/2).setVisible(true);
+      if(!label)continue;
+      const y=placed.y+placed.height/2;
+      if(label.x!==placed.x||label.y!==y)label.setPosition(placed.x,y);
+      if(!label.visible)label.setVisible(true);
     }
     for(const [id,label] of this.worldLabels)if(!live.has(id)){label.destroy();this.worldLabels.delete(id);}
     this.game.canvas.dataset.worldLabels=String(this.worldLabels.size-npcMarkers.size);
