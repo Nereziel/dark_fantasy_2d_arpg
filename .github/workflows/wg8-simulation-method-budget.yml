@@ -27,6 +27,43 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "$REFERENCE"
           git diff --exit-code "$REFERENCE" HEAD -- src package-lock.json
+      - name: Attribute navigation call sites in the pinned diagnostic copy
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const path='src/game/core/GameSimulation.ts';
+          const source=readFileSync(path,'utf8');
+          const start=source.indexOf('  private updateMonsterTactics(unit: EnemyUnit, dt: number): void {');
+          const end=source.indexOf('  private updateEnemyAI(',start);
+          if(start<0||end<=start)throw Error('Missing tactical method');
+          let s=source.slice(start,end);
+          function replace(from,to){
+            if(s.split(from).length!==2)throw Error('Missing unique tactic probe '+from.slice(0,100));
+            s=s.replace(from,to);
+          }
+          replace('    const actor = unit.actor;',
+            '    const meter=(globalThis as typeof globalThis & {__wg8TacticsProbe?:<T>(name:string,run:()=>T)=>T}).__wg8TacticsProbe;\n    const measure=<T>(name:string,run:()=>T):T=>meter?meter(name,run):run();\n    const actor = unit.actor;');
+          replace('const home = resolveEnemyHome(unit, {',"const home = measure('home',()=>resolveEnemyHome(unit, {");
+          replace('    });\n    if (!home) return;','    }));\n    if (!home) return;');
+          replace('regional?!regional.canEngage(actor.id,this.player)',"regional?!measure('territory',()=>regional.canEngage(actor.id,this.player))");
+          replace('const lineOfSight = this.areaNavigation.hasLineOfSight(actor, this.player, this.world.obstacles);',
+            "const lineOfSight = measure('playerSight',()=>this.areaNavigation.hasLineOfSight(actor, this.player, this.world.obstacles));");
+          replace('const allies = (target?this.units:[]).filter',"const allies = measure('allyList',()=>(target?this.units:[]).filter");
+          replace('lineOfSight: this.areaNavigation.hasLineOfSight(actor, u.actor, this.world.obstacles),',
+            "lineOfSight: measure('allySight',()=>this.areaNavigation.hasLineOfSight(actor, u.actor, this.world.obstacles)),");
+          replace('reachable: this.areaNavigation.findPath(actor, u.actor, ACTOR_RADIUS, this.world.obstacles).length > 0\n    }));',
+            "reachable: measure('allyPath',()=>this.areaNavigation.findPath(actor, u.actor, ACTOR_RADIUS, this.world.obstacles)).length > 0\n    })));");
+          replace('const travel = target ? this.areaNavigation.findPath(actor, target, ACTOR_RADIUS, this.world.obstacles) : [];',
+            "const travel = target ? measure('playerPath',()=>this.areaNavigation.findPath(actor, target, ACTOR_RADIUS, this.world.obstacles)) : [];");
+          replace('const decision = planEnemyBehavior({',"const decision = measure('planner',()=>planEnemyBehavior({");
+          replace('originReachable: this.areaNavigation.findPath(actor, origin, ACTOR_RADIUS, this.world.obstacles).length > 0,',
+            "originReachable: measure('originPath',()=>this.areaNavigation.findPath(actor, origin, ACTOR_RADIUS, this.world.obstacles)).length > 0,");
+          replace("    });\n\n    if (decision.action === 'heal')","    }));\n\n    if (decision.action === 'heal')");
+          replace('const route = this.areaNavigation.findPath(actor, dest, ACTOR_RADIUS, this.world.obstacles);',
+            "const route = measure('decisionPath',()=>this.areaNavigation.findPath(actor, dest, ACTOR_RADIUS, this.world.obstacles));");
+          writeFileSync(path,source.slice(0,start)+s+source.slice(end));
+          JS
+          git diff --stat
       - name: Profile actual deterministic campaign fixed steps
         run: npx vitest run tests/unit/Wg8SimulationMethodBudget.profile.test.ts --reporter=default
       - uses: actions/upload-artifact@v7.0.2
