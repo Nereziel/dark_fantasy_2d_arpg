@@ -105,7 +105,7 @@ describe('#399 V6b1 shared humanoid hero rigs',()=>{
         const {frames}=native(actor,view,hands,piece);
         const diff=frames[0]!.filter((c,i)=>c!==base.frames[0]![i]).length;
         expect(diff,actor+'/'+view+'/'+JSON.stringify(piece)+' invisible armor').toBeGreaterThan(8);
-        expect(frames[row('death',3)]!.join(','),'fallen armor disappears').not.toBe(base.frames[row('death',3)]!.join(','));
+        expect(frames[row('death',3)]!.join(','),'fallen armor disappears '+actor+'/'+view+'/'+JSON.stringify(piece)).not.toBe(base.frames[row('death',3)]!.join(','));
       }
       for(const f of [0,1,2,3]){
         const t=armored.traces[row('attack',f)]!;
