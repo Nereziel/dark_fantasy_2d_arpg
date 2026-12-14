@@ -35,8 +35,8 @@ jobs:
           const tests=JSON.parse(readFileSync('hero-rig.json','utf8')).testResults.flatMap(r=>r.assertionResults);
           const failed=tests.filter(t=>t.status==='failed'),passed=tests.filter(t=>t.status==='passed');
           console.log('WG8_HERO_RIG_CONTRACT '+JSON.stringify({status,passed:passed.length,failed:failed.map(t=>({title:t.title,error:t.failureMessages[0]?.split('\n')[0]}))}));
-          if(status===0&&failed.length===0&&passed.length===7){console.log('GREEN');process.exit(0);}
-          if(status!==1||passed.length!==6||failed.length!==1||!failed[0].failureMessages.some(e=>e.includes('fallen armor disappears')))throw Error('Unexpected RED');
+          if(status===0&&failed.length===0&&passed.length===8){console.log('GREEN');process.exit(0);}
+          if(status!==1||passed.length!==7||failed.length!==1||!failed[0].failureMessages.some(e=>e.includes('hero weapon silhouette reaches the clipped atlas edge')))throw Error('Unexpected RED');
           console.log('Expected RED verified');
           JS
       - uses: actions/upload-artifact@v7.0.2
