@@ -36,8 +36,8 @@ jobs:
           const failed=tests.filter(t=>t.status==='failed'),passed=tests.filter(t=>t.status==='passed');
           const expected=['duplicate frame snapshots','duplicate standalone pick snapshots','duplicate hover snapshots','duplicate held/focus frame snapshots'];
           console.log('WG8_FRAME_SNAPSHOT_CONTRACT '+JSON.stringify({status,passed:passed.length,failed:failed.map(t=>({title:t.title,error:t.failureMessages[0]?.split('\n')[0]}))}));
-          if(status===0&&failed.length===0&&passed.length>=32){console.log('GREEN');process.exit(0);}
-          if(status!==1||failed.length!==4||expected.some(m=>!failed.some(t=>t.failureMessages.some(e=>e.includes(m)))))throw Error('Unexpected RED');
+          if(status===0&&failed.length===0&&passed.length>=33){console.log('GREEN');process.exit(0);}
+          if(status!==1||passed.length!==32||failed.length!==1||!failed[0].failureMessages.some(e=>e.includes('Phaser pointermove payload is not a GameSnapshot')))throw Error('Unexpected RED');
           console.log('Expected RED verified');
           JS
       - uses: actions/upload-artifact@v7.0.2

@@ -26,3 +26,5 @@ Fresh standalone pointer after pause/overlay toggles, visible drop filter, held 
 Ruling: prioritize precise state lifetime and count reduction rather than change public GameSnapshot or simulation ownership; future narrow render projection only after evidence. P1 deployed49229991671 SUCCESS. Author review only.
 
 - Verified RED [49230342221](https://github.com/Nereziel/dark_fantasy_2d_arpg/actions/runs/49230342221): 28 existing tests passed, all four specific failures reproduced:20 normal frames→40 reads; standalone pick2; hover4; held/focus frame13. Implemented explicit per-action state passing and skip target allocation under UI. No persistent memoization or changed gameplay. Await focused GREEN.
+
+- Pre-integration self-review found a boundary risk: Phaser pointermove emits (pointer, currentlyOver[]) to the registered callback. Adding optional state directly to hover could consume this payload as GameSnapshot. Added actual registered handler regression including pause change; isolate event handler signature from frame-internal helper. No gameplay or API change.

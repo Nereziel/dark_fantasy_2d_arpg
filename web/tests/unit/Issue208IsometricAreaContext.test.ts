@@ -903,3 +903,20 @@ describe('#399 P2a frame-local read budget',()=>{
     expect(presentationSnapshot.mock.calls.length).toBe(7);
   });
 });
+
+describe('#399 P2a Phaser event boundary',()=>{
+  it('handles the actual pointermove callback second argument as the hovered-object array',()=>{
+    const {scene,presentationSnapshot,setPointerAim,setPaused}=setup();
+    const listener=vi.mocked(scene.input.on).mock.calls.find(([event])=>event==='pointermove');
+    expect(listener).toBeDefined();
+    const point={x:3000,y:500},pointer={...projectIsometric(point,0,origin),isDown:false,wasTouch:false};
+    const callback=listener![1] as unknown as (pointer:Point,currentlyOver:unknown[])=>void;
+    presentationSnapshot.mockClear();
+    expect(()=>callback.call(scene,pointer,[]),'Phaser pointermove payload is not a GameSnapshot').not.toThrow();
+    expect(presentationSnapshot.mock.calls.length).toBe(1);
+    expect(setPointerAim).toHaveBeenLastCalledWith(point,null);
+    setPaused(true);
+    callback.call(scene,pointer,[]);
+    expect(scene.game.canvas.style.cursor).toBe('default');
+  });
+});
