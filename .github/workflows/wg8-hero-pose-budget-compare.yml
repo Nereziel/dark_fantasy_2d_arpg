@@ -1,0 +1,72 @@
+name: WG8 hero pose budget paired comparison (branch only)
+on:
+  push:
+    branches: [test/wg8-hero-pose-budget-compare]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: web
+    env:
+      VITE_ACT_I_WG8: '1'
+      VITE_BASE_PATH: '/'
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npm run check
+      - name: Require actual GREEN and rig compatibility
+        run: npx vitest run tests/unit/HeroPoseBudget.test.ts tests/unit/ModularHeroRig.test.ts tests/unit/ModularActorRig.test.ts tests/unit/RigRasterBudget.test.ts
+      - run: npm run build
+      - run: npx playwright install --only-shell chromium
+      - name: Compare exact pinned reference and candidate pixels and actual bake timings
+        run: |
+          set -o pipefail
+          git fetch --no-tags --depth=1 origin a33f3554dda9046d3dfd74b853dd417a8eab1d96
+          git show a33f3554dda9046d3dfd74b853dd417a8eab1d96:web/src/game/phaser/organicActorRig.ts > src/game/phaser/heroPoseReferenceRig.ts
+          git show a33f3554dda9046d3dfd74b853dd417a8eab1d96:web/src/game/phaser/pixelSpriteAtlas.ts | sed "s|'./organicActorRig'|'./heroPoseReferenceRig'|" > src/game/phaser/heroPoseReferenceAtlas.ts
+          printf '%s\n' '<!doctype html><meta charset="utf-8"><title>Hero pose budget</title>' > hero-pose-budget.html
+          # Identical instrumented scene copy for both live modes. No release changes.
+          node --input-type=module <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const path='src/game/phaser/IsometricScene.ts';
+          const src=readFileSync(path,'utf8');
+          const anchor='const texture = this.textures.addCanvas(key, renderPixelAtlas(actor, view,hands,armor,ART_TEXTURE_SCALE,variant));';
+          if(src.split(anchor).length!==2)throw Error('Missing unique actual bake site');
+          const replacement=[
+            'const probe=(globalThis as typeof globalThis & {__heroPoseProbe?:{reference:boolean;samples:{key:string;view:string;ms:number}[]}}).__heroPoseProbe;',
+            'const started=hands&&probe?performance.now():0;',
+            'const atlas=hands&&probe?.reference?renderHeroPoseReference(actor,view,hands,armor,ART_TEXTURE_SCALE,variant):renderPixelAtlas(actor,view,hands,armor,ART_TEXTURE_SCALE,variant);',
+            'if(hands&&probe)probe.samples.push({key,view,ms:performance.now()-started});',
+            'const texture = this.textures.addCanvas(key, atlas);'
+          ].join('\n    ');
+          writeFileSync(path,"import {renderPixelAtlas as renderHeroPoseReference} from './heroPoseReferenceAtlas';\n"+src.replace(anchor,replacement));
+          JS
+          npx vite --host 127.0.0.1 --port 4174 --strictPort > "$RUNNER_TEMP/hero-pose-vite.log" 2>&1 &
+          server=$!
+          trap 'cp "$RUNNER_TEMP/hero-pose-vite.log" hero-pose-vite.log; kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4174/hero-pose-budget.html >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:4174/hero-pose-budget.html >/dev/null
+          node scripts/hero-pose-budget.mjs 2>&1 | tee hero-pose-budget.log
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: hero-pose-budget
+          path: |
+            web/hero-pose-evidence/
+            web/hero-pose-budget.log
+            web/hero-pose-vite.log
+          if-no-files-found: warn
+          retention-days: 14
