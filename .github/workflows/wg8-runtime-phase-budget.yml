@@ -1,0 +1,99 @@
+name: WG8 runtime phase budget (branch only)
+on:
+  push:
+    branches: [test/wg8-runtime-phase-budget]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    name: CPU phases / ${{ matrix.profile }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [desktop,mobile]
+    defaults:
+      run:
+        working-directory: web
+    env:
+      VITE_ACT_I_WG8: '1'
+      WG8_ART_PROFILE: ${{ matrix.profile }}
+      REFERENCE: fc9f12713153d79407d934f11c749d4c9d11515a
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - run: npx playwright install --only-shell chromium
+      - name: Instrument only the exact pinned runtime copy
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/runtime-phase-budget" runtime-phase-budget
+          cp tests/e2e/wg8-runtime-phase-budget.spec.ts "$RUNNER_TEMP/runtime-phase-budget/"
+          git fetch --no-tags --depth=1 origin "$REFERENCE"
+          test -z "$(git diff "$REFERENCE" HEAD -- package-lock.json)"
+          git checkout --detach "$REFERENCE"
+          test "$(git rev-parse HEAD)" = "$REFERENCE"
+          cp "$RUNNER_TEMP/runtime-phase-budget/wg8-runtime-phase-budget.spec.ts" tests/e2e/
+          git diff --exit-code
+          node --input-type=module <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const scene='src/game/phaser/IsometricScene.ts',bridge='src/game/bridge/GameBridge.ts';
+          const meter="(globalThis as typeof globalThis & {__runtimeBudget?:{record(name:string,ms:number):void}}).__runtimeBudget";
+          function replace(source,from,to){
+            if(source.split(from).length!==2)throw Error('Missing unique probe anchor '+from.slice(0,120));
+            return source.replace(from,to);
+          }
+          let source=readFileSync(scene,'utf8');
+          const start=source.indexOf('  update(_time: number, delta: number): void {');
+          if(start<0)throw Error('Missing scene update');
+          let update=source.slice(start);
+          update=replace(update,'  update(_time: number, delta: number): void {',
+            '  update(_time: number, delta: number): void {\n    const meter='+meter+';\n    const frameStarted=performance.now();let last=frameStarted;\n    const mark=(name:string)=>{if(!meter)return;const now=performance.now();meter.record(name,now-last);last=now;};');
+          const before=(anchor,name)=>{update=replace(update,anchor,"    mark('"+name+"');\n"+anchor);};
+          before('    this.bridge.tick(delta);','camera');
+          before('    const state = this.bridge.presentationSnapshot();','bridgeTick');
+          before('    if (state.worldSeed !== this.seed','snapshot');
+          before('    this.updateCutaway(state.player);','areaRebuild');
+          before('    this.syncGround(hero);','cutawayInput');
+          before("    const visible = new Set<string>(['hero']);",'ground');
+          before('    const npcVisuals:Record<string,NpcVisualPreset>={};','heroSetup');
+          before('    this.renderCombat(state);','targetsAndCleanup');
+          before('    this.updateWorldLabels(state);','combat');
+          before('    this.updateImpacts();','labels');
+          update=replace(update,'    this.updateImpacts();',"    this.updateImpacts();\n    mark('impacts');\n    if(meter)meter.record('sceneUpdate',performance.now()-frameStarted);");
+          source=source.slice(0,start)+update;
+          // Atlas creation is nested under the owning scene phase.
+          source=replace(source,
+            '    const texture = this.textures.addCanvas(key, renderPixelAtlas(actor, view,hands,armor,ART_TEXTURE_SCALE,variant));',
+            '    const atlasMeter='+meter+';const atlasStart=performance.now();\n    const texture = this.textures.addCanvas(key, renderPixelAtlas(actor, view,hands,armor,ART_TEXTURE_SCALE,variant));');
+          source=replace(source,
+            '    return key;\n  }\n\n  private sprite(key:',
+            "    if(atlasMeter)atlasMeter.record('atlasCreation',performance.now()-atlasStart);\n    return key;\n  }\n\n  private sprite(key:");
+          writeFileSync(scene,source);
+          source=readFileSync(bridge,'utf8');
+          source=replace(source,'  tick(milliseconds: number): void {\n    this.simulation.advance(milliseconds);',
+            "  tick(milliseconds: number): void {\n    const meter="+meter+";let start=performance.now();\n    this.simulation.advance(milliseconds);\n    if(meter)meter.record('bridgeAdvance',performance.now()-start);start=performance.now();");
+          source=replace(source,'    // Svelte HUD refresh <= 8 Hz;',
+            "    if(meter)meter.record('bridgeEvents',performance.now()-start);\n    // Svelte HUD refresh <= 8 Hz;");
+          source=replace(source,'      this.notificationClock = 0;\n      this.emit();',
+            "      this.notificationClock = 0;\n      start=performance.now();this.emit();\n      if(meter)meter.record('bridgeHud',performance.now()-start);");
+          writeFileSync(bridge,source);
+          JS
+          git diff --stat
+          npm run build 2>&1 | tee runtime-phase-budget/build.log
+          npx playwright test tests/e2e/wg8-runtime-phase-budget.spec.ts --workers=1 --retries=0 --reporter=list 2>&1 | tee runtime-phase-budget/test.log
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: runtime-phase-budget-${{ matrix.profile }}
+          path: |
+            web/runtime-phase-budget/
+            web/test-results/
+          if-no-files-found: warn
+          retention-days: 14
