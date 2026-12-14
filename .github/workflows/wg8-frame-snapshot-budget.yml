@@ -67,6 +67,9 @@ jobs:
             git diff --stat
             npm run build 2>&1 | tee "native-performance/$variant-build.log"
             if ! WG8_ART_VARIANT="$variant" npx playwright test tests/e2e/wg8-frame-snapshot-budget.spec.ts --workers=1 --retries=0 --reporter=list 2>&1 | tee "native-performance/$variant-test.log"; then status=1; fi
+            # Restore only the two diagnostic-probe files before switching refs.
+            git restore --source=HEAD -- src/game/bridge/GameBridge.ts src/game/phaser/IsometricScene.ts
+            git diff --exit-code
           done
           exit "$status"
       - name: Summarize measured frame scheduling intervals without arbitrary FPS gates
