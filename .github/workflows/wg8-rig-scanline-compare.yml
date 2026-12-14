@@ -9,6 +9,8 @@ jobs:
   compare:
     runs-on: ubuntu-24.04
     timeout-minutes: 18
+    env:
+      VITE_BASE_PATH: '/'
     defaults:
       run:
         working-directory: web
