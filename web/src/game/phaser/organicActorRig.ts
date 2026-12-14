@@ -660,7 +660,6 @@ function fallen(p:Painter,recipe:EnemyRigRecipe,look:Look,view:DirectionalPixelV
     joint(p,look,q(side*2,-4,1),q(side*4,-11,.9),bone?1:2,bone?.85:1.4,color);
     joint(p,look,q(side*3,4,1.3),q(side*5,4,.8),bone?1.05:1.9,1.1,color);
     if(recipe.hero&&recipe.armor?.boots==='greaves')p.limb(MAIL,q(side*3,-8,1),q(side*4,-11,.9),1.65,1.25);
-    if(recipe.hero&&recipe.armor?.gloves==='gauntlets')oval(p,MAIL,q(side*5,4,.8),1.45,1.1);
   }
   joint(p,look,hips,shoulders,bone?2.2:4.1,bone?2.7:5,bone?BONE:recipe.hero&&recipe.armor?.chest==='hauberk'?MAIL:look.body);
   oval(p,look.shadow,head,4.3,3.3);
@@ -677,6 +676,16 @@ function fallen(p:Painter,recipe:EnemyRigRecipe,look:Look,view:DirectionalPixelV
     weapon(p,kind,attachment,q,pose,look,view,!!recipe.hero);
   };
   groundedPart(recipe.main,1);groundedPart(recipe.off,-1);
+  // A fallen hand still covers its own grip. Painting it before the torso
+  // and discarded weapon hid both gauntlets in oblique views.
+  if(recipe.hero){
+    for(const side of [-1,1]){
+      const wrist=q(side*5,4,.8);
+      oval(p,look.shadow,wrist,1.7,1.3);
+      oval(p,recipe.armor?.gloves==='gauntlets'?MAIL:look.skin,offset(wrist,-.2,-.25),1.35,1);
+      if(recipe.armor?.gloves==='gauntlets')seam(p,MAIL_LIGHT,offset(wrist,-.7,-.6),offset(wrist,.3,-.6),.32);
+    }
+  }
 }
 
 export function paintOrganicActor(ctx:Pick<CanvasRenderingContext2D,'fillStyle'|'fillRect'>,recipe:EnemyRigRecipe,look:Look,
