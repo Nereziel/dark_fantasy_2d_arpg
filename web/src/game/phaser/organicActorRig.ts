@@ -247,9 +247,10 @@ function weapon(p:Painter,kind:HeldWeapon,attachment:RigAttachment,q:Project,pos
 // directions must fit one pose, not five differently stretched weapons.
 type WeaponSample={x:number;y:number;r:number};
 const weaponSamples=new Map<string,readonly WeaponSample[]>();
+const weaponEnvelopeKey=(kind:HeldWeapon,pose:ArtPose)=>kind==='BOW'?kind+'/'+bowPull(pose)+'/'+bowNocked(pose):
+  kind==='CROSSBOW'?kind+'/'+(pose.animation==='attack'&&pose.frame>=2):kind;
 function heldEnvelope(kind:HeldWeapon,pose:ArtPose,look:Look):readonly WeaponSample[]{
-  const key=kind==='BOW'?kind+'/'+bowPull(pose)+'/'+bowNocked(pose):
-    kind==='CROSSBOW'?kind+'/'+(pose.animation==='attack'&&pose.frame>=2):kind;
+  const key=weaponEnvelopeKey(kind,pose);
   const known=weaponSamples.get(key);if(known)return known;
   const samples:WeaponSample[]=[];
   const add=(at:RigPoint,r=0)=>samples.push({x:at.x,y:at.y,r});
@@ -281,8 +282,28 @@ function heldSlabs(samples:readonly WeaponSample[],attachment:RigAttachment,pose
   return slabs;
 }
 type GripFit={target:RigVec3;yaw:number;tilt:number};
+// Fitting already constrains one authored pose against all five native views.
+// Retain only small, exact local-space solutions, never atlases or actor IDs.
+// Geometry is independent of palette, armor and camera. Explicit inputs keep
+// the result independent of whichever class/weapon/view was rendered first.
+const livingFits=new Map<string,GripFit>();
+const fallenFits=new Map<string,RigAttachment>();
+const vectorKey=(p:RigVec3)=>[p.l,p.f,p.h];
+const geometryKey=(...parts:(string|number)[])=>parts.map(p=>Object.is(p,-0)?'-0':String(p)).join('|');
+function rememberFit<T>(cache:Map<string,T>,key:string,value:T,limit:number):T{
+  if(cache.size>=limit){
+    const oldest=cache.keys().next();
+    if(!oldest.done)cache.delete(oldest.value);
+  }
+  cache.set(key,value);
+  return value;
+}
 function fitHeroWeapon(kind:HeldWeapon,side:1|-1,desired:RigVec3,root:RigVec3,yaw:number,tilt:number,
   pose:ArtPose,look:Look,upper:number,lower:number,support?:{root:RigVec3;x:number;y:number}):GripFit{
+  const key=geometryKey(weaponEnvelopeKey(kind,pose),side,...vectorKey(desired),...vectorKey(root),yaw,tilt,pose.shift,upper,lower,
+    ...(support?['support',...vectorKey(support.root),support.x,support.y]:['none']));
+  const known=livingFits.get(key);
+  if(known)return known;
   const samples=heldEnvelope(kind,pose,look),reach=upper+lower-.05,minReach=Math.abs(upper-lower)+.05;
   const candidates:readonly [number,number][]=[
     [yaw,tilt],...([.85,.65,1.05,.45,1.25] as const).map(t=>[yaw,Math.sign(tilt||1)*t] as [number,number]),
@@ -302,11 +323,11 @@ function fitHeroWeapon(kind:HeldWeapon,side:1|-1,desired:RigVec3,root:RigVec3,ya
     if(score<cost){best={target,yaw:angle,tilt:adjusted};cost=score;}
     if(cost<1e-8)break;
   }
-  if(best)return best;
+  if(best)return rememberFit(livingFits,key,best,256);
   // Defensive fallback for a future, untested authored item. Current
   // catalog poses are all exercised by the complete-cell raster contract.
   const at=weaponAttachment(kind,v(0,0,0),side,yaw,tilt);
-  return {target:support?fitSharedGrip(desired,root,support.root,at.local(support.x,support.y),reach):desired,yaw,tilt};
+  return rememberFit(livingFits,key,{target:support?fitSharedGrip(desired,root,support.root,at.local(support.x,support.y),reach):desired,yaw,tilt},256);
 }
 function groundWeaponAttachment(grip:RigVec3,kind:HeldWeapon,hand:1|-1,yaw:number):RigAttachment{
   const sin=Math.sin(yaw),cos=Math.cos(yaw),direction=-hand;
@@ -314,6 +335,9 @@ function groundWeaponAttachment(grip:RigVec3,kind:HeldWeapon,hand:1|-1,yaw:numbe
     return v(grip.l+direction*(-u*sin-y*cos),grip.f+u*cos-y*sin,grip.h);}};
 }
 function fitFallenWeapon(kind:HeldWeapon,hand:1|-1,desired:RigVec3,pose:ArtPose,look:Look):RigAttachment{
+  const key=geometryKey(weaponEnvelopeKey(kind,pose),hand,...vectorKey(desired),pose.shift);
+  const known=fallenFits.get(key);
+  if(known)return known;
   const samples=heldEnvelope(kind,pose,look);
   let best:RigAttachment|undefined,cost=Infinity;
   for(const yaw of [-.8,-.4,-1.2,0,-1.57,.4,-2]){
@@ -326,7 +350,7 @@ function fitFallenWeapon(kind:HeldWeapon,hand:1|-1,desired:RigVec3,pose:ArtPose,
     if(score<cost){cost=score;best=groundWeaponAttachment(grip,kind,hand,yaw);}
     if(cost<1e-8)break;
   }
-  return best??groundWeaponAttachment(desired,kind,hand,-.8);
+  return rememberFit(fallenFits,key,best??groundWeaponAttachment(desired,kind,hand,-.8),32);
 }
 
 function humanoidHead(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixelView,h:RigPoint,rx:number){

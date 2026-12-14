@@ -1,0 +1,6 @@
+# P3a — bounded hero pose fitting budget
+Base: a33f3554 (#409). Refs #399/#119. User prioritizes performance without visual compromise.
+- The all-view weapon-envelope fit runs during every hero atlas bake; root/desired, weapon shape, support and projection shift are view-independent. Reuse exactly the prior pure result, not a raster or world snapshot.
+- Test first: count actual fitRigTranslation calls through native atlas generation, require zero repeats across views and armor; interleave weapon/class changes and exercise eviction. Capture exact SHA-256 RGBA hashes. No timing threshold in unit tests.
+- Cache 256 living + 32 fallen fit results with FIFO eviction; key every numeric solver input including support, shape state, handedness and shift. Preserve solver and candidate iteration/tie order. No canvas objects, actor IDs, equipment IDs, renderer or gameplay changes.
+- Branch-only diagnostic: run RED against the pinned source, GREEN with candidate; compare full RGBA across all classes, 14 weapon families, five views, armor and representative dual gear; measure first versus subsequent view generation separately. Do not claim physical FPS. Strict exact-head full CI and actual pixel identity before integration. V6b2 NPC conversion remains deferred.
