@@ -56,16 +56,17 @@ vi.mock('phaser', () => {
   }
   class Sprite {
     originX = 0; originY = 0; depth = 0; visible = true; scaleX=1; scaleY=1;
+    flipX=false; frame={name:'__BASE'};
     texture: { key: string;setFilter:ReturnType<typeof vi.fn> };
-    constructor(public x: number, public y: number, key: string) { this.texture = { key,setFilter:vi.fn() }; }
+    constructor(public x: number, public y: number, key: string, frame='__BASE') { this.texture = { key,setFilter:vi.fn() }; this.frame={name:frame}; }
     setOrigin = vi.fn((x: number, y: number) => { this.originX = x; this.originY = y; return this; });
     setScale=vi.fn((x:number,y=x)=>{this.scaleX=x;this.scaleY=y;return this;});
     setPosition = vi.fn((x: number, y: number) => { this.x = x; this.y = y; return this; });
     setDepth = vi.fn((depth: number) => { this.depth = depth; return this; });
     setVisible = vi.fn((visible: boolean) => { this.visible = visible; return this; });
-    setTexture = vi.fn((key: string) => { this.texture = { key,setFilter:vi.fn() }; return this; });
-    setFlipX=vi.fn().mockReturnThis();
-    setFrame=vi.fn().mockReturnThis();
+    setTexture = vi.fn((key: string, frame='__BASE') => { this.texture = { key,setFilter:vi.fn() }; this.frame={name:frame}; return this; });
+    setFlipX=vi.fn((flip:boolean)=>{this.flipX=flip;return this;});
+    setFrame=vi.fn((frame:string)=>{this.frame={name:frame};return this;});
     destroy = vi.fn();
   }
   class Label extends Sprite {
@@ -86,7 +87,7 @@ vi.mock('phaser', () => {
       }),
       remove:vi.fn((key:string)=>{this.textureKeys.delete(key);})
     };
-    add = { graphics, sprite: vi.fn((x: number, y: number, key: string) => new Sprite(x, y, key)),
+    add = { graphics, sprite: vi.fn((x: number, y: number, key: string, frame?:string) => new Sprite(x, y, key,frame)),
       text: vi.fn((x: number, y: number, text: string, style: { color?: string; fontSize?: string }) =>
         new Label(x, y, text, style)) };
     cameras = { main: new Camera() };
@@ -312,8 +313,8 @@ describe('#329 static NPC scene stability', () => {
       expect(sprite.originY).toBe(0.9);
       expect([sprite.scaleX,sprite.scaleY]).toEqual([.5,.5]);
       expect(sprite.visible).toBe(true);
-      expect(vi.mocked(sprite.setPosition).mock.calls).toEqual(
-        Array.from({ length: 121 }, () => [p.x, p.y]));
+      expect(vi.mocked(sprite.setPosition).mock.calls,'stationary NPC position is rewritten every frame').toEqual([[p.x,p.y]]);
+      expect(vi.mocked(sprite.setDepth).mock.calls).toEqual([[isometricDepth(npc.position)+.5]]);
       expect(vi.mocked(sprite.setTexture)).not.toHaveBeenCalled();
       expect(vi.mocked(sprite.destroy)).not.toHaveBeenCalled();
     }
@@ -790,5 +791,42 @@ describe('#399 V6 actual actor variant texture residency',()=>{
     const shutdown=vi.mocked(scene.events.once).mock.calls.find(([event])=>event==='shutdown');
     shutdown![1]();
     expect([...seen].some(k=>scene.textures.exists(k))).toBe(false);
+  });
+});
+
+describe('#399 P1 renderer mutation budget',()=>{
+  it('initializes the filter once per shared atlas instead of per actor per frame',()=>{
+    const {scene}=setup(false,false,true);
+    const probe=scene as unknown as {
+      sprite(key:string,actor:'wolf',point:Point,pose:'idle'|'run',frame:number,aim?:Point,facing?:'s'|'e'):void;
+      sprites:Map<string,ReturnType<typeof scene.add.sprite>>;
+    };
+    for(let i=0;i<20;i++)for(let j=0;j<12;j++)
+      probe.sprite('ENEMY/wolf-'+j,'wolf',{x:900+j,y:500},'idle',0,undefined,'s');
+    const registrations=vi.mocked(scene.textures.addCanvas).mock.results.filter(r=>r.value.key==='ar-pixel-wolf-iso-s');
+    expect(registrations).toHaveLength(1);
+    expect(vi.mocked(registrations[0]!.value.setFilter).mock.calls.length,'atlas filter must be initialized at registration').toBe(1);
+    for(const sprite of probe.sprites.values())expect(sprite.texture.setFilter).not.toHaveBeenCalled();
+  });
+
+  it('skips redundant stationary actor mutations but applies real movement, animation and facing changes',()=>{
+    const {scene}=setup(false,false,true);
+    const probe=scene as unknown as {
+      sprite(key:string,actor:'wolf',point:Point,pose:'idle'|'run',frame:number,aim?:Point,facing?:'s'|'e'):void;
+      sprites:Map<string,ReturnType<typeof scene.add.sprite>>;
+    };
+    const id='ENEMY/wolf-0',p={x:900,y:500};
+    probe.sprite(id,'wolf',p,'idle',0,undefined,'s');
+    const sprite=probe.sprites.get(id)!;
+    for(const setter of [sprite.setPosition,sprite.setDepth,sprite.setFrame,sprite.setFlipX,sprite.setVisible])
+      vi.mocked(setter).mockClear();
+    for(let i=0;i<20;i++)probe.sprite(id,'wolf',p,'idle',0,undefined,'s');
+    expect([sprite.setPosition,sprite.setDepth,sprite.setFrame,sprite.setFlipX,sprite.setVisible]
+      .reduce((n,f)=>n+vi.mocked(f).mock.calls.length,0),'unchanged sprite mutates Phaser state').toBe(0);
+    probe.sprite(id,'wolf',{x:910,y:510},'run',2,undefined,'e');
+    expect(probe.sprites.get(id)).toBe(sprite);
+    expect(sprite.texture.key).toBe('ar-pixel-wolf-iso-e');
+    expect([sprite.x,sprite.y,sprite.depth]).toEqual([1800,810,1420.5]);
+    expect(sprite.frame.name).toBe('run-2');
   });
 });
