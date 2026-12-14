@@ -7,7 +7,9 @@ import type {EnemyRigRecipe,HumanoidRecipe,QuadrupedRecipe} from './actorRigReci
 import {createRigPixelPainter,point,offset,type RigPoint,type RigPixelPainter} from './rigPixelPainter';
 import {pixelTone} from './nativePixelArt';
 import {paintHeldWeapon,type HeldWeapon} from './heroHandArt';
-import {createRigAttachment,rigVector as v,solveTwoBone,type RigVec3,type RigAttachment} from './rigKinematics';
+import {createRigAttachment,createCrossbowAttachment,fitSharedGrip,fitRigTranslation,rigDistance,rigVector as v,solveTwoBone,type RigVec3,type RigAttachment,type RigSlab} from './rigKinematics';
+import {pixelClassCombatMarks} from './classCombatGlyphs';
+import {WEAPON_TYPES} from '../items/itemCatalog';
 
 type Painter=RigPixelPainter;
 type Look=PixelActorLook;
@@ -17,6 +19,7 @@ type ArtPose={animation:PixelAnimation;frame:number;moving:boolean;step:number;b
 const DARK='#1c2028', BONE='#d8cba9', STEEL='#a8b7bd', EDGE='#e0e5dd', SHADE='#5b6971',
   WOOD='#815a3d', LEATHER='#523d30', GOLD='#c8a265';
 const tone=pixelTone;
+const MAIL='#8495a0',MAIL_DARK='#48545e',MAIL_LIGHT='#bac9cc',MAIL_EDGE='#d6dcd7';
 const VIEWS:Readonly<Record<DirectionalPixelView,readonly [number,number]>>={
   s:[0,1],se:[Math.SQRT1_2,Math.SQRT1_2],e:[1,0],ne:[Math.SQRT1_2,-Math.SQRT1_2],n:[0,-1]
 };
@@ -72,6 +75,35 @@ function posture(kind:HeldWeapon,pose:ArtPose,side:1|-1):HandPosture{
   if(pose.moving)return [guard[0],guard[1]+pose.step*side*(kind==='empty'?3:1.2),guard[2],guard[3],guard[4]];
   return guard;
 }
+// Authored hero stances for longer weapons and magic. Do not change enemy
+// profiles; they already have their own measured raster and action cues.
+const HERO_GUARD:Partial<Record<HeldWeapon,HandPosture>>={
+  GREATSWORD:[-3,6,-9,.45,.95],GREATAXE:[-3,5,-10,.4,.98],HAMMER:[-3,5,-9,.4,.92],
+  SPEAR:[-1,5,-10,1.05,.72],CROSSBOW:[-3,6,-7,1.25,-.18],STAFF:[-3,5,-10,.45,.45],
+  WAND:[.5,5,-8,.75,.75],SPELLBOOK:[-1.6,6,-7,.35,.30]
+};
+const HERO_SWINGS:Partial<Record<HeldWeapon,readonly HandPosture[]>>={
+  GREATSWORD:[[-2,1,-7,.4,.65],[-1,-1,-5,.35,.28],[-2,8,-7,1.0,1.45],[-3,5,-9,.6,1.0]],
+  GREATAXE:[[-2,1,-7,.4,.7],[-2,-1,-4,.4,.35],[-2,7,-8,.85,1.65],[-3,5,-10,.55,1.1]],
+  HAMMER:[[-3,1,-7,.5,.75],[-2,-1,-4,.45,.28],[-2,8,-8,1,1.55],[-3,5,-9,.55,.95]],
+  SPEAR:[[-1,0,-9,1.15,1.2],[-1,-2,-7,1.2,1.5],[-2,10,-7,1.4,1.52],[-1,5,-10,1.1,.95]],
+  STAFF:[[-2,3,-9,.4,.45],[-3,5,-6,.5,.65],[-2,8,-7,1.05,.9],[-3,5,-10,.45,.45]],
+  WAND:[[.2,3,-8,.7,.5],[-1,4,-3,.9,.4],[-1,10,-6,1.2,1.1],[.5,5,-8,.75,.75]],
+  CROSSBOW:[[-2,7,-6,1.35,-.04],[-2,9,-3,1.45,.02],[-2,10,-3,1.45,.02],[-3,6,-7,1.25,-.18]]
+};
+function heroPosture(kind:HeldWeapon,pose:ArtPose,side:1|-1):HandPosture{
+  if(kind==='SHIELD'||kind==='BOW')return posture(kind,pose,side);
+  const active=pose.animation==='attack'||pose.animation==='cast'||pose.animation==='channel';
+  if(kind==='SPELLBOOK')return active?[-2,7,-3,.35,.45]:HERO_GUARD.SPELLBOOK!;
+  if(active&&HERO_SWINGS[kind])return HERO_SWINGS[kind]![pose.frame]!;
+  if(kind==='empty'&&(pose.animation==='cast'||pose.animation==='channel'))
+    return [-.8,5+pose.frame*.7,-6+Math.min(pose.frame,2)*2,.5,.4];
+  const guard=HERO_GUARD[kind];
+  if(guard)return pose.moving?[guard[0],guard[1]+pose.step*side*.8,guard[2],guard[3],guard[4]]:guard;
+  return posture(kind,pose,side);
+}
+const rigidTwoHanded=(recipe:HumanoidRecipe)=>!!recipe.hero&&recipe.off==='empty'&&recipe.main!=='empty'&&recipe.main!=='BOW'&&WEAPON_TYPES[recipe.main].twoHanded;
+const supportY=(kind:HeldWeapon)=>kind==='CROSSBOW'?-7:kind==='STAFF'?8:6;
 const bowPull=(pose:ArtPose)=>
   pose.animation==='cast'||pose.animation==='attack'?[-3,-8,-.5,-.5][pose.frame]!:-.5;
 const bowNocked=(pose:ArtPose)=>(pose.animation==='cast'||pose.animation==='attack')&&pose.frame<2;
@@ -89,7 +121,7 @@ function shadow(p:Painter,wide=14){p.ellipse('#10131d',24,51,wide,3.2);}
 /** Actual grip attachment with a shaped blade, curved bow, rounded shield or
  * articulated shaft. Unknown future families use the established hand art.
  * The arm rig owns the grip; no separately drifting weapon sprite. */
-function weapon(p:Painter,kind:HeldWeapon,attachment:RigAttachment,q:Project,pose:ArtPose,look:Look,view:DirectionalPixelView){
+function weapon(p:Painter,kind:HeldWeapon,attachment:RigAttachment,q:Project,pose:ArtPose,look:Look,view:DirectionalPixelView,hero=false){
   if(kind==='empty')return;
   const local=(x:number,y:number)=>projectVector(q,attachment.local(x,y));
   const shape=(ink:string,points:readonly (readonly [number,number])[])=>p.poly(ink,points.map(([x,y])=>local(x,y)));
@@ -98,7 +130,58 @@ function weapon(p:Painter,kind:HeldWeapon,attachment:RigAttachment,q:Project,pos
     const a=i*Math.PI/6;return local(x+Math.cos(a)*rx,y+Math.sin(a)*ry);
   }));
   const handle=()=>{line(DARK,0,-2,0,5,1.4);line(LEATHER,0,-1,0,4,.85);dot(GOLD,0,5,1.3,1);};
+  const wraps=()=>{line(LEATHER,0,-1,0,1,.95);line(LEATHER,0,supportY(kind)-1,0,supportY(kind)+1,.95);};
   switch(kind){
+    case 'GREATSWORD':{
+      shape(DARK,[[0,-24],[-3.8,-19],[-3.8,-3],[3.8,-3],[3.8,-19]]);
+      shape(STEEL,[[0,-23],[-2.8,-19],[-2.8,-4],[2.8,-4],[2.8,-19]]);
+      shape(EDGE,[[0,-23],[-2.8,-19],[-2.8,-4],[-1,-4],[-1,-19]]);
+      shape(SHADE,[[1,-19],[2.8,-19],[2.8,-4],[1,-4]]);
+      line(DARK,-6,-3,6,-3,1.35);line(GOLD,-5,-3,5,-3,.75);
+      line(DARK,0,-2,0,10,1.65);line(WOOD,0,-1,0,9,1.05);dot(GOLD,0,10,1.7,1.1);wraps();return;
+    }
+    case 'GREATAXE':{
+      line(DARK,0,-20,0,10,1.8);line(WOOD,0,-19,0,9,1.05);
+      shape(DARK,[[-1,-22],[-7,-23],[-10,-19],[-9,-12],[-5,-9],[-1,-13],[1,-13],[5,-9],[9,-12],[10,-19],[7,-23],[1,-22]]);
+      for(const side of [-1,1]){
+        shape(STEEL,[[0,-20],[side*6,-22],[side*9,-19],[side*8,-13],[side*5,-10.5],[side,-14]]);
+        shape(EDGE,[[side*6,-22],[side*9,-19],[side*8,-13],[side*5,-10.5],[side*6.4,-14],[side*7,-19]]);
+      }
+      line(GOLD,0,-21,0,-13,1.5);wraps();return;
+    }
+    case 'HAMMER':{
+      line(DARK,0,-19,0,10,1.8);line(WOOD,0,-18,0,9,1.05);
+      shape(DARK,[[-8,-23],[-10,-20],[-10,-14],[-7,-11],[7,-11],[10,-14],[10,-20],[8,-23]]);
+      shape(STEEL,[[-7,-22],[-9,-19],[-9,-15],[-7,-12],[7,-12],[9,-15],[9,-19],[7,-22]]);
+      shape(EDGE,[[-7,-22],[7,-22],[9,-19],[-9,-19]]);shape(SHADE,[[-9,-15],[9,-15],[7,-12],[-7,-12]]);
+      line(GOLD,0,-22,0,-12,1.35);wraps();return;
+    }
+    case 'SPEAR':
+      line(DARK,0,-19,0,12,1.45);line(WOOD,0,-18,0,11,.8);
+      shape(DARK,[[0,-25],[-3.5,-19],[-2,-14],[2,-14],[3.5,-19]]);
+      shape(STEEL,[[0,-24],[-2.4,-19],[-1,-15],[1,-15],[2.4,-19]]);
+      shape(EDGE,[[0,-24],[-2.4,-19],[-1,-15],[0,-19]]);line(GOLD,-1.7,-14,1.7,-14,.75);
+      line(LEATHER,0,-2,0,3,.9);return;
+    case 'CROSSBOW':{
+      line(DARK,0,-13,0,8,2.1);line(WOOD,0,-12,0,7,1.35);
+      const arc=[[-10,-6],[-7,-10],[0,-11],[7,-10],[10,-6]] as const;
+      for(let i=0;i<arc.length-1;i++){const a=arc[i]!,b=arc[i+1]!;line(DARK,a[0],a[1],b[0],b[1],1.45);line(WOOD,a[0],a[1],b[0],b[1],.8);}
+      line(EDGE,-10,-6,0,-4,.4);line(EDGE,0,-4,10,-6,.4);
+      line(SHADE,0,-12,0,1,.65);
+      if(pose.animation!=='attack'||pose.frame<2){line(STEEL,0,-13,0,-3,.4);shape(EDGE,[[0,-16],[-1.3,-12],[1.3,-12]]);}
+      wraps();return;
+    }
+    case 'WAND':
+      line(DARK,0,-10,0,5,1.35);line(WOOD,0,-9,0,4,.72);
+      dot(GOLD,0,-10,2.6,2.3);shape(look.accent,[[0,-15],[-2,-11],[0,-8],[2,-11]]);
+      shape(tone(look.accent,.5),[[0,-15],[-2,-11],[0,-11]]);handle();return;
+    case 'SPELLBOOK':{
+      shape(DARK,[[-6,-8],[0,-7],[6,-8],[7,-5],[6,7],[0,6],[-6,7],[-7,-5]]);
+      shape(LEATHER,[[-6,-7],[0,-6],[6,-7],[5.5,6],[0,5],[-5.5,6]]);
+      shape(BONE,[[-5,-6],[-.5,-5],[-.5,4],[-5,5]]);shape(tone(BONE,-.15),[[.5,-5],[5,-6],[5,5],[.5,4]]);
+      line(GOLD,0,-6,0,5,.65);for(let y=-3;y<=2;y+=2){line(SHADE,-4,y,-1.5,y+.5,.35);line(SHADE,1.5,y+.5,4,y,.35);}
+      dot(look.accent,2,-1,1.3,1.4);return;
+    }
     case 'SWORD':case 'DAGGER':{
       const length=kind==='DAGGER'?10:19,r=kind==='DAGGER'?1.5:2;
       shape(DARK,[[0,-length-1],[-r-1,-length+4],[-r-1,-2],[r+1,-2],[r+1,-length+4]]);
@@ -140,7 +223,7 @@ function weapon(p:Painter,kind:HeldWeapon,attachment:RigAttachment,q:Project,pos
       dot(DARK,0,-20,4.2,4.7);dot(GOLD,0,-20,3.5,4);
       shape(look.accent,[[0,-24],[-2.8,-20],[0,-16],[2.8,-20]]);
       shape(tone(look.accent,.5),[[0,-24],[-2,-20],[0,-20],[.8,-23]]);
-      line(LEATHER,0,-2,0,4,1);return;
+      if(hero)wraps();else line(LEATHER,0,-2,0,4,1);return;
     case 'SHIELD':
       shape(DARK,[[-7,-9],[-3,-12],[3,-12],[7,-9],[7,1],[4,6],[0,9],[-4,6],[-7,1]]);
       shape(SHADE,[[-6,-8],[-2.5,-11],[2.5,-11],[6,-8],[6,1],[3.3,5.5],[0,8],[-3.3,5.5],[-6,1]]);
@@ -159,10 +242,107 @@ function weapon(p:Painter,kind:HeldWeapon,attachment:RigAttachment,q:Project,pos
   }
 }
 
+// Capture the real authored weapon envelope once per shape/draw state.
+// It is independent of palette, character identity and camera; all five
+// directions must fit one pose, not five differently stretched weapons.
+type WeaponSample={x:number;y:number;r:number};
+const weaponSamples=new Map<string,readonly WeaponSample[]>();
+function heldEnvelope(kind:HeldWeapon,pose:ArtPose,look:Look):readonly WeaponSample[]{
+  const key=kind==='BOW'?kind+'/'+bowPull(pose)+'/'+bowNocked(pose):
+    kind==='CROSSBOW'?kind+'/'+(pose.animation==='attack'&&pose.frame>=2):kind;
+  const known=weaponSamples.get(key);if(known)return known;
+  const samples:WeaponSample[]=[];
+  const add=(at:RigPoint,r=0)=>samples.push({x:at.x,y:at.y,r});
+  const probe:Painter={
+    poly(_ink,points){for(const p of points)add(p);},
+    limb(_ink,a,b,ra,rb){add(a,ra);add(b,rb);},
+    ellipse(_ink,x,y,rx,ry){add(point(x,y),Math.max(rx,ry));},
+    rect(_ink,x,y,w,h){for(const p of [point(x,y),point(x+w,y),point(x+w,y+h),point(x,y+h)])add(p);}
+  };
+  const identity:RigAttachment={grip:v(0,0,0),local(x,y){return v(x,0,-y);}};
+  weapon(probe,kind,identity,(l,_f,h)=>({x:l,y:-h,depth:0}),pose,look,'s',true);
+  weaponSamples.set(key,samples);return samples;
+}
+function weaponAttachment(kind:HeldWeapon,grip:RigVec3,side:1|-1,yaw:number,tilt:number){
+  return kind==='CROSSBOW'?createCrossbowAttachment(grip,yaw,tilt):createRigAttachment(grip,side,yaw,tilt,kind==='BOW'?6:0);
+}
+function heldSlabs(samples:readonly WeaponSample[],attachment:RigAttachment,pose:ArtPose):RigSlab[]{
+  const cloud=samples.map(p=>({p:attachment.local(p.x,p.y),r:p.r}));
+  const slabs:RigSlab[]=[];
+  for(const [sin,cos] of Object.values(VIEWS)){
+    let lx=Infinity,hx=-Infinity,ly=Infinity,hy=-Infinity;
+    for(const {p,r} of cloud){
+      const x=24+pose.shift+p.l*cos+p.f*sin,y=49.5+(p.f*cos-p.l*sin)*.34-p.h;
+      lx=Math.min(lx,x-r);hx=Math.max(hx,x+r);ly=Math.min(ly,y-r);hy=Math.max(hy,y+r);
+    }
+    slabs.push({axis:v(cos,sin,0),min:.65-lx,max:47.35-hx},
+      {axis:v(-sin*.34,cos*.34,-1),min:.65-ly,max:55.35-hy});
+  }
+  return slabs;
+}
+type GripFit={target:RigVec3;yaw:number;tilt:number};
+function fitHeroWeapon(kind:HeldWeapon,side:1|-1,desired:RigVec3,root:RigVec3,yaw:number,tilt:number,
+  pose:ArtPose,look:Look,upper:number,lower:number,support?:{root:RigVec3;x:number;y:number}):GripFit{
+  const samples=heldEnvelope(kind,pose,look),reach=upper+lower-.05,minReach=Math.abs(upper-lower)+.05;
+  const candidates:readonly [number,number][]=[
+    [yaw,tilt],...([.85,.65,1.05,.45,1.25] as const).map(t=>[yaw,Math.sign(tilt||1)*t] as [number,number]),
+    ...[-.35,.35,-.65,.65].flatMap(d=>[.65,.9,1.15].map(t=>[yaw+d,Math.sign(tilt||1)*t] as [number,number]))
+  ];
+  let best:GripFit|undefined,cost=Infinity;
+  for(const [angle,pitch] of candidates){
+    // Crossbow pitch uses the horizontal plane rather than the vertical
+    // sword plane; retain its authored low pitch throughout the search.
+    const adjusted=kind==='CROSSBOW'?tilt:pitch;
+    const at=weaponAttachment(kind,v(0,0,0),side,angle,adjusted),roots=[root];
+    if(support){const d=at.local(support.x,support.y);roots.push(v(support.root.l-d.l,support.root.f-d.f,support.root.h-d.h));}
+    if(roots.length===2&&rigDistance(roots[0]!,roots[1]!)>2*reach)continue;
+    const target=fitRigTranslation(desired,heldSlabs(samples,at,pose),roots,reach);
+    if(!target||roots.some(r=>rigDistance(target,r)<minReach))continue;
+    const score=rigDistance(target,desired)**2+15*(angle-yaw)**2+20*(adjusted-tilt)**2;
+    if(score<cost){best={target,yaw:angle,tilt:adjusted};cost=score;}
+    if(cost<1e-8)break;
+  }
+  if(best)return best;
+  // Defensive fallback for a future, untested authored item. Current
+  // catalog poses are all exercised by the complete-cell raster contract.
+  const at=weaponAttachment(kind,v(0,0,0),side,yaw,tilt);
+  return {target:support?fitSharedGrip(desired,root,support.root,at.local(support.x,support.y),reach):desired,yaw,tilt};
+}
+function groundWeaponAttachment(grip:RigVec3,kind:HeldWeapon,hand:1|-1,yaw:number):RigAttachment{
+  const sin=Math.sin(yaw),cos=Math.cos(yaw),direction=-hand;
+  return {grip,local(x,y){const u=x-(kind==='BOW'?6:0);
+    return v(grip.l+direction*(-u*sin-y*cos),grip.f+u*cos-y*sin,grip.h);}};
+}
+function fitFallenWeapon(kind:HeldWeapon,hand:1|-1,desired:RigVec3,pose:ArtPose,look:Look):RigAttachment{
+  const samples=heldEnvelope(kind,pose,look);
+  let best:RigAttachment|undefined,cost=Infinity;
+  for(const yaw of [-.8,-.4,-1.2,0,-1.57,.4,-2]){
+    const at=groundWeaponAttachment(v(0,0,0),kind,hand,yaw);
+    const slabs=heldSlabs(samples,at,pose);
+    slabs.push({axis:v(0,0,1),min:.8,max:3});
+    const grip=fitRigTranslation(desired,slabs,[],0);
+    if(!grip)continue;
+    const score=rigDistance(grip,desired)**2+4*(yaw+.8)**2;
+    if(score<cost){cost=score;best=groundWeaponAttachment(grip,kind,hand,yaw);}
+    if(cost<1e-8)break;
+  }
+  return best??groundWeaponAttachment(desired,kind,hand,-.8);
+}
+
 function humanoidHead(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixelView,h:RigPoint,rx:number){
   const skin=recipe.head==='skull'?BONE:look.skin,shade=tone(skin,-.28),light=tone(skin,.22);
   const rear=back(view),front=view==='s',profile=view==='e';
   const fx=front?0:profile?rx*.38:rx*.22;
+  if(recipe.hero&&recipe.armor?.helmet==='helm'){
+    poly(p,DARK,h,[[-rx-1,3],[-rx-1,-3],[-rx+1,-6],[0,-8],[rx-1,-6],[rx+1,-3],[rx+1,3],[rx-1,6],[-rx+1,6]]);
+    poly(p,MAIL,h,[[-rx,-3],[-rx+1,-5],[0,-7],[rx-1,-5],[rx,-3],[rx,3],[rx-1,5],[-rx+1,5],[-rx,3]]);
+    poly(p,MAIL_LIGHT,h,[[-rx+1,-2],[-rx+1,-4],[0,-6],[rx-2,-4],[0,-3]]);
+    poly(p,MAIL_DARK,h,[[rx-1,-4],[rx,-2],[rx,3],[rx-1,5],[1,5],[2,1]]);
+    seam(p,look.accent,offset(h,0,-6),offset(h,0,-3),.65);
+    if(rear)seam(p,MAIL_LIGHT,offset(h,0,-3),offset(h,0,4),.45);
+    else{p.rect(DARK,h.x+(profile?0:-rx+1),h.y-.9,profile?rx-1:rx*2-2,1.8);seam(p,GOLD,offset(h,fx,-1),offset(h,fx,4),.55);}
+    return;
+  }
   if(recipe.head==='helm'){
     poly(p,look.shadow,h,[[-rx-1,2],[-rx-1,-4],[-rx+2,-7],[0,-8],[rx-2,-7],[rx+1,-4],[rx+1,2],[rx-1,6],[-rx+1,6]]);
     poly(p,look.body,h,[[-rx,-3],[-rx+2,-6],[0,-7],[rx-2,-6],[rx,-3],[rx,3],[rx-2,5],[-rx+2,5],[-rx,3]]);
@@ -238,23 +418,35 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
     }
     p.limb(look.shadow,leg.foot,leg.toe,r*.85+ .5,r*.88+.35);
     p.limb(bone?BONE:tone(look.body,-.25),offset(leg.foot,-.15,-.4),offset(leg.toe,0,-.4),r*.63,r*.75);
+    if(recipe.hero&&recipe.armor?.boots==='greaves'){
+      const shin=point(leg.knee.x+(leg.foot.x-leg.knee.x)*.18,leg.knee.y+(leg.foot.y-leg.knee.y)*.18);
+      p.limb(DARK,shin,leg.foot,r*.9,r*.73);p.limb(MAIL,shin,leg.foot,r*.65,r*.54);
+      seam(p,MAIL_LIGHT,offset(shin,-.45,0),offset(leg.foot,-.35,-.3),.48);
+      p.limb(MAIL_DARK,leg.foot,leg.toe,r*.75,r*.8);p.limb(MAIL_LIGHT,offset(leg.foot,-.2,-.4),offset(leg.toe,0,-.4),r*.42,r*.52);
+    }
   }
   const armHeight=29+height-pose.bob,upper=heavy?8.2:recipe.build==='lean'?7.3:7.8,lower=heavy?7.8:recipe.build==='lean'?7.1:7.3;
+  const rootFor=(side:1|-1)=>v(side*width*Math.cos(twist),lean+side*width*Math.sin(twist),armHeight);
+  const stance=(held:HeldWeapon,side:1|-1)=>recipe.hero?heroPosture(held,pose,side):posture(held,pose,side);
+  const rigid=rigidTwoHanded(recipe);
+  const bowX=bowAim&&pose.frame===2?-8:bowPull(pose);
   function solveArm(side:1|-1,held:HeldWeapon,support?:RigVec3){
-    const root=v(side*width*Math.cos(twist),lean+side*width*Math.sin(twist),armHeight);
-    const [out,forward,down,yaw,tilt]=posture(held,pose,side);
+    const root=rootFor(side);
+    const [out,forward,down,yaw,tilt]=stance(held,side);
     const desired=support??v(root.l+side*out,root.f+forward,root.h+down);
-    const solved=solveTwoBone(root,desired,v(side*.75,-.6,-1),upper,lower);
+    const other=side===1?(rigid?{root:rootFor(-1),x:0,y:supportY(held)}:
+      held==='BOW'?{root:rootFor(-1),x:bowX,y:0}:undefined):undefined;
+    const fit=recipe.hero&&held!=='empty'&&!support?
+      fitHeroWeapon(held,side,desired,root,yaw,tilt,pose,look,upper,lower,other):
+      {target:desired,yaw,tilt};
+    const solved=solveTwoBone(root,fit.target,v(side*.75,-.6,-1),upper,lower);
     return {side,held,shoulder:projectVector(ground,root),elbow:projectVector(ground,solved.joint),
-      grip:projectVector(ground,solved.end),attachment:createRigAttachment(solved.end,side,yaw,tilt,held==='BOW'?6:0)};
+      grip:projectVector(ground,solved.end),attachment:weaponAttachment(held,solved.end,side,fit.yaw,fit.tilt)};
   }
   const mainArm=solveArm(1,recipe.main);
-  // Compute the second wrist from the exact string anchor used by the bow
-  // painter, not from an unrelated position guessed across the chest.
-  // On release the string returns to rest while the draw hand remains by
-  // the cheek for one frame. It no longer needs to chase the relaxed string.
-  const bowSupport=recipe.main==='BOW'?mainArm.attachment.local(bowAim&&pose.frame===2?-8:bowPull(pose),0):undefined;
-  const offArm=solveArm(-1,recipe.off,bowSupport);
+  const otherTarget=rigid?mainArm.attachment.local(0,supportY(recipe.main)):
+    recipe.main==='BOW'?mainArm.attachment.local(bowX,0):undefined;
+  const offArm=solveArm(-1,recipe.off,otherTarget);
   const arms=[mainArm,offArm].sort((a,b)=>
     (a.shoulder.depth+a.grip.depth*.5)-(b.shoulder.depth+b.grip.depth*.5)||a.side-b.side);
   function arm(a:typeof arms[number]){
@@ -267,11 +459,21 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
       oval(p,look.highlight,offset(a.shoulder,-.35,-.65),r+.4,r*.65);
       if(recipe.body==='plate'||recipe.body==='leather')seam(p,tone(look.highlight,-.25),offset(a.grip,-1.5,-2.5),offset(a.grip,1.5,-2.5),.7);
     }
-    weapon(p,a.held,a.attachment,ground,pose,look,view);
+    if(recipe.hero&&recipe.armor?.chest==='hauberk'){
+      oval(p,DARK,a.shoulder,r+1.5,r+1);oval(p,MAIL,a.shoulder,r+1,r+.55);
+      seam(p,MAIL_LIGHT,offset(a.shoulder,-r,-.7),offset(a.shoulder,r*.4,-1.1),.6);
+    }
+    if(recipe.hero&&recipe.armor?.gloves==='gauntlets'){
+      const cuff=point(a.elbow.x+(a.grip.x-a.elbow.x)*.62,a.elbow.y+(a.grip.y-a.elbow.y)*.62);
+      p.limb(DARK,cuff,a.grip,r*.86,r*.72);p.limb(MAIL,cuff,a.grip,r*.65,r*.55);
+      seam(p,MAIL_LIGHT,offset(cuff,-.35,-.25),offset(a.grip,-.35,-.25),.4);
+    }
+    weapon(p,a.held,a.attachment,ground,pose,look,view,!!recipe.hero);
     if(a.held!=='SHIELD'){
       oval(p,look.shadow,a.grip,bone?1.45:1.85,1.8);
-      oval(p,bone?BONE:look.skin,offset(a.grip,-.25,-.2),bone?1.05:1.45,1.4);
-      if(!bone&&a.held!=='empty')seam(p,tone(look.skin,-.18),offset(a.grip,-.6,.4),offset(a.grip,.8,.2),.35);
+      const gauntlet=!!recipe.hero&&recipe.armor?.gloves==='gauntlets';
+      oval(p,gauntlet?MAIL:bone?BONE:look.skin,offset(a.grip,-.25,-.2),bone?1.05:1.45,1.4);
+      if(!bone&&a.held!=='empty')seam(p,gauntlet?MAIL_DARK:tone(look.skin,-.18),offset(a.grip,-.6,.4),offset(a.grip,.8,.2),.35);
       if(recipe.body==='rag'&&recipe.build==='hunched'&&a.held==='empty')
         for(let i=-1;i<=1;i++)seam(p,tone(look.skin,.34),offset(a.grip,i*.8,1),offset(a.grip,i*1.1,3),.42);
     }
@@ -303,7 +505,7 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
     p.poly(look.highlight,[point(shoulder.x-torsoW+1,top+.5),point(shoulder.x-2,top-1.4),
       point(shoulder.x+torsoW-2,top+.5),point(shoulder.x+2,top+3),point(shoulder.x-torsoW+2,top+4)]);
     if(recipe.body==='robe'||recipe.body==='rag'){
-      const bottom=q(0,0,recipe.body==='robe'?3:11),hem=recipe.body==='robe'?waistW+4:waistW+1;
+      const bottom=q(0,0,recipe.body==='robe'?(recipe.hero?8:3):11),hem=recipe.body==='robe'?waistW+4:waistW+1;
       p.poly(look.shadow,[point(waist.x-waistW,waist.y),point(waist.x+waistW,waist.y),
         point(bottom.x+hem,bottom.y),point(bottom.x+hem*.4,bottom.y-1),point(bottom.x,bottom.y+1),
         point(bottom.x-hem*.45,bottom.y-1.3),point(bottom.x-hem,bottom.y)]);
@@ -325,6 +527,23 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
         oval(p,look.accent,offset(shoulder,-1,5),1.35,1.35);
       }
     }else seam(p,tone(look.body,-.23),offset(shoulder,0,2),offset(waist,0,1),.8);
+    if(recipe.hero&&recipe.armor?.chest==='hauberk'){
+      poly(p,DARK,shoulder,[[-torsoW,1],[-torsoW+1,-1],[torsoW-1,-1],[torsoW,1],[waistW,bot-top],[-waistW,bot-top]]);
+      poly(p,MAIL,shoulder,[[-torsoW+1,1],[torsoW-1,1],[waistW-.6,bot-top-.6],[-waistW+.6,bot-top-.6]]);
+      for(let y=3;y<bot-top-1;y+=2.1){const span=torsoW-(torsoW-waistW)*y/Math.max(1,bot-top);for(let x=-span+1;x<span-1;x+=2.7){
+        p.rect(MAIL_LIGHT,shoulder.x+x+(Math.round(y)%2)*.4,top+y,.8,.5);
+        p.rect(MAIL_DARK,shoulder.x+x+1,top+y+.5,.7,.5);
+      }}
+      poly(p,look.shadow,shoulder,[[-2,1],[2,1],[2.7,bot-top-.4],[-2.7,bot-top-.4]]);
+      poly(p,look.accent,shoulder,[[-1.4,1.5],[1.4,1.5],[1.8,bot-top-1],[-1.8,bot-top-1]]);
+    }else if(recipe.hero){
+      // Class-specific stitched collar, textile and clasp, not fake armor.
+      seam(p,look.accent,offset(shoulder,-torsoW*.55,1),offset(shoulder,0,3),.65);
+      seam(p,look.accent,offset(shoulder,0,3),offset(shoulder,torsoW*.55,1),.65);
+      if(recipe.hero==='PALADIN'){seam(p,look.accent,offset(shoulder,0,4),offset(waist,0,-1),.65);seam(p,look.accent,offset(shoulder,-2.5,6),offset(shoulder,2.5,6),.65);}
+      if(recipe.hero==='NECROMANCER')oval(p,look.accent,offset(shoulder,0,6),1.7,1.35);
+      if(recipe.hero==='WARLOCK')poly(p,look.accent,shoulder,[[0,4],[-2.5,7],[0,10],[2.5,7]]);
+    }
     seam(p,look.shadow,offset(waist,-waistW,1.5),offset(waist,waistW,1.5),1.25);
     seam(p,tone(look.accent,-.32),offset(waist,-waistW+.5,1.2),offset(waist,waistW-.5,1.2),.55);
     if(!back(view))oval(p,GOLD,offset(waist,0,1.3),1.1,1.1);
@@ -332,11 +551,11 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
   joint(p,look,shoulder,offset(head,0,4.2),1.65,1.85,recipe.head==='skull'?BONE:look.skin);
   humanoidHead(p,recipe,look,view,head,heavy?5.65:5);
   arm(arms[1]!);
-  if(recipe.main==='BOW'&&!back(view)&&arms[0]===offArm){
+  if((recipe.main==='BOW'||rigid)&&!back(view)&&arms[0]===offArm){
     // Fingers cover the string at its real draw point, even when the arm
     // was rendered behind the torso and the near bow was painted afterward.
     oval(p,look.shadow,offArm.grip,bone?1.45:1.85,1.8);
-    oval(p,bone?BONE:look.skin,offset(offArm.grip,-.25,-.2),bone?1.05:1.45,1.4);
+    oval(p,recipe.hero&&recipe.armor?.gloves==='gauntlets'?MAIL:bone?BONE:look.skin,offset(offArm.grip,-.25,-.2),bone?1.05:1.45,1.4);
   }
   // A small rear quiver or cultist pendant follows the torso, not the weapon.
   if(recipe.main==='BOW'&&back(view)){
@@ -517,22 +736,30 @@ function fallen(p:Painter,recipe:EnemyRigRecipe,look:Look,view:DirectionalPixelV
     const color=bone?BONE:tone(look.body,-.16);
     joint(p,look,q(side*2,-4,1),q(side*4,-11,.9),bone?1:2,bone?.85:1.4,color);
     joint(p,look,q(side*3,4,1.3),q(side*5,4,.8),bone?1.05:1.9,1.1,color);
+    if(recipe.hero&&recipe.armor?.boots==='greaves')p.limb(MAIL,q(side*3,-8,1),q(side*4,-11,.9),1.65,1.25);
   }
-  joint(p,look,hips,shoulders,bone?2.2:4.1,bone?2.7:5,bone?BONE:look.body);
+  joint(p,look,hips,shoulders,bone?2.2:4.1,bone?2.7:5,bone?BONE:recipe.hero&&recipe.armor?.chest==='hauberk'?MAIL:look.body);
   oval(p,look.shadow,head,4.3,3.3);
-  oval(p,recipe.head==='skull'?BONE:recipe.head==='helm'?look.highlight:look.skin,offset(head,-.4,-.4),3.6,2.7);
+  oval(p,recipe.hero&&recipe.armor?.helmet==='helm'?MAIL:recipe.head==='skull'?BONE:recipe.head==='helm'?look.highlight:look.skin,offset(head,-.4,-.4),3.6,2.7);
   // Lay the actual attachment plane flat beside the wrist. Preserve the
   // equipped part (blade/axe/mace/bow/staff/shield) rather than a generic bar.
   const groundedPart=(kind:HeldWeapon,hand:1|-1)=>{
     if(kind==='empty')return;
-    const grip=v(hand*5,4,.8),yaw=-.8,s=Math.sin(yaw),c=Math.cos(yaw),direction=-hand;
-    const attachment:RigAttachment={grip,local(x,y){
-      const u=x-(kind==='BOW'?6:0);
-      return v(grip.l+direction*(-u*s-y*c),grip.f+u*c-y*s,grip.h);
-    }};
-    weapon(p,kind,attachment,q,pose,look,view);
+    const grip=v(hand*5,4,.8);
+    const attachment=recipe.hero?fitFallenWeapon(kind,hand,grip,pose,look):groundWeaponAttachment(grip,kind,hand,-.8);
+    weapon(p,kind,attachment,q,pose,look,view,!!recipe.hero);
   };
   groundedPart(recipe.main,1);groundedPart(recipe.off,-1);
+  // A fallen hand still covers its own grip. Painting it before the torso
+  // and discarded weapon hid both gauntlets in oblique views.
+  if(recipe.hero){
+    for(const side of [-1,1]){
+      const wrist=q(side*5,4,.8);
+      oval(p,look.shadow,wrist,1.7,1.3);
+      oval(p,recipe.armor?.gloves==='gauntlets'?MAIL:look.skin,offset(wrist,-.2,-.25),1.35,1);
+      if(recipe.armor?.gloves==='gauntlets')seam(p,MAIL_LIGHT,offset(wrist,-.7,-.6),offset(wrist,.3,-.6),.32);
+    }
+  }
 }
 
 export function paintOrganicActor(ctx:Pick<CanvasRenderingContext2D,'fillStyle'|'fillRect'>,recipe:EnemyRigRecipe,look:Look,
@@ -544,7 +771,10 @@ export function paintOrganicActor(ctx:Pick<CanvasRenderingContext2D,'fillStyle'|
   // weapon attachments. The final low silhouette is stable, no out-of-cell art.
   if(animation==='death'&&frame===3){fallen(p,recipe,look,view,pose);return;}
   switch(recipe.family){
-    case 'humanoid':humanoid(p,recipe,look,view,pose);break;
+    case 'humanoid':
+      humanoid(p,recipe,look,view,pose);
+      if(recipe.hero&&animation!=='attack'&&animation!=='block')for(const mark of pixelClassCombatMarks(recipe.hero,animation,frame))p.rect(mark.color,mark.x,mark.y,mark.size,mark.size);
+      break;
     case 'quadruped':quadruped(p,recipe,look,view,pose);break;
     case 'arachnid':arachnid(p,look,view,pose);break;
     case 'specter':specter(p,look,view,pose);break;

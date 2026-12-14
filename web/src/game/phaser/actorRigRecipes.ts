@@ -1,7 +1,9 @@
 // MIT — presentation-only recipes. No dependency on simulation RNG or items.
 import type {EnemyType} from '../enemies/enemies';
 import type {PixelActor} from './pixelSpriteAtlas';
-import type {HeldWeapon} from './heroHandArt';
+import type {HeldWeapon,HeroHands} from './heroHandArt';
+import type {HeroArmor} from './heroArmorArt';
+import type {ClassId} from '../data/classes';
 
 export type RigVariant=0|1|2;
 export type HumanoidHead='hair'|'hood'|'skull'|'rag'|'helm';
@@ -13,6 +15,8 @@ export interface HumanoidRecipe{
   readonly build:'lean'|'medium'|'heavy'|'hunched';
   readonly main:HeldWeapon;
   readonly off:HeldWeapon;
+  readonly hero?:ClassId;
+  readonly armor?:HeroArmor;
 }
 export interface QuadrupedRecipe{readonly family:'quadruped';readonly breed:'wolf'|'boar'}
 export interface ArachnidRecipe{readonly family:'arachnid';readonly shell:'chitin'}
@@ -59,4 +63,16 @@ export function enemyRigVariant(actor:PixelActor,id:string):RigVariant{
 export function enemyRigRecipe(actor:PixelActor,variant=0):EnemyRigRecipe|undefined{
   if(actor==='banditFighter')return FIGHTERS[canonicalRigVariant(actor,variant)];
   return Object.hasOwn(ENEMY_RIG_RECIPES,actor)?ENEMY_RIG_RECIPES[actor as EnemyType]:undefined;
+}
+
+/** Class outfit supplies no imaginary equipped weapons or armor. The actual
+ * canonical visual slots are the sole source of modular equipment. */
+const HERO_BODIES:Readonly<Record<ClassId,readonly [HumanoidHead,HumanoidBody,HumanoidRecipe['build']]>>={
+  WARRIOR:['hair','leather','heavy'],PALADIN:['hair','leather','medium'],
+  MAGE:['hood','robe','lean'],ROGUE:['hood','leather','lean'],
+  NECROMANCER:['hood','robe','medium'],WARLOCK:['hood','robe','lean']
+};
+export function heroRigRecipe(actor:ClassId,hands:HeroHands,armor?:HeroArmor):HumanoidRecipe{
+  const [head,body,build]=HERO_BODIES[actor];
+  return {family:'humanoid',hero:actor,head,body,build,main:hands.main,off:hands.off,armor};
 }
