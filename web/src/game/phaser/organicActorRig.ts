@@ -7,7 +7,7 @@ import type {EnemyRigRecipe,HumanoidRecipe,QuadrupedRecipe} from './actorRigReci
 import {createRigPixelPainter,point,offset,type RigPoint,type RigPixelPainter} from './rigPixelPainter';
 import {pixelTone} from './nativePixelArt';
 import {paintHeldWeapon,type HeldWeapon} from './heroHandArt';
-import {createRigAttachment,createCrossbowAttachment,fitSharedGrip,rigVector as v,solveTwoBone,type RigVec3,type RigAttachment} from './rigKinematics';
+import {createRigAttachment,createCrossbowAttachment,fitSharedGrip,fitRigTranslation,rigDistance,rigVector as v,solveTwoBone,type RigVec3,type RigAttachment,type RigSlab} from './rigKinematics';
 import {pixelClassCombatMarks} from './classCombatGlyphs';
 import {WEAPON_TYPES} from '../items/itemCatalog';
 
@@ -242,6 +242,93 @@ function weapon(p:Painter,kind:HeldWeapon,attachment:RigAttachment,q:Project,pos
   }
 }
 
+// Capture the real authored weapon envelope once per shape/draw state.
+// It is independent of palette, character identity and camera; all five
+// directions must fit one pose, not five differently stretched weapons.
+type WeaponSample={x:number;y:number;r:number};
+const weaponSamples=new Map<string,readonly WeaponSample[]>();
+function heldEnvelope(kind:HeldWeapon,pose:ArtPose,look:Look):readonly WeaponSample[]{
+  const key=kind==='BOW'?kind+'/'+bowPull(pose)+'/'+bowNocked(pose):
+    kind==='CROSSBOW'?kind+'/'+(pose.animation==='attack'&&pose.frame>=2):kind;
+  const known=weaponSamples.get(key);if(known)return known;
+  const samples:WeaponSample[]=[];
+  const add=(at:RigPoint,r=0)=>samples.push({x:at.x,y:at.y,r});
+  const probe:Painter={
+    poly(_ink,points){for(const p of points)add(p);},
+    limb(_ink,a,b,ra,rb){add(a,ra);add(b,rb);},
+    ellipse(_ink,x,y,rx,ry){add(point(x,y),Math.max(rx,ry));},
+    rect(_ink,x,y,w,h){for(const p of [point(x,y),point(x+w,y),point(x+w,y+h),point(x,y+h)])add(p);}
+  };
+  const identity:RigAttachment={grip:v(0,0,0),local(x,y){return v(x,0,-y);}};
+  weapon(probe,kind,identity,(l,_f,h)=>({x:l,y:-h,depth:0}),pose,look,'s',true);
+  weaponSamples.set(key,samples);return samples;
+}
+function weaponAttachment(kind:HeldWeapon,grip:RigVec3,side:1|-1,yaw:number,tilt:number){
+  return kind==='CROSSBOW'?createCrossbowAttachment(grip,yaw,tilt):createRigAttachment(grip,side,yaw,tilt,kind==='BOW'?6:0);
+}
+function heldSlabs(samples:readonly WeaponSample[],attachment:RigAttachment,pose:ArtPose):RigSlab[]{
+  const cloud=samples.map(p=>({p:attachment.local(p.x,p.y),r:p.r}));
+  const slabs:RigSlab[]=[];
+  for(const [sin,cos] of Object.values(VIEWS)){
+    let lx=Infinity,hx=-Infinity,ly=Infinity,hy=-Infinity;
+    for(const {p,r} of cloud){
+      const x=24+pose.shift+p.l*cos+p.f*sin,y=49.5+(p.f*cos-p.l*sin)*.34-p.h;
+      lx=Math.min(lx,x-r);hx=Math.max(hx,x+r);ly=Math.min(ly,y-r);hy=Math.max(hy,y+r);
+    }
+    slabs.push({axis:v(cos,sin,0),min:.65-lx,max:47.35-hx},
+      {axis:v(-sin*.34,cos*.34,-1),min:.65-ly,max:55.35-hy});
+  }
+  return slabs;
+}
+type GripFit={target:RigVec3;yaw:number;tilt:number};
+function fitHeroWeapon(kind:HeldWeapon,side:1|-1,desired:RigVec3,root:RigVec3,yaw:number,tilt:number,
+  pose:ArtPose,look:Look,upper:number,lower:number,support?:{root:RigVec3;x:number;y:number}):GripFit{
+  const samples=heldEnvelope(kind,pose,look),reach=upper+lower-.05,minReach=Math.abs(upper-lower)+.05;
+  const candidates:readonly [number,number][]=[
+    [yaw,tilt],...([.85,.65,1.05,.45,1.25] as const).map(t=>[yaw,Math.sign(tilt||1)*t] as [number,number]),
+    ...[-.35,.35,-.65,.65].flatMap(d=>[.65,.9,1.15].map(t=>[yaw+d,Math.sign(tilt||1)*t] as [number,number]))
+  ];
+  let best:GripFit|undefined,cost=Infinity;
+  for(const [angle,pitch] of candidates){
+    // Crossbow pitch uses the horizontal plane rather than the vertical
+    // sword plane; retain its authored low pitch throughout the search.
+    const adjusted=kind==='CROSSBOW'?tilt:pitch;
+    const at=weaponAttachment(kind,v(0,0,0),side,angle,adjusted),roots=[root];
+    if(support){const d=at.local(support.x,support.y);roots.push(v(support.root.l-d.l,support.root.f-d.f,support.root.h-d.h));}
+    if(roots.length===2&&rigDistance(roots[0]!,roots[1]!)>2*reach)continue;
+    const target=fitRigTranslation(desired,heldSlabs(samples,at,pose),roots,reach);
+    if(!target||roots.some(r=>rigDistance(target,r)<minReach))continue;
+    const score=rigDistance(target,desired)**2+15*(angle-yaw)**2+20*(adjusted-tilt)**2;
+    if(score<cost){best={target,yaw:angle,tilt:adjusted};cost=score;}
+    if(cost<1e-8)break;
+  }
+  if(best)return best;
+  // Defensive fallback for a future, untested authored item. Current
+  // catalog poses are all exercised by the complete-cell raster contract.
+  const at=weaponAttachment(kind,v(0,0,0),side,yaw,tilt);
+  return {target:support?fitSharedGrip(desired,root,support.root,at.local(support.x,support.y),reach):desired,yaw,tilt};
+}
+function groundWeaponAttachment(grip:RigVec3,kind:HeldWeapon,hand:1|-1,yaw:number):RigAttachment{
+  const sin=Math.sin(yaw),cos=Math.cos(yaw),direction=-hand;
+  return {grip,local(x,y){const u=x-(kind==='BOW'?6:0);
+    return v(grip.l+direction*(-u*sin-y*cos),grip.f+u*cos-y*sin,grip.h);}};
+}
+function fitFallenWeapon(kind:HeldWeapon,hand:1|-1,desired:RigVec3,pose:ArtPose,look:Look):RigAttachment{
+  const samples=heldEnvelope(kind,pose,look);
+  let best:RigAttachment|undefined,cost=Infinity;
+  for(const yaw of [-.8,-.4,-1.2,0,-1.57,.4,-2]){
+    const at=groundWeaponAttachment(v(0,0,0),kind,hand,yaw);
+    const slabs=heldSlabs(samples,at,pose);
+    slabs.push({axis:v(0,0,1),min:.8,max:3});
+    const grip=fitRigTranslation(desired,slabs,[],0);
+    if(!grip)continue;
+    const score=rigDistance(grip,desired)**2+4*(yaw+.8)**2;
+    if(score<cost){cost=score;best=groundWeaponAttachment(grip,kind,hand,yaw);}
+    if(cost<1e-8)break;
+  }
+  return best??groundWeaponAttachment(desired,kind,hand,-.8);
+}
+
 function humanoidHead(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixelView,h:RigPoint,rx:number){
   const skin=recipe.head==='skull'?BONE:look.skin,shade=tone(skin,-.28),light=tone(skin,.22);
   const rear=back(view),front=view==='s',profile=view==='e';
@@ -341,32 +428,22 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
   const armHeight=29+height-pose.bob,upper=heavy?8.2:recipe.build==='lean'?7.3:7.8,lower=heavy?7.8:recipe.build==='lean'?7.1:7.3;
   const rootFor=(side:1|-1)=>v(side*width*Math.cos(twist),lean+side*width*Math.sin(twist),armHeight);
   const stance=(held:HeldWeapon,side:1|-1)=>recipe.hero?heroPosture(held,pose,side):posture(held,pose,side);
-  function attachmentAt(held:HeldWeapon,grip:RigVec3,side:1|-1,yaw:number,tilt:number){
-    return held==='CROSSBOW'?createCrossbowAttachment(grip,yaw,tilt):createRigAttachment(grip,side,yaw,tilt,held==='BOW'?6:0);
-  }
+  const rigid=rigidTwoHanded(recipe);
+  const bowX=bowAim&&pose.frame===2?-8:bowPull(pose);
   function solveArm(side:1|-1,held:HeldWeapon,support?:RigVec3){
     const root=rootFor(side);
     const [out,forward,down,yaw,tilt]=stance(held,side);
     const desired=support??v(root.l+side*out,root.f+forward,root.h+down);
-    const solved=solveTwoBone(root,desired,v(side*.75,-.6,-1),upper,lower);
+    const other=side===1?(rigid?{root:rootFor(-1),x:0,y:supportY(held)}:
+      held==='BOW'?{root:rootFor(-1),x:bowX,y:0}:undefined):undefined;
+    const fit=recipe.hero&&held!=='empty'&&!support?
+      fitHeroWeapon(held,side,desired,root,yaw,tilt,pose,look,upper,lower,other):
+      {target:desired,yaw,tilt};
+    const solved=solveTwoBone(root,fit.target,v(side*.75,-.6,-1),upper,lower);
     return {side,held,shoulder:projectVector(ground,root),elbow:projectVector(ground,solved.joint),
-      grip:projectVector(ground,solved.end),attachment:attachmentAt(held,solved.end,side,yaw,tilt)};
+      grip:projectVector(ground,solved.end),attachment:weaponAttachment(held,solved.end,side,fit.yaw,fit.tilt)};
   }
-  // Both actual wrists must reach one rigid shared weapon. Choose the
-  // weapon translation inside both shoulder reach spheres before solving.
-  const rigid=rigidTwoHanded(recipe);
-  const bowX=bowAim&&pose.frame===2?-8:bowPull(pose);
-  const support=rigid||recipe.main==='BOW';
-  let mainTarget:RigVec3|undefined;
-  if(recipe.hero&&support){
-    const root=rootFor(1),[out,forward,down,yaw,tilt]=stance(recipe.main,1);
-    const desired=v(root.l+out,root.f+forward,root.h+down);
-    const origin=attachmentAt(recipe.main,v(0,0,0),1,yaw,tilt);
-    const delta=rigid?origin.local(0,supportY(recipe.main)):origin.local(bowX,0);
-    mainTarget=fitSharedGrip(desired,root,rootFor(-1),delta,upper+lower-.05);
-  }
-  const mainArm=solveArm(1,recipe.main,mainTarget);
-  // Release retains the draw hand near the cheek, not the relaxed string.
+  const mainArm=solveArm(1,recipe.main);
   const otherTarget=rigid?mainArm.attachment.local(0,supportY(recipe.main)):
     recipe.main==='BOW'?mainArm.attachment.local(bowX,0):undefined;
   const offArm=solveArm(-1,recipe.off,otherTarget);
@@ -668,11 +745,8 @@ function fallen(p:Painter,recipe:EnemyRigRecipe,look:Look,view:DirectionalPixelV
   // equipped part (blade/axe/mace/bow/staff/shield) rather than a generic bar.
   const groundedPart=(kind:HeldWeapon,hand:1|-1)=>{
     if(kind==='empty')return;
-    const grip=v(hand*5,4,.8),yaw=-.8,s=Math.sin(yaw),c=Math.cos(yaw),direction=-hand;
-    const attachment:RigAttachment={grip,local(x,y){
-      const u=x-(kind==='BOW'?6:0);
-      return v(grip.l+direction*(-u*s-y*c),grip.f+u*c-y*s,grip.h);
-    }};
+    const grip=v(hand*5,4,.8);
+    const attachment=recipe.hero?fitFallenWeapon(kind,hand,grip,pose,look):groundWeaponAttachment(grip,kind,hand,-.8);
     weapon(p,kind,attachment,q,pose,look,view,!!recipe.hero);
   };
   groundedPart(recipe.main,1);groundedPart(recipe.off,-1);

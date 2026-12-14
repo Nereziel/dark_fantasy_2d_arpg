@@ -63,3 +63,26 @@ export function createCrossbowAttachment(grip:RigVec3,yaw:number,pitch:number):R
   const axis=rigVector(c*cp,s*cp,Math.sin(pitch)),cross=rigVector(-s,c,0);
   return {grip,local(x,y){return add(grip,add(scale(cross,x),scale(axis,-y)));}};
 }
+
+/** Intersection of projected-cell slabs and reachable wrist spheres.
+ * Iterative projection is only an offline pose fitting step. Never stretch
+ * a bone or change the weapon's dimensions; return no fit if infeasible. */
+export interface RigSlab{readonly axis:RigVec3;readonly min:number;readonly max:number}
+export function fitRigTranslation(desired:RigVec3,slabs:readonly RigSlab[],roots:readonly RigVec3[],reach:number):RigVec3|undefined{
+  if(slabs.some(s=>s.min>s.max))return undefined;
+  let p=desired;
+  const valid=()=>slabs.every(s=>{const value=dot(p,s.axis);return value>=s.min-.001&&value<=s.max+.001;})
+    &&roots.every(root=>rigDistance(p,root)<=reach+.001);
+  for(let i=0;i<32;i++){
+    if(valid())return p;
+    for(const s of slabs){
+      const value=dot(p,s.axis),next=Math.max(s.min,Math.min(s.max,value));
+      if(next!==value)p=add(p,scale(s.axis,(next-value)/dot(s.axis,s.axis)));
+    }
+    for(const root of roots){
+      const delta=sub(p,root),d=length(delta);
+      if(d>reach)p=add(root,scale(delta,reach/d));
+    }
+  }
+  return valid()?p:undefined;
+}
