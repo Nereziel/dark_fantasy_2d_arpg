@@ -1,0 +1,44 @@
+name: WG8 tactical path budget RED (branch only)
+on:
+  push:
+    branches: [test/wg8-tactical-path-red]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Require only expected redundant path failures
+        run: |
+          set +e
+          npx vitest run tests/unit/EnemyTacticsPathBudget.test.ts --reporter=json --outputFile=tactical-path-red.json
+          status=$?
+          set -e
+          node --input-type=module - "$status" <<'JS'
+          import {readFileSync} from 'node:fs';
+          const tests=JSON.parse(readFileSync('tactical-path-red.json','utf8')).testResults.flatMap(r=>r.assertionResults);
+          const failed=tests.filter(t=>t.status==='failed');
+          const expected=['settled enemy must not search unused routes','chase should resolve the target route once','return should resolve the home route once','blocked target should resolve only the target route'];
+          console.log('WG8_TACTICAL_PATH_RED '+JSON.stringify({status:Number(process.argv[2]),failed:failed.map(t=>({title:t.title,error:t.failureMessages[0]?.split('\n')[0]}))}));
+          if(Number(process.argv[2])!==1||tests.length!==4||failed.length!==4||!expected.every(s=>failed.some(t=>t.failureMessages.some(e=>e.includes(s)))))throw Error('Unexpected RED');
+          console.log('Expected RED verified');
+          JS
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: tactical-path-red
+          path: web/tactical-path-red.json
+          if-no-files-found: warn
+          retention-days: 7
