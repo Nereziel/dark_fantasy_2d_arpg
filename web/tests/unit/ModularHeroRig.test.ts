@@ -139,3 +139,18 @@ describe('#399 V6b1 shared humanoid hero rigs',()=>{
     }
   });
 });
+
+describe('#399 V6b1 complete held silhouettes',()=>{
+  it('keeps equipped hero raster clear of atlas cell boundaries in all poses and native directions',()=>{
+    const clipped:string[]=[];
+    for(const actor of ['WARRIOR','ROGUE'] as const)for(const type of Object.keys(WEAPON_TYPES) as WeaponType[])for(const view of views){
+      const held:HeroHands=WEAPON_TYPES[type].canMainHand?{main:type,off:'empty'}:{main:'empty',off:type};
+      const {frames}=native(actor,view,held);
+      for(const [index,pixels] of frames.entries()){
+        const edge=pixels.some((color,i)=>!!color&&(i%W===0||i%W===W-1||i<W||i>=W*(H-1)));
+        if(edge)clipped.push(actor+'/'+type+'/'+view+'/'+PIXEL_ANIMATIONS[Math.floor(index/4)]+'-'+index%4);
+      }
+    }
+    expect(clipped,'hero weapon silhouette reaches the clipped atlas edge').toEqual([]);
+  },120000);
+});
