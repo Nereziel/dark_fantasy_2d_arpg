@@ -66,6 +66,16 @@ export interface EnemyBehaviorContext {
   readonly patrolTarget?: EnemyBehaviorPoint | null;
 }
 
+/** Synchronous pure reachability queries, scoped to one tactical decision.
+ * The ordinary eager DTO remains the public validation boundary. */
+export interface EnemyBehaviorNavigationQueries extends Omit<EnemyBehaviorNavigation,'targetReachable'|'originReachable'> {
+  readonly targetReachable:()=>boolean;
+  readonly originReachable:()=>boolean;
+}
+export type EnemyBehaviorQueryContext=Omit<EnemyBehaviorContext,'navigation'>&{
+  readonly navigation:EnemyBehaviorNavigationQueries;
+};
+
 export type EnemyBehaviorDecision =
   | { readonly action: 'dead' | 'idle' }
   | { readonly action: 'attack' | 'heal' | 'cast'; readonly targetId: string }
@@ -122,12 +132,20 @@ function validNavigation(value: unknown): value is EnemyBehaviorNavigation {
     && typeof navigation.patrolReachable === 'boolean';
 }
 
-function validContext(value: unknown): value is EnemyBehaviorContext {
+function validNavigationQueries(value:unknown):value is EnemyBehaviorNavigationQueries {
+  if(!value||typeof value!=='object')return false;
+  const nav=value as Partial<EnemyBehaviorNavigationQueries>;
+  return typeof nav.targetReachable==='function'&&typeof nav.originReachable==='function'
+    &&typeof nav.repositionReachable==='boolean'&&typeof nav.retreatReachable==='boolean'
+    &&typeof nav.patrolReachable==='boolean';
+}
+
+function validContext(value: unknown,checkNavigation:(value:unknown)=>boolean=validNavigation): boolean {
   if (!value || typeof value !== 'object') return false;
   const ctx = value as Partial<EnemyBehaviorContext>;
   return validActor(ctx.actor) && validPoint(ctx.origin)
     && (ctx.target === null || validActor(ctx.target))
-    && validConfig(ctx.config) && validNavigation(ctx.navigation)
+    && validConfig(ctx.config) && checkNavigation(ctx.navigation)
     && typeof ctx.lineOfSight === 'boolean'
     && typeof ctx.attackCooldown === 'number' && Number.isFinite(ctx.attackCooldown) && ctx.attackCooldown >= 0
     && typeof ctx.abilityCooldown === 'number' && Number.isFinite(ctx.abilityCooldown) && ctx.abilityCooldown >= 0
@@ -188,6 +206,24 @@ function bestAlly(ctx: EnemyBehaviorContext, belowRatio: number): EnemyBehaviorA
  */
 export function planEnemyBehavior(context: EnemyBehaviorContext): EnemyBehaviorDecision {
   if (!validContext(context)) return IDLE;
+  return planValidatedEnemyBehavior(context);
+}
+
+/** Same policy as the eager planner, without evaluating unused navigation.
+ * Query results must describe the current geometry; no cross-call cache. */
+export function planEnemyBehaviorWithQueries(context:EnemyBehaviorQueryContext):EnemyBehaviorDecision {
+  if(!validContext(context,validNavigationQueries))return IDLE;
+  const queries=context.navigation;
+  return planValidatedEnemyBehavior({...context,navigation:{
+    get targetReachable(){return queries.targetReachable();},
+    get originReachable(){return queries.originReachable();},
+    repositionReachable:queries.repositionReachable,
+    retreatReachable:queries.retreatReachable,
+    patrolReachable:queries.patrolReachable
+  }});
+}
+
+function planValidatedEnemyBehavior(context:EnemyBehaviorContext):EnemyBehaviorDecision {
   const { actor, origin, target, config, navigation } = context;
   if (!actor.alive || actor.health === 0) return DEAD;
 
