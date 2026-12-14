@@ -26,27 +26,39 @@ export function createRigPixelPainter(ctx:Pick<CanvasRenderingContext2D,'fillSty
   function poly(color:string,points:readonly RigPoint[]){
     if(points.length<3)return;
     const vertices=points.map(p=>({x:p.x*2,y:py(p.y)}));
-    const top=Math.max(0,Math.ceil(Math.min(...vertices.map(p=>p.y))-.5));
-    const bottom=Math.min(h,Math.ceil(Math.max(...vertices.map(p=>p.y))-.5));
+    let minY=Infinity,maxY=-Infinity;
+    const edges:{x:number;y:number;dx:number;dy:number;low:number;high:number}[]=[];
+    for(let i=0;i<vertices.length;i++){
+      const a=vertices[i]!,b=vertices[(i+1)%vertices.length]!;
+      minY=Math.min(minY,a.y);maxY=Math.max(maxY,a.y);
+      if(a.y!==b.y)edges.push({x:a.x,y:a.y,dx:b.x-a.x,dy:b.y-a.y,low:Math.min(a.y,b.y),high:Math.max(a.y,b.y)});
+    }
+    const top=Math.max(0,Math.ceil(minY-.5));
+    const bottom=Math.min(h,Math.ceil(maxY-.5));
+    // Reuse crossings for the polygon; convex shapes need no generic sort.
+    const crossings:number[]=[];
     ctx.fillStyle=color;
     // Merge consecutive equal spans; tapered/curved edges are integer steps.
     let pending:{l:number;r:number;y:number;b:number}|undefined;
     const flush=()=>{if(pending){span(pending.l,pending.y,pending.r,pending.b);pending=undefined;}};
     for(let y=top;y<bottom;y++){
-      const scan=y+.5,crossings:number[]=[];
-      for(let i=0;i<vertices.length;i++){
-        const a=vertices[i]!,b=vertices[(i+1)%vertices.length]!;
-        if((a.y<=scan&&b.y>scan)||(b.y<=scan&&a.y>scan))
-          crossings.push(a.x+(scan-a.y)*(b.x-a.x)/(b.y-a.y));
+      const scan=y+.5;
+      crossings.length=0;
+      for(let i=0;i<edges.length;i++){
+        const edge=edges[i]!;
+        // Preserve the original directed-edge arithmetic and half-open rule.
+        if(edge.low<=scan&&edge.high>scan)
+          crossings.push(edge.x+(scan-edge.y)*edge.dx/edge.dy);
       }
-      crossings.sort((a,b)=>a-b);
       if(crossings.length===2){
-        const l=Math.max(0,Math.ceil(crossings[0]!-.5)),r=Math.min(w,Math.ceil(crossings[1]!-.5));
+        const a=crossings[0]!,b=crossings[1]!;
+        const l=Math.max(0,Math.ceil(Math.min(a,b)-.5)),r=Math.min(w,Math.ceil(Math.max(a,b)-.5));
         if(r<=l){flush();continue;}
         if(pending&&pending.l===l&&pending.r===r&&pending.b===y)pending.b++;
         else{flush();pending={l,r,y,b:y+1};}
       }else{
         flush();
+        if(crossings.length>2)crossings.sort((a,b)=>a-b);
         for(let i=0;i+1<crossings.length;i+=2)
           span(Math.ceil(crossings[i]!-.5),y,Math.ceil(crossings[i+1]!-.5),y+1);
       }
