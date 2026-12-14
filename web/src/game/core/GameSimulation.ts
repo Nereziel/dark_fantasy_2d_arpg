@@ -52,7 +52,7 @@ import {
   packTypesForWave, enemyArchetype,
   type EnemyIntent, type EnemySnapshot, type EnemyUnit
 } from '../enemies/enemies';
-import { planEnemyBehavior } from '../enemies/behaviorPlanner';
+import { planEnemyBehaviorWithQueries } from '../enemies/behaviorPlanner';
 import { resolveEnemyHome } from '../enemies/enemyHome';
 import { encounterSlots } from '../enemies/encounterSlots';
 import { ActIWildernessSession } from '../world/actIWildernessSession';
@@ -4265,10 +4265,12 @@ export class GameSimulation {
       return;
     }
 
-    const travel = target ? this.areaNavigation.findPath(actor, target, ACTOR_RADIUS, this.world.obstacles) : [];
+    // Resolve only the routes the tactical policy consumes. Reuse an exact
+    // route inside this synchronous decision, never across simulation steps.
+    let travel:Point[]|undefined,homeTravel:Point[]|undefined;
     // Until authored, clearance-validated guard posts exist, settle at the
     // reserved home. In particular a summon's self-origin must not drift.
-    const decision = planEnemyBehavior({
+    const decision = planEnemyBehaviorWithQueries({
       actor, origin, target, allies,
       config: {
         archetypeId: role, aggroRange: aggro,
@@ -4286,8 +4288,10 @@ export class GameSimulation {
         : unit.cooldown,
       lineOfSight,
       navigation: {
-        targetReachable: target === null || travel.length > 0,
-        originReachable: this.areaNavigation.findPath(actor, origin, ACTOR_RADIUS, this.world.obstacles).length > 0,
+        targetReachable:()=>target===null||
+          (travel??=this.areaNavigation.findPath(actor, target, ACTOR_RADIUS, this.world.obstacles)).length>0,
+        originReachable:()=>
+          (homeTravel??=this.areaNavigation.findPath(actor, origin, ACTOR_RADIUS, this.world.obstacles)).length>0,
         repositionReachable: true,
         retreatReachable: true,
         patrolReachable: false
@@ -4324,9 +4328,11 @@ export class GameSimulation {
     if ('destination' in decision) {
       const dest = decision.destination;
       if (!this.areaNavigation.canOccupy(dest, ACTOR_RADIUS, this.world.obstacles)) return;
-      const route = this.areaNavigation.findPath(actor, dest, ACTOR_RADIUS, this.world.obstacles);
+      const route=target&&travel!==undefined&&dest.x===target.x&&dest.y===target.y?travel:
+        homeTravel!==undefined&&dest.x===origin.x&&dest.y===origin.y?homeTravel:
+          this.areaNavigation.findPath(actor, dest, ACTOR_RADIUS, this.world.obstacles);
       if (!route.length) return;
-      const point = route[0]!;
+      const point={x:route[0]!.x,y:route[0]!.y};
       const slowed = getStatusModifiers(this.statusEffects.enemies[actor.id] ?? []).moveSpeed ?? 0;
       const pace = def.speed * profile.speedMultiplier * (unit.elite?.speedMultiplier ?? 1) * Math.max(0.25, 1 + slowed);
       const stop = decision.action === 'chase' && route.length === 1
