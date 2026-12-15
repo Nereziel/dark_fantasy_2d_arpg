@@ -13,10 +13,10 @@ export interface RegionalAggroMember {
  * Take a pre-movement snapshot and evaluate clearance once per candidate.
  * Extended recipients cannot act as direct detectors, even when retained. */
 export function regionalGroupAlertRanges(members:readonly RegionalAggroMember[],
-  canEngage:(id:string)=>boolean,previous:ReadonlySet<string>=new Set()):ReadonlyMap<string,number> {
+  canEngage:(id:string)=>boolean,previous:ReadonlySet<string>=new Set(),canDetect:(id:string)=>boolean=()=>true):ReadonlyMap<string,number> {
   const candidates=members.filter(m=>m.alive&&Number.isFinite(m.distance)&&m.distance>=0&&
     Number.isFinite(m.range)&&m.range>0&&m.distance<=Math.round(m.range*1.2)&&canEngage(m.id));
-  const alertedGroups=new Set(candidates.filter(m=>m.distance<=m.range).map(m=>m.groupId));
+  const alertedGroups=new Set(candidates.filter(m=>m.distance<=m.range&&canDetect(m.id)).map(m=>m.groupId));
   return new Map(candidates.filter(m=>alertedGroups.has(m.groupId)||previous.has(m.id)).map(m=>[m.id,Math.round(m.range*1.2)]));
 }
 
@@ -24,8 +24,8 @@ export function regionalGroupAlertRanges(members:readonly RegionalAggroMember[],
  * successful restore, death, settlement safety and area transitions. */
 export class RegionalAggroTracker {
   private previous:ReadonlySet<string>=new Set();
-  update(members:readonly RegionalAggroMember[],canEngage:(id:string)=>boolean):ReadonlyMap<string,number>{
-    const alerts=regionalGroupAlertRanges(members,canEngage,this.previous);
+  update(members:readonly RegionalAggroMember[],canEngage:(id:string)=>boolean,canDetect:(id:string)=>boolean=()=>true):ReadonlyMap<string,number>{
+    const alerts=regionalGroupAlertRanges(members,canEngage,this.previous,canDetect);
     this.previous=new Set(alerts.keys());
     return alerts;
   }
