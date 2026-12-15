@@ -4258,7 +4258,7 @@ export class GameSimulation {
       && distance(origin, target) <= profile.leashRange
       ? actions.find(action => (action.kind === 'damage' || action.kind === 'debuff')
         && ready(action) && toPlayer <= action.range
-        && (lineOfSight || action.attack === 'sweep')
+        && (lineOfSight || (!regional && action.attack === 'sweep'))
         && (action.attack === 'leap' && toPlayer > def.attackRange
           || action.attack === 'bolt' && action.statusId !== undefined
             && toPlayer > def.attackRange
@@ -4886,7 +4886,7 @@ export class GameSimulation {
             distance:distance(actor,this.player),
             range:regionalDetectionRange(ENEMY_DEFINITIONS[actor.type].aggro,policy.starter)
           }]:[];
-        }),id=>regional.canEngage(id,this.player)):undefined;
+        }),id=>regional.canEngage(id,this.player),id=>regional.canEngage(id,this.player,false)):undefined;
       for (const unit of active) {
         if (unit.actor.id === 'crypt_lord-4' && this.zone === 'crypt' && this.dungeonStage === 1 && !this.optionalVisit) {
           this.updateHollowKing(unit, dt);
