@@ -13,6 +13,8 @@ interface HomeContext {
   readonly positions:readonly Readonly<Point>[];
   readonly events?:readonly WorldEventPlan[];
   readonly population?:PopulationRoster;
+  /** Complete index for the same immutable session roster, when installed. */
+  readonly populationHomeIndex?:PopulationHomeIndex;
   /** Legacy crypt positions already include their stage-specific geometry. */
   readonly crypt?:boolean;
 }
@@ -20,16 +22,42 @@ export interface EnemyHome {
   readonly origin:Point;
   readonly patrolSlot:number;
 }
+export type PopulationHomeIndex=ReadonlyMap<string,{
+  readonly type:EnemyType;
+  readonly origin:Readonly<Point>;
+  readonly patrolSlot:number;
+}>;
+
+/** Construct once per immutable population session, not per actor or tick.
+ * Preserve first-match semantics even for a repeated ID in an input roster. */
+export function createPopulationHomeIndex(population:PopulationRoster):PopulationHomeIndex{
+  const homes=new Map<string,{readonly type:EnemyType;readonly origin:Readonly<Point>;readonly patrolSlot:number}>();
+  for(const group of population.groups){
+    for(const [index,member] of group.members.entries()){
+      if(!homes.has(member.id)){
+        homes.set(member.id,Object.freeze({
+          type:member.type,origin:Object.freeze({...member.spawn}),patrolSlot:index
+        }));
+      }
+    }
+  }
+  return homes;
+}
 /** Population and event homes are exact immutable spawn coordinates. Only
  * legacy canonical IDs use the wave offset, while summons keep the old
  * self-origin fallback until their explicit lifetime is integrated. */
 export function resolveEnemyHome(unit:HomeUnit,context:HomeContext):EnemyHome|undefined{
   const {actor}=unit;
-  for(const group of context.population?.groups??[]){
-    const index=group.members.findIndex(m=>m.id===actor.id);
-    if(index>=0){
-      const member=group.members[index]!;
-      return member.type===actor.type?{origin:{...member.spawn},patrolSlot:index}:undefined;
+  if(context.populationHomeIndex){
+    const home=context.populationHomeIndex.get(actor.id);
+    if(home)return home.type===actor.type?{origin:{...home.origin},patrolSlot:home.patrolSlot}:undefined;
+  }else{
+    for(const group of context.population?.groups??[]){
+      const index=group.members.findIndex(m=>m.id===actor.id);
+      if(index>=0){
+        const member=group.members[index]!;
+        return member.type===actor.type?{origin:{...member.spawn},patrolSlot:index}:undefined;
+      }
     }
   }
   for(const event of context.events??[]){
