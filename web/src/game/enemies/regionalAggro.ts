@@ -29,5 +29,6 @@ export class RegionalAggroTracker {
     this.previous=new Set(alerts.keys());
     return alerts;
   }
+  has(id:string):boolean{return this.previous.has(id);}
   reset():void{this.previous=new Set();}
 }
