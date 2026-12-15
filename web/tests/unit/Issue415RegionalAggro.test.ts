@@ -71,3 +71,48 @@ describe('WG8 actual simulation detection',()=>{
     expect(game.restore(game.snapshot())).toBe(true);
   },60000);
 });
+
+describe('WG8 live regional detour and return',()=>{
+  it('retains a previously detected target around an obstacle and restores a safe return route',()=>{
+    const world=buildWg8Wilderness(2246822507),manifest=world.regionManifest!;
+    const result=RegionPopulationSession.fromManifest(manifest,'aggro-detour',1,{livePursuit:true});
+    if(result.status!=='ready')throw new Error('Regional session rejected');
+    const session=result.session,obstacles=world.layout.obstacles,nav=createZoneNavigation(world.terrain,obstacles);
+    const refresh=(player:{x:number;y:number})=>session.refresh({player,visible:{
+      minX:player.x-600,maxX:player.x+600,minY:player.y-450,maxY:player.y+450}});
+    const candidates=manifest.population.ordinaryGroups.flatMap(group=>group.members.flatMap(member=>
+      Array.from({length:16},(_,i)=>{
+        const angle=i*Math.PI/8;
+        return {member,group,target:{x:member.spawn.x+280*Math.cos(angle),y:member.spawn.y+280*Math.sin(angle)}};
+      })));
+    const sample=candidates.find(({member,target})=>{
+      if(!nav.canOccupy(target,ACTOR_RADIUS,obstacles)||
+        nav.movementSegmentClear(member.spawn,target,obstacles,ACTOR_RADIUS))return false;
+      refresh(target);
+      return session.routeTo(member.id,target).length>1;
+    });
+    expect(sample).toBeDefined();
+    if(!sample)throw new Error('No reachable obstacle detour fixture');
+    const {member,group,target}=sample,actor=session.allUnits().find(u=>u.actor.id===member.id)!.actor;
+    refresh(target);
+    expect(session.canEngage(member.id,target)).toBe(false);
+    // Explicitly establish the preceding directly detected state without
+    // changing the generated roster or its actual geometry.
+    session.aggroTracker.update([{id:member.id,groupId:group.id,distance:0,alive:true,range:400}],
+      id=>session.canEngage(id,member.spawn,false));
+    expect(session.canEngage(member.id,target)).toBe(true);
+    expect(session.canEngage(member.id,target,false)).toBe(false);
+    for(let i=0;i<64&&distance(actor,target)>0.001;i++){
+      const route=session.routeTo(member.id,target);
+      expect(route.length).toBeGreaterThan(0);
+      expect(session.tryStep(member.id,route[0]!,80)).toBe('moved');
+    }
+    expect(distance(actor,target)).toBeLessThan(0.001);
+    expect(session.restore(session.snapshot())).toBe(true);
+    expect(session.aggroTracker.has(member.id)).toBe(false);
+    refresh(target);
+    for(let i=0;i<64&&distance(actor,member.spawn)>0.001;i++)
+      expect(session.returnHome(member.id,80)).toBe('moved');
+    expect(distance(actor,member.spawn)).toBeLessThan(0.001);
+  },60000);
+});
