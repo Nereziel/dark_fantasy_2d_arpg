@@ -1,6 +1,6 @@
 // MIT — #415 group alert policy.
 import {describe,expect,it} from 'vitest';
-import {regionalDetectionRange,regionalGroupAlertRanges} from '../../src/game/enemies/regionalAggro';
+import {regionalDetectionRange,regionalGroupAlertRanges,RegionalAggroTracker} from '../../src/game/enemies/regionalAggro';
 const member=(id:string,groupId:string,distance:number,alive=true,baseRange=320)=>({id,groupId,distance,alive,range:regionalDetectionRange(baseRange,false)});
 describe('regional group alerts',()=>{
   it('retains the first-slice ranges and tutorial cap',()=>{
@@ -24,5 +24,36 @@ describe('regional group alerts',()=>{
   it('never promotes an already extended range into a new detection source',()=>{
     const members=[member('a','a',450),member('b','a',470)];
     expect(regionalGroupAlertRanges(members,()=>true).size).toBe(0);
+  });
+});
+
+describe('regional aggro retention',()=>{
+  it('retains individual alert beyond acquisition but releases at the outer edge',()=>{
+    const tracker=new RegionalAggroTracker();
+    const update=(distance:number)=>tracker.update([member('a','pack',distance)],()=>true);
+    expect(update(390).get('a')).toBe(480);
+    expect(update(450).get('a')).toBe(480);
+    expect(update(481).has('a')).toBe(false);
+    expect(update(450).has('a')).toBe(false);
+    expect(update(400).has('a')).toBe(true);
+  });
+  it('retention cannot recruit additional members without a direct detector',()=>{
+    const tracker=new RegionalAggroTracker();
+    tracker.update([member('a','pack',390),member('b','pack',490)],()=>true);
+    const alerts=tracker.update([member('a','pack',450),member('b','pack',450)],()=>true);
+    expect([...alerts.keys()]).toEqual(['a']);
+  });
+  it('clears on blocked or inactive actors and explicit session reset',()=>{
+    const tracker=new RegionalAggroTracker();
+    const near=[member('a','pack',390)],outer=[member('a','pack',450)];
+    tracker.update(near,()=>true);
+    expect(tracker.update(outer,()=>false).size).toBe(0);
+    expect(tracker.update(outer,()=>true).size).toBe(0);
+    tracker.update(near,()=>true);
+    tracker.update([],()=>true);
+    expect(tracker.update(outer,()=>true).size).toBe(0);
+    tracker.update(near,()=>true);
+    tracker.reset();
+    expect(tracker.update(outer,()=>true).size).toBe(0);
   });
 });
