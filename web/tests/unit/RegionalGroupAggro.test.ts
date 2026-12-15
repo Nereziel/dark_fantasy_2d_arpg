@@ -57,3 +57,13 @@ describe('regional aggro retention',()=>{
     expect(tracker.update(outer,()=>true).size).toBe(0);
   });
 });
+
+describe('retained alerts behind an obstacle',()=>{
+  it('can retain a reachable actor without turning it into a new direct detector',()=>{
+    const tracker=new RegionalAggroTracker();
+    tracker.update([member('a','pack',350)],()=>true);
+    const alerts=tracker.update([member('a','pack',350),member('b','pack',450)],
+      ()=>true,()=>false);
+    expect([...alerts.keys()]).toEqual(['a']);
+  });
+});
