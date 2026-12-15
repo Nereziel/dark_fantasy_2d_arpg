@@ -53,6 +53,7 @@ import {
   type EnemyIntent, type EnemySnapshot, type EnemyUnit
 } from '../enemies/enemies';
 import { planEnemyBehaviorWithQueries } from '../enemies/behaviorPlanner';
+import {regionalDetectionRange} from '../enemies/regionalAggro';
 import { resolveEnemyHome } from '../enemies/enemyHome';
 import { encounterSlots } from '../enemies/encounterSlots';
 import { ActIWildernessSession } from '../world/actIWildernessSession';
@@ -4081,6 +4082,7 @@ export class GameSimulation {
     this.events.push({ type: 'hit', targetId: this.player.id, damage: applied });
     if (this.player.health === 0) {
       this.player.alive = false;
+      this.finiteWilderness?.regional?.aggroTracker.reset();
       this.respawnAt = chooseRespawnDestination(this.zone, this.player,
         [...this.activatedCheckpointIds], this.wilderness.layout,this.installedCheckpoints());
       this.respawnProtectionSeconds = 0;
@@ -4181,7 +4183,7 @@ export class GameSimulation {
   }
 
   /** Deterministic tactical planner: obstacle-aware movement, role-specific actions. */
-  private updateMonsterTactics(unit: EnemyUnit, dt: number): void {
+  private updateMonsterTactics(unit: EnemyUnit, dt: number, alertedRange?:number): void {
     const actor = unit.actor;
     const def = ENEMY_DEFINITIONS[actor.type];
     const profile = getEnemyArchetype(enemyArchetype(actor.type));
@@ -4204,7 +4206,9 @@ export class GameSimulation {
     const outsideTerritory=regional?!regional.canEngage(actor.id,this.player):
       territory&&!canEngagePopulationTarget(territory,actor,this.player);
     const target = sanctuary||outsideTerritory?null:this.player;
-    const aggro=territory&&!regional?Math.min(def.aggro,territory.leashRadius):def.aggro;
+    const aggro=regional
+      ? (alertedRange??regionalDetectionRange(def.aggro,territory?.starter??false))
+      : territory?Math.min(def.aggro,territory.leashRadius):def.aggro;
     const sameGroup=(other:EnemyUnit)=>!territory||this.finiteWilderness!.combatIndex.get(other.actor.id)===territory;
     const toPlayer = distance(actor, this.player);
     const lineOfSight = this.areaNavigation.hasLineOfSight(actor, this.player, this.world.obstacles);
@@ -4255,7 +4259,7 @@ export class GameSimulation {
       && distance(origin, target) <= profile.leashRange
       ? actions.find(action => (action.kind === 'damage' || action.kind === 'debuff')
         && ready(action) && toPlayer <= action.range
-        && (lineOfSight || action.attack === 'sweep')
+        && (lineOfSight || (!regional && action.attack === 'sweep'))
         && (action.attack === 'leap' && toPlayer > def.attackRange
           || action.attack === 'bolt' && action.statusId !== undefined
             && toPlayer > def.attackRange
@@ -4269,6 +4273,8 @@ export class GameSimulation {
     // Resolve only the routes the tactical policy consumes. Reuse an exact
     // route inside this synchronous decision, never across simulation steps.
     let travel:Point[]|undefined,homeTravel:Point[]|undefined;
+    const routeTo=(dest:Point)=>regional?regional.routeTo(actor.id,dest):
+      this.areaNavigation.findPath(actor,dest,ACTOR_RADIUS,this.world.obstacles);
     // Until authored, clearance-validated guard posts exist, settle at the
     // reserved home. In particular a summon's self-origin must not drift.
     const decision = planEnemyBehaviorWithQueries({
@@ -4279,7 +4285,7 @@ export class GameSimulation {
         preferredDistance: Math.min(def.preferredRange, def.attackRange),
         leashRange: territory?territory.leashRadius+distance(origin,territory.anchor):Math.max(profile.leashRange, def.aggro + 100),
         specialRange: role === 'healer' ? (healSkill?.range ?? 220)
-          : role === 'ambusher' ? Math.min(def.aggro, 230)
+          : role === 'ambusher' ? (regional ? aggro : Math.min(def.aggro, 230))
             : Math.min(def.aggro, Math.max(def.attackRange, 230)),
         healHealthRatio: 0.88,
         fleeHealthRatio: profile.retreatThreshold
@@ -4290,9 +4296,9 @@ export class GameSimulation {
       lineOfSight,
       navigation: {
         targetReachable:()=>target===null||
-          (travel??=this.areaNavigation.findPath(actor, target, ACTOR_RADIUS, this.world.obstacles)).length>0,
+          (travel??=routeTo(target)).length>0,
         originReachable:()=>
-          (homeTravel??=this.areaNavigation.findPath(actor, origin, ACTOR_RADIUS, this.world.obstacles)).length>0,
+          (homeTravel??=routeTo(origin)).length>0,
         repositionReachable: true,
         retreatReachable: true,
         patrolReachable: false
@@ -4331,7 +4337,7 @@ export class GameSimulation {
       if (!this.areaNavigation.canOccupy(dest, ACTOR_RADIUS, this.world.obstacles)) return;
       const route=target&&travel!==undefined&&dest.x===target.x&&dest.y===target.y?travel:
         homeTravel!==undefined&&dest.x===origin.x&&dest.y===origin.y?homeTravel:
-          this.areaNavigation.findPath(actor, dest, ACTOR_RADIUS, this.world.obstacles);
+          routeTo(dest);
       if (!route.length) return;
       const point={x:route[0]!.x,y:route[0]!.y};
       const slowed = getStatusModifiers(this.statusEffects.enemies[actor.id] ?? []).moveSpeed ?? 0;
@@ -4343,7 +4349,7 @@ export class GameSimulation {
     }
   }
 
-  private updateEnemyAI(unit: EnemyUnit, dt: number): void {
+  private updateEnemyAI(unit: EnemyUnit, dt: number, alertedRange?:number): void {
     if (!unit.actor.alive || !this.player.alive) { unit.intent = null; return; }
     // The starter camp is a sanctuary even if the player retreats mid-combat.
     if (this.inSettlementSafety()) {
@@ -4422,7 +4428,7 @@ export class GameSimulation {
       return;
     }
     if (this.zone === 'wilderness' && (this.wave >= 2 || this.finiteZone)) {
-      this.updateMonsterTactics(unit, dt);
+      this.updateMonsterTactics(unit, dt, alertedRange);
       return;
     }
     const dist = distance(actor, this.player);
@@ -4512,6 +4518,7 @@ export class GameSimulation {
     this.archiveWildernessCombat();
     this.optionalVisit = destination === 'crypt' ? visit : null;
     this.zone = destination;
+    this.finiteWilderness?.regional?.aggroTracker.reset();
     this.dungeonMap=null;this.questRouteCache=null;
     this.shrineBlessings=[];
     this.pendingEnvironmentId=null;
@@ -4865,11 +4872,27 @@ export class GameSimulation {
     this.activateNearbyWorldEvent();
     this.tickCryptTraps(dt);
     if (this.player.alive) {
-      for (const unit of this.activeCombatUnits()) {
+      const active=this.activeCombatUnits();
+      const session=this.finiteZone?this.finiteWilderness:null;
+      const regional=session?.regional;
+      // Resolve all direct detectors before moving any member. A member
+      // alerted by an ally cannot recursively alert another group.
+      const sanctuary=this.inSettlementSafety();
+      if(sanctuary)regional?.aggroTracker.reset();
+      const alerts=regional&&!sanctuary
+        ? regional.aggroTracker.update(active.flatMap(unit=>{
+          const actor=unit.actor,policy=session!.combatIndex.get(actor.id);
+          return policy&&regional.policyFor(actor.id)?[{
+            id:actor.id,groupId:policy.groupId,alive:actor.alive,
+            distance:distance(actor,this.player),
+            range:regionalDetectionRange(ENEMY_DEFINITIONS[actor.type].aggro,policy.starter)
+          }]:[];
+        }),id=>regional.canEngage(id,this.player),id=>regional.canEngage(id,this.player,false)):undefined;
+      for (const unit of active) {
         if (unit.actor.id === 'crypt_lord-4' && this.zone === 'crypt' && this.dungeonStage === 1 && !this.optionalVisit) {
           this.updateHollowKing(unit, dt);
         } else if (this.miniBossStates.has(unit.actor.id)) this.updateMiniBoss(unit, dt);
-        else this.updateEnemyAI(unit, dt);
+        else this.updateEnemyAI(unit, dt, alerts?.get(unit.actor.id));
         if (!this.player.alive) break;
       }
     }
