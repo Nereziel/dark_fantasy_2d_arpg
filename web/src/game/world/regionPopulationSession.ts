@@ -147,8 +147,10 @@ export class RegionPopulationSession {
   policyFor(id:string):RegionPopulationPolicy|undefined{return this.policies.get(id);}
   leashRadius(policy:RegionPopulationPolicy):number{
     if(!this.livePursuit)return policy.territoryRadius;
-    if(policy.groupId===this.plan.starter.id)return 180;
-    return policy.groupId===this.plan.hunt.id?240:220;
+    // Live pursuit is distinct from the certified spawn clearing. Keep the
+    // tutorial gentler while allowing ordinary actors to use their aggro.
+    if(policy.groupId===this.plan.starter.id)return 320;
+    return policy.groupId===this.plan.hunt.id?600:650;
   }
   private withinLeash(point:Readonly<Point>,policy:RegionPopulationPolicy):boolean{
     return this.livePursuit

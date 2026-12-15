@@ -4203,7 +4203,9 @@ export class GameSimulation {
     const outsideTerritory=regional?!regional.canEngage(actor.id,this.player):
       territory&&!canEngagePopulationTarget(territory,actor,this.player);
     const target = sanctuary||outsideTerritory?null:this.player;
-    const aggro=territory&&!regional?Math.min(def.aggro,territory.leashRadius):def.aggro;
+    const aggro=regional
+      ? Math.min(Math.round(def.aggro*1.25),territory?.starter?330:525)
+      : territory?Math.min(def.aggro,territory.leashRadius):def.aggro;
     const sameGroup=(other:EnemyUnit)=>!territory||this.finiteWilderness!.combatIndex.get(other.actor.id)===territory;
     const toPlayer = distance(actor, this.player);
     const lineOfSight = this.areaNavigation.hasLineOfSight(actor, this.player, this.world.obstacles);
@@ -4278,7 +4280,7 @@ export class GameSimulation {
         preferredDistance: Math.min(def.preferredRange, def.attackRange),
         leashRange: territory?territory.leashRadius+distance(origin,territory.anchor):Math.max(profile.leashRange, def.aggro + 100),
         specialRange: role === 'healer' ? (healSkill?.range ?? 220)
-          : role === 'ambusher' ? Math.min(def.aggro, 230)
+          : role === 'ambusher' ? (regional ? aggro : Math.min(def.aggro, 230))
             : Math.min(def.aggro, Math.max(def.attackRange, 230)),
         healHealthRatio: 0.88,
         fleeHealthRatio: profile.retreatThreshold
