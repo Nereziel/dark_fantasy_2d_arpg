@@ -3,6 +3,7 @@
 // starter and hunt actors. No renderer, quest credit, reward or game install.
 import type {Point} from '../core/types';
 import type {EnemyUnit} from '../enemies/enemies';
+import {RegionalAggroTracker} from '../enemies/regionalAggro';
 import type {QuestLedger} from '../quests/questDialogue';
 import {FIRST_QUEST_ID} from '../quests/firstQuest';
 import {questKillCredits} from './questPopulation';
@@ -74,6 +75,7 @@ export class RegionPopulationSession {
   private readonly nav:ReturnType<typeof createZoneNavigation>;
   private readonly units:ReadonlyMap<string,EnemyUnit>;
   private activeIds=new Set<string>();
+  readonly aggroTracker=new RegionalAggroTracker();
   private readonly rosterKey:string;
 
   private constructor(readonly plan:Planned,level:number,readonly sessionId:string,
@@ -247,7 +249,7 @@ export class RegionPopulationSession {
         (u.intent!==null&&(!u.actor.alive||!this.withinLeash(u.intent,p)));
     }))return false;
     if(!this.population.restore(restored,this.obstacles))return false;
-    this.activeIds.clear();return true;
+    this.activeIds.clear();this.aggroTracker.reset();return true;
   }
 }
 export function createRegionPopulationSession(c:ActIRegionSiteCandidate,roads:RegionTradeRoadPlan,
