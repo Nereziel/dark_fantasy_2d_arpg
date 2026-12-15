@@ -53,6 +53,7 @@ import {
   type EnemyIntent, type EnemySnapshot, type EnemyUnit
 } from '../enemies/enemies';
 import { planEnemyBehaviorWithQueries } from '../enemies/behaviorPlanner';
+import {regionalDetectionRange,regionalGroupAlertRanges} from '../enemies/regionalAggro';
 import { resolveEnemyHome } from '../enemies/enemyHome';
 import { encounterSlots } from '../enemies/encounterSlots';
 import { ActIWildernessSession } from '../world/actIWildernessSession';
@@ -4181,7 +4182,7 @@ export class GameSimulation {
   }
 
   /** Deterministic tactical planner: obstacle-aware movement, role-specific actions. */
-  private updateMonsterTactics(unit: EnemyUnit, dt: number): void {
+  private updateMonsterTactics(unit: EnemyUnit, dt: number, alertedRange?:number): void {
     const actor = unit.actor;
     const def = ENEMY_DEFINITIONS[actor.type];
     const profile = getEnemyArchetype(enemyArchetype(actor.type));
@@ -4204,7 +4205,7 @@ export class GameSimulation {
       territory&&!canEngagePopulationTarget(territory,actor,this.player);
     const target = sanctuary||outsideTerritory?null:this.player;
     const aggro=regional
-      ? Math.min(Math.round(def.aggro*1.25),territory?.starter?330:525)
+      ? (alertedRange??regionalDetectionRange(def.aggro,territory?.starter??false))
       : territory?Math.min(def.aggro,territory.leashRadius):def.aggro;
     const sameGroup=(other:EnemyUnit)=>!territory||this.finiteWilderness!.combatIndex.get(other.actor.id)===territory;
     const toPlayer = distance(actor, this.player);
@@ -4344,7 +4345,7 @@ export class GameSimulation {
     }
   }
 
-  private updateEnemyAI(unit: EnemyUnit, dt: number): void {
+  private updateEnemyAI(unit: EnemyUnit, dt: number, alertedRange?:number): void {
     if (!unit.actor.alive || !this.player.alive) { unit.intent = null; return; }
     // The starter camp is a sanctuary even if the player retreats mid-combat.
     if (this.inSettlementSafety()) {
@@ -4423,7 +4424,7 @@ export class GameSimulation {
       return;
     }
     if (this.zone === 'wilderness' && (this.wave >= 2 || this.finiteZone)) {
-      this.updateMonsterTactics(unit, dt);
+      this.updateMonsterTactics(unit, dt, alertedRange);
       return;
     }
     const dist = distance(actor, this.player);
@@ -4866,11 +4867,25 @@ export class GameSimulation {
     this.activateNearbyWorldEvent();
     this.tickCryptTraps(dt);
     if (this.player.alive) {
-      for (const unit of this.activeCombatUnits()) {
+      const active=this.activeCombatUnits();
+      const session=this.finiteZone?this.finiteWilderness:null;
+      const regional=session?.regional;
+      // Resolve all direct detectors before moving any member. A member
+      // alerted by an ally cannot recursively alert another group.
+      const alerts=regional&&!this.inSettlementSafety()
+        ? regionalGroupAlertRanges(active.flatMap(unit=>{
+          const actor=unit.actor,policy=session!.combatIndex.get(actor.id);
+          return policy&&regional.policyFor(actor.id)?[{
+            id:actor.id,groupId:policy.groupId,alive:actor.alive,
+            distance:distance(actor,this.player),
+            range:regionalDetectionRange(ENEMY_DEFINITIONS[actor.type].aggro,policy.starter)
+          }]:[];
+        }),id=>regional.canEngage(id,this.player)):undefined;
+      for (const unit of active) {
         if (unit.actor.id === 'crypt_lord-4' && this.zone === 'crypt' && this.dungeonStage === 1 && !this.optionalVisit) {
           this.updateHollowKing(unit, dt);
         } else if (this.miniBossStates.has(unit.actor.id)) this.updateMiniBoss(unit, dt);
-        else this.updateEnemyAI(unit, dt);
+        else this.updateEnemyAI(unit, dt, alerts?.get(unit.actor.id));
         if (!this.player.alive) break;
       }
     }
