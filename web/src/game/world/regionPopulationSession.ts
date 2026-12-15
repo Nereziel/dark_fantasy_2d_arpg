@@ -4,6 +4,7 @@
 import type {Point} from '../core/types';
 import type {EnemyUnit} from '../enemies/enemies';
 import {RegionalAggroTracker} from '../enemies/regionalAggro';
+import {createRegionalLeashRouter} from './regionalPursuitRoute';
 import type {QuestLedger} from '../quests/questDialogue';
 import {FIRST_QUEST_ID} from '../quests/firstQuest';
 import {questKillCredits} from './questPopulation';
@@ -76,6 +77,7 @@ export class RegionPopulationSession {
   private readonly units:ReadonlyMap<string,EnemyUnit>;
   private activeIds=new Set<string>();
   readonly aggroTracker=new RegionalAggroTracker();
+  private readonly leashRouters=new Map<string,ReturnType<typeof createRegionalLeashRouter>>();
   private readonly rosterKey:string;
 
   private constructor(readonly plan:Planned,level:number,readonly sessionId:string,
@@ -159,8 +161,23 @@ export class RegionPopulationSession {
       ?finite(point)&&dist(point,policy.anchor)<=this.leashRadius(policy)+1e-8
       :contains(point,policy);
   }
+  private routeBetween(from:Readonly<Point>,goal:Readonly<Point>,policy:RegionPopulationPolicy):Point[]{
+    if(!this.withinLeash(from,policy)||!this.withinLeash(goal,policy))return [];
+    if(this.nav.movementSegmentClear(from,goal,this.obstacles,ACTOR_RADIUS))return [{...goal}];
+    if(!this.livePursuit)return [];
+    let router=this.leashRouters.get(policy.groupId);
+    if(!router){
+      router=createRegionalLeashRouter(this.nav.bounds,this.obstacles,policy.anchor,this.leashRadius(policy));
+      this.leashRouters.set(policy.groupId,router);
+    }
+    return router.route(from,goal);
+  }
+  routeTo(id:string,goal:Readonly<Point>):Point[]{
+    const u=this.units.get(id),p=this.policies.get(id);
+    return u&&p&&u.actor.alive&&this.activeIds.has(id)?this.routeBetween(u.actor,goal,p):[];
+  }
   private canReturnToSpawn(point:Readonly<Point>,policy:RegionPopulationPolicy):boolean{
-    return !this.livePursuit||this.nav.movementSegmentClear(point,policy.origin,this.obstacles,ACTOR_RADIUS);
+    return !this.livePursuit||this.routeBetween(point,policy.origin,policy).length>0;
   }
   refresh(input:PopulationActivation):RegionPopulationActivationDelta{
     const delta=this.population.refresh(input),units=this.population.activeUnits();
@@ -172,7 +189,8 @@ export class RegionPopulationSession {
   canEngage(id:string,target:Readonly<Point>):boolean{
     const u=this.units.get(id),p=this.policies.get(id);
     return !!u&&!!p&&u.actor.alive&&this.activeIds.has(id)&&this.withinLeash(u.actor,p)&&this.withinLeash(target,p)&&
-      this.nav.movementSegmentClear(u.actor,target,this.obstacles,ACTOR_RADIUS);
+      (this.nav.movementSegmentClear(u.actor,target,this.obstacles,ACTOR_RADIUS)||
+        (this.livePursuit&&this.aggroTracker.has(id)&&this.routeBetween(u.actor,target,p).length>0));
   }
   /** Exact swept bounded movement only. No slide, warp, heal, reset or
    * collision bypass. Outside goals are rejected rather than silently
@@ -195,7 +213,11 @@ export class RegionPopulationSession {
   }
   returnHome(id:string,maxDistance:number):RegionPopulationStep{
     const p=this.policies.get(id);
-    return p?this.tryStep(id,p.origin,maxDistance):'unknown-member';
+    if(!p)return 'unknown-member';
+    if(!this.livePursuit)return this.tryStep(id,p.origin,maxDistance);
+    const route=this.routeTo(id,p.origin);
+    return route.length?this.tryStep(id,route[0]!,maxDistance):this.tryStep(id,p.origin,maxDistance);
+
   }
   /** Trusted simulation boundary: accept already-resolved damage, not a
    * player request or a damage formula. Only the first live-to-dead
