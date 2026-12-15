@@ -53,7 +53,7 @@ import {
   type EnemyIntent, type EnemySnapshot, type EnemyUnit
 } from '../enemies/enemies';
 import { planEnemyBehaviorWithQueries } from '../enemies/behaviorPlanner';
-import {regionalDetectionRange,regionalGroupAlertRanges} from '../enemies/regionalAggro';
+import {regionalDetectionRange} from '../enemies/regionalAggro';
 import { resolveEnemyHome } from '../enemies/enemyHome';
 import { encounterSlots } from '../enemies/encounterSlots';
 import { ActIWildernessSession } from '../world/actIWildernessSession';
@@ -4082,6 +4082,7 @@ export class GameSimulation {
     this.events.push({ type: 'hit', targetId: this.player.id, damage: applied });
     if (this.player.health === 0) {
       this.player.alive = false;
+      this.finiteWilderness?.regional?.aggroTracker.reset();
       this.respawnAt = chooseRespawnDestination(this.zone, this.player,
         [...this.activatedCheckpointIds], this.wilderness.layout,this.installedCheckpoints());
       this.respawnProtectionSeconds = 0;
@@ -4514,6 +4515,7 @@ export class GameSimulation {
     this.archiveWildernessCombat();
     this.optionalVisit = destination === 'crypt' ? visit : null;
     this.zone = destination;
+    this.finiteWilderness?.regional?.aggroTracker.reset();
     this.dungeonMap=null;this.questRouteCache=null;
     this.shrineBlessings=[];
     this.pendingEnvironmentId=null;
@@ -4872,8 +4874,10 @@ export class GameSimulation {
       const regional=session?.regional;
       // Resolve all direct detectors before moving any member. A member
       // alerted by an ally cannot recursively alert another group.
-      const alerts=regional&&!this.inSettlementSafety()
-        ? regionalGroupAlertRanges(active.flatMap(unit=>{
+      const sanctuary=this.inSettlementSafety();
+      if(sanctuary)regional?.aggroTracker.reset();
+      const alerts=regional&&!sanctuary
+        ? regional.aggroTracker.update(active.flatMap(unit=>{
           const actor=unit.actor,policy=session!.combatIndex.get(actor.id);
           return policy&&regional.policyFor(actor.id)?[{
             id:actor.id,groupId:policy.groupId,alive:actor.alive,
