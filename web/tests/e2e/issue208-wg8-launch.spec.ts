@@ -64,7 +64,7 @@ test('WG8 starts from the character menu and completes and saves the starter hun
   await vesna.getByRole('button', { name: 'Leave' }).click();
   await expect(journal).toContainText('Trail of Black Ash');
   await saveFromMenu(page);
-  await expect(page.getByRole('status')).toContainText('Hero saved');
+  await expect(page.getByRole('status').filter({hasText:'Hero saved'})).toContainText('Hero saved');
 
   await page.reload();
   await continueGame(page);
