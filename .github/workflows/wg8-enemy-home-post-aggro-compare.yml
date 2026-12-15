@@ -1,0 +1,96 @@
+name: WG8 enemy home parity and CPU (branch only)
+on:
+  push:
+    branches: [test/wg8-enemy-home-post-aggro-compare]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: web
+    env:
+      REFERENCE: 794f3ccd8d1b279754f805e1aab51f69a537abd2
+      CANDIDATE: 0fe55fe9dce2b4805185d4c83160cb1167a3709b
+      WG8_ENEMY_HOME_PROFILE: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Require actual focused GREEN
+        run: npx vitest run tests/unit/EnemyHomeIndexBudget.test.ts
+      - name: Compare exact natural campaign with alternating paired trials
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/enemy-home-budget" enemy-home-budget
+          cp tests/unit/Wg8EnemyHomeBudget.profile.test.ts "$RUNNER_TEMP/enemy-home-budget/"
+          git fetch --no-tags --depth=1 origin "$REFERENCE" "$CANDIDATE"
+          test -z "$(git diff "$REFERENCE" "$CANDIDATE" -- package-lock.json)"
+          for trial in reference-1 candidate-1 candidate-2 reference-2; do
+            case "$trial" in reference-*) ref="$REFERENCE";; candidate-*) ref="$CANDIDATE";; esac
+            git checkout --detach "$ref"
+            test "$(git rev-parse HEAD)" = "$ref"
+            cp "$RUNNER_TEMP/enemy-home-budget/Wg8EnemyHomeBudget.profile.test.ts" tests/unit/
+            git diff --exit-code
+            node --input-type=module <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const path='src/game/core/GameSimulation.ts';
+          const source=readFileSync(path,'utf8');
+          const start=source.indexOf('  private updateMonsterTactics(');
+          const end=source.indexOf('  private updateEnemyAI(',start);
+          if(start<0||end<=start)throw Error('Missing tactical coordinator');
+          let s=source.slice(start,end);
+          function replace(from,to){
+            if(s.split(from).length!==2)throw Error('Missing unique home probe: '+from);
+            s=s.replace(from,to);
+          }
+          replace('    const actor = unit.actor;',
+            "    const probe=(globalThis as typeof globalThis & {__wg8EnemyHomeProbe?:(kind:string,run:()=>ReturnType<typeof resolveEnemyHome>)=>ReturnType<typeof resolveEnemyHome>}).__wg8EnemyHomeProbe;\n    const measure=(run:()=>ReturnType<typeof resolveEnemyHome>)=>probe?probe('home',run):run();\n    const actor = unit.actor;");
+          replace('const home = resolveEnemyHome(unit, {','const home = measure(()=>resolveEnemyHome(unit, {');
+          replace('    });\n    if (!home) return;','    }));\n    if (!home) return;');
+          writeFileSync(path,source.slice(0,start)+s+source.slice(end));
+          JS
+            WG8_ENEMY_HOME_RUN="$trial" npx vitest run tests/unit/Wg8EnemyHomeBudget.profile.test.ts --reporter=default 2>&1 | tee "enemy-home-budget/$trial.log"
+            git restore --source=HEAD -- src/game/core/GameSimulation.ts
+            git diff --exit-code
+          done
+      - name: Require exact state and event parity and summarize measured CPU
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          const load=name=>JSON.parse(readFileSync('enemy-home-budget/'+name+'.json','utf8'));
+          const reference=[load('reference-1'),load('reference-2')],candidate=[load('candidate-1'),load('candidate-2')];
+          const baseline=reference[0];
+          for(const run of [...reference,...candidate]){
+            assert.equal(run.seed,baseline.seed);
+            assert.equal(run.frames,baseline.frames);
+            assert.equal(run.totalLookups,baseline.totalLookups);
+            assert.equal(run.trace.length,baseline.trace.length);
+            for(let i=0;i<run.trace.length;i++)assert.deepEqual(run.trace[i],baseline.trace[i],run.name+' diverged at '+i);
+            assert.equal(run.final,baseline.final,run.name+' final full snapshot/character/events');
+          }
+          // Aggro intentionally changed the old campaign trace. Both repeated reference trials
+          // and both candidate trials must match this exact pinned post-aggro baseline.
+          const summarize=r=>({name:r.name,frames:r.frames,advanceMs:r.advanceMs,meanAdvanceMs:r.meanAdvanceMs,totalLookups:r.totalLookups,counts:r.counts,phases:r.phases});
+          const avg=(runs,fn)=>runs.reduce((sum,r)=>sum+fn(r),0)/runs.length;
+          const result={parity:true,referenceSha:process.env.REFERENCE,candidateSha:process.env.CANDIDATE,checkpoints:baseline.trace.length,final:baseline.final,reference:reference.map(summarize),candidate:candidate.map(summarize),
+            meanReferenceMs:avg(reference,r=>r.advanceMs),meanCandidateMs:avg(candidate,r=>r.advanceMs),
+            meanReferenceHomeMs:avg(reference,r=>r.counts.home.ms),meanCandidateHomeMs:avg(candidate,r=>r.counts.home.ms)};
+          writeFileSync('enemy-home-budget/comparison.json',JSON.stringify(result,null,2));
+          console.log('WG8_ENEMY_HOME_COMPARE '+JSON.stringify(result));
+          JS
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: enemy-home-budget
+          path: web/enemy-home-budget/
+          if-no-files-found: warn
+          retention-days: 14
