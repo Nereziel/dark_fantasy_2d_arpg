@@ -186,11 +186,11 @@ export class RegionPopulationSession {
   }
   /** The live game can pursue beyond the certified spawn clearing, while
    * collision clearance and the group's bounded leash still apply. */
-  canEngage(id:string,target:Readonly<Point>):boolean{
+  canEngage(id:string,target:Readonly<Point>,allowDetour=true):boolean{
     const u=this.units.get(id),p=this.policies.get(id);
     return !!u&&!!p&&u.actor.alive&&this.activeIds.has(id)&&this.withinLeash(u.actor,p)&&this.withinLeash(target,p)&&
       (this.nav.movementSegmentClear(u.actor,target,this.obstacles,ACTOR_RADIUS)||
-        (this.livePursuit&&this.aggroTracker.has(id)&&this.routeBetween(u.actor,target,p).length>0));
+        (allowDetour&&this.livePursuit&&this.aggroTracker.has(id)&&this.routeBetween(u.actor,target,p).length>0));
   }
   /** Exact swept bounded movement only. No slide, warp, heal, reset or
    * collision bypass. Outside goals are rejected rather than silently
