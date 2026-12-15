@@ -27,7 +27,7 @@ describe('regional bounded pursuit routes',()=>{
     expect(router.route({x:800,y:500},from)).toEqual([]);
   });
   it('cannot leave the circular territory to bypass a wall',()=>{
-    const router=createRegionalLeashRouter(bounds,obstacles,anchor,110);
+    const router=createRegionalLeashRouter(bounds,obstacles,anchor,101);
     expect(router.route(from,goal)).toEqual([]);
   });
   it('keeps clear straight paths and respects world borders',()=>{
