@@ -1,0 +1,38 @@
+name: WG8 post-aggro simulation profile (branch only)
+on:
+  push:
+    branches: [test/wg8-aggro-post-profile]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: web
+    env:
+      WG8_SIMULATION_PROFILE: '1'
+      REFERENCE: b26a50ee3768520b1e00eefbd16e3608b1083daf
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Require pinned and unmodified gameplay
+        run: |
+          git fetch --no-tags --depth=1 origin "$REFERENCE"
+          git diff --exit-code "$REFERENCE" HEAD -- src package-lock.json
+      - name: Profile actual campaign including regional pursuit
+        run: npx vitest run tests/unit/Wg8SimulationMethodBudget.profile.test.ts --reporter=default
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: simulation-method-budget
+          path: web/simulation-method-budget/
+          if-no-files-found: warn
+          retention-days: 14
