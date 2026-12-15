@@ -4272,6 +4272,8 @@ export class GameSimulation {
     // Resolve only the routes the tactical policy consumes. Reuse an exact
     // route inside this synchronous decision, never across simulation steps.
     let travel:Point[]|undefined,homeTravel:Point[]|undefined;
+    const routeTo=(dest:Point)=>regional?regional.routeTo(actor.id,dest):
+      this.areaNavigation.findPath(actor,dest,ACTOR_RADIUS,this.world.obstacles);
     // Until authored, clearance-validated guard posts exist, settle at the
     // reserved home. In particular a summon's self-origin must not drift.
     const decision = planEnemyBehaviorWithQueries({
@@ -4293,9 +4295,9 @@ export class GameSimulation {
       lineOfSight,
       navigation: {
         targetReachable:()=>target===null||
-          (travel??=this.areaNavigation.findPath(actor, target, ACTOR_RADIUS, this.world.obstacles)).length>0,
+          (travel??=routeTo(target)).length>0,
         originReachable:()=>
-          (homeTravel??=this.areaNavigation.findPath(actor, origin, ACTOR_RADIUS, this.world.obstacles)).length>0,
+          (homeTravel??=routeTo(origin)).length>0,
         repositionReachable: true,
         retreatReachable: true,
         patrolReachable: false
@@ -4334,7 +4336,7 @@ export class GameSimulation {
       if (!this.areaNavigation.canOccupy(dest, ACTOR_RADIUS, this.world.obstacles)) return;
       const route=target&&travel!==undefined&&dest.x===target.x&&dest.y===target.y?travel:
         homeTravel!==undefined&&dest.x===origin.x&&dest.y===origin.y?homeTravel:
-          this.areaNavigation.findPath(actor, dest, ACTOR_RADIUS, this.world.obstacles);
+          routeTo(dest);
       if (!route.length) return;
       const point={x:route[0]!.x,y:route[0]!.y};
       const slowed = getStatusModifiers(this.statusEffects.enemies[actor.id] ?? []).moveSpeed ?? 0;
