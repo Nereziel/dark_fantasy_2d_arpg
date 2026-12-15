@@ -1,6 +1,9 @@
 // MIT — #415: real installed WG8 regional combat boundary.
 import {describe,expect,it} from 'vitest';
 import {buildWg8Wilderness} from '../../src/game/world/wg8Wilderness';
+import {GameBridge} from '../../src/game/bridge/GameBridge';
+import {CAMP_RADIUS} from '../../src/game/world/generator';
+import {villageSanctuaries,inVillageSanctuary} from '../../src/game/world/villageSanctuary';
 import {RegionPopulationSession} from '../../src/game/world/regionPopulationSession';
 import {ACTOR_RADIUS,createZoneNavigation} from '../../src/game/world/navigation';
 
@@ -37,5 +40,34 @@ describe('WG8 regional aggro beyond the original 220-unit leash',()=>{
     refresh();
     expect(session.returnHome(member.id,1000)).toBe('moved');
     expect(distance(unit.actor,member.spawn)).toBeLessThan(0.001);
+  },60000);
+});
+
+describe('WG8 actual simulation detection',()=>{
+  it.each([{type:'skeleton',range:360},{type:'wolf',range:300}] as const)('starts $type chase at $range world units',({type,range})=>{
+    const seed=2246822507,world=buildWg8Wilderness(seed),manifest=world.regionManifest!;
+    const nav=createZoneNavigation(world.terrain,world.layout.obstacles),obstacles=world.layout.obstacles;
+    const safe=villageSanctuaries(world);
+    const candidates=manifest.population.ordinaryGroups.flatMap(group=>group.members.filter(m=>m.type===type).flatMap(member=>
+      Array.from({length:24},(_,i)=>{
+        const angle=i*Math.PI/12;
+        return {member,group,target:{x:member.spawn.x+range*Math.cos(angle),y:member.spawn.y+range*Math.sin(angle)}};
+      })));
+    const sample=candidates.find(({member,group,target})=>
+      distance(group.anchor,target)>250&&distance(group.anchor,target)<600&&
+      distance(world.layout.camp,target)>CAMP_RADIUS&&
+      !inVillageSanctuary('wilderness',target,safe)&&
+      nav.canOccupy(target,ACTOR_RADIUS,obstacles)&&
+      nav.movementSegmentClear(member.spawn,target,obstacles,ACTOR_RADIUS));
+    expect(sample).toBeDefined();
+    if(!sample)throw new Error('No safe clear target for '+type);
+    const game=new GameBridge({region:'wg8',nextSeed:()=>seed,nextSessionId:()=> 'aggro-simulation'});
+    expect(game.createLiveCharacter('WARRIOR','char-'+'a'.repeat(32))).toBe(true);
+    const initial=game.snapshot(),before=initial.enemies.find(u=>u.actor.id===sample.member.id)!.actor;
+    expect(game.restore({...initial,player:{...initial.player,...sample.target}})).toBe(true);
+    for(let i=0;i<30;i++)game.tick(1000/60);
+    const after=game.snapshot().enemies.find(u=>u.actor.id===sample.member.id)!.actor;
+    expect(distance(after,sample.target)).toBeLessThan(distance(before,sample.target)-5);
+    expect(game.restore(game.snapshot())).toBe(true);
   },60000);
 });
