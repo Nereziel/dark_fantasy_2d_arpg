@@ -3,7 +3,7 @@
 // Shapes are genuine native pixel polygons, with separate body and attachment art.
 import type {DirectionalPixelView} from './isometricActorFacing';
 import type {PixelActorLook,PixelAnimation} from './pixelSpriteAtlas';
-import type {EnemyRigRecipe,HumanoidRecipe,QuadrupedRecipe} from './actorRigRecipes';
+import type {CivilianRigParts,EnemyRigRecipe,HumanoidRecipe,QuadrupedRecipe} from './actorRigRecipes';
 import {createRigPixelPainter,point,offset,type RigPoint,type RigPixelPainter} from './rigPixelPainter';
 import {pixelTone} from './nativePixelArt';
 import {paintHeldWeapon,type HeldWeapon} from './heroHandArt';
@@ -375,7 +375,7 @@ function humanoidHead(p:Painter,recipe:HumanoidRecipe,look:Look,view:Directional
     if(!rear){p.rect(DARK,h.x-rx+1,h.y-1,rx*2-2,2);p.rect(look.accent,h.x+fx-1,h.y-.5,2.5,.5);}
     return;
   }
-  const hood=recipe.head==='hood'||recipe.body==='robe';
+  const hood=recipe.head==='hood'||(!recipe.civilian&&recipe.body==='robe');
   if(hood){
     poly(p,look.shadow,h,[[-rx-3,6],[-rx-1,-2],[-rx+1,-6],[0,-8],[rx-1,-6],[rx+1,-2],[rx+3,6],[rx-1,8],[-rx+1,8]]);
     poly(p,look.body,h,[[-rx-2,5],[-rx,-2],[-rx+1,-5],[0,-7],[rx-1,-5],[rx,-2],[rx+2,5],[0,7]]);
@@ -399,7 +399,7 @@ function humanoidHead(p:Painter,recipe:HumanoidRecipe,look:Look,view:Directional
     for(let x=-1.5;x<=1.5;x++)p.rect(shade,face.x+x,face.y+3.6,.5,1.2);
   }else{
     if(!hood){
-      const hair=recipe.head==='rag'?tone(look.shadow,.15):tone(look.highlight,-.42);
+      const hair=recipe.civilian?.hair??(recipe.head==='rag'?tone(look.shadow,.15):tone(look.highlight,-.42));
       poly(p,look.shadow,face,[[-fw-1,-1],[-fw-1,-5],[-fw+1,-7],[1,-7],[fw+1,-5],[fw+1,-2],[fw-1,-3],[1,-4],[-fw+1,-1]]);
       poly(p,hair,face,[[-fw,-2],[-fw,-5],[-fw+1,-6],[1,-6],[fw,-4.5],[fw-1,-3],[0,-4],[-fw+1,-2]]);
       seam(p,tone(hair,.24),offset(face,-fw+1,-5),offset(face,1,-5.5),.45);
@@ -410,8 +410,122 @@ function humanoidHead(p:Painter,recipe:HumanoidRecipe,look:Look,view:Directional
     seam(p,light,offset(face,nx,.1),offset(face,nx,1.8),.45);
     seam(p,shade,offset(face,nx-1,3),offset(face,nx+1.5,3),.4);
     if(recipe.head==='rag')seam(p,tone(look.accent,-.3),offset(face,-2,1),offset(face,-1,3.5),.55);
-    if(recipe.head==='hair')poly(p,tone(look.shadow,.1),face,[[-fw+1,2],[-1,3],[2,2.5],[fw-1,3],[0,5],[-fw+1,3.5]]);
+    if(recipe.head==='hair'&&(!recipe.civilian||recipe.civilian.headwear==='beard'))poly(p,recipe.civilian?.hair??tone(look.shadow,.1),face,[[-fw+1,2],[-1,3],[2,2.5],[fw-1,3],[0,5],[-fw+1,3.5]]);
     if(hood&&recipe.body==='leather')poly(p,look.shadow,face,[[-fw,2],[-1,1.8],[fw,2],[fw-1,4.5],[0,5.5],[-fw+1,4.5]]);
+  }
+}
+
+/** Non-combat parts follow anatomical wrist/torso/head anchors, not world
+ * coordinates. The live civilian uses a single planted three-quarter pose. */
+function civilianHeadwear(p:Painter,parts:CivilianRigParts,look:Look,head:RigPoint,view:DirectionalPixelView){
+  if(parts.headwear==='cap'){
+    poly(p,look.shadow,head,[[-6,-3],[-5.5,-7],[0,-9],[5,-7],[6,-4],[8,-3],[7,-2],[-7,-2]]);
+    poly(p,look.body,head,[[-5,-4],[-4,-6.5],[0,-8],[4.5,-6],[5,-3],[-5,-3]]);
+    seam(p,look.highlight,offset(head,-4,-6),offset(head,1,-7.2),.55);
+    seam(p,look.accent,offset(head,-5,-3.3),offset(head,6,-3.1),.6);
+  }else if(parts.headwear==='headband'){
+    poly(p,look.accent,head,[[-5.5,-4],[-3,-5],[4.5,-4.8],[5.5,-3.6],[2,-3.8],[-5,-3]]);
+    if(!back(view))oval(p,tone(look.accent,.3),offset(head,2.4,-4.2),.75,.65);
+  }else if(parts.headwear==='longhair'){
+    poly(p,parts.hair,head,[[-5.5,-4],[-3.4,-1],[-3.7,5],[-1.9,10],[-5.9,9],[-7,3]]);
+    seam(p,tone(parts.hair,.25),offset(head,-5,0),offset(head,-5.5,7),.55);
+  }
+}
+function civilianCostume(p:Painter,parts:CivilianRigParts,look:Look,shoulder:RigPoint,waist:RigPoint,torsoW:number,waistW:number){
+  const hem=offset(waist,0,13);
+  switch(parts.costume){
+    case 'cloak':
+      poly(p,look.shadow,shoulder,[[-torsoW-2,-1],[-3,-2],[-2,5],[-3,18],[-9,24],[-torsoW-4,17]]);
+      poly(p,look.body,shoulder,[[-torsoW-1,0],[-4,-1],[-4,7],[-5,18],[-8,22],[-torsoW-3,17]]);
+      seam(p,look.highlight,offset(shoulder,-torsoW,1),offset(shoulder,-8,19),.8);
+      oval(p,look.accent,offset(shoulder,-2.5,1.4),1.5,1.2);break;
+    case 'shawl':
+      poly(p,look.shadow,shoulder,[[-torsoW-2,0],[0,-2],[torsoW+2,0],[torsoW,6],[1,9],[-torsoW,5]]);
+      poly(p,look.highlight,shoulder,[[-torsoW-1,0],[0,-1],[torsoW+1,1],[torsoW-1,4],[1,7],[-torsoW+1,4]]);
+      seam(p,look.accent,offset(shoulder,-torsoW,4),offset(shoulder,1,7.5),.65);break;
+    case 'apron':
+      poly(p,LEATHER,shoulder,[[-4,2],[4,2],[waistW+1,12],[waistW+2,23],[-waistW-2,23],[-waistW-1,12]]);
+      poly(p,WOOD,shoulder,[[-3,3],[3,3],[waistW,12],[waistW+1,21],[-waistW-1,21],[-waistW,12]]);
+      seam(p,look.accent,offset(shoulder,-4,2),offset(shoulder,-3,10),.65);
+      seam(p,GOLD,offset(waist,-3,10),offset(waist,3,10),.55);break;
+    case 'vest':
+      poly(p,tone(look.shadow,.15),shoulder,[[-torsoW+1,0],[-2,3],[-2,12],[-waistW,14],[-torsoW+1,7]]);
+      poly(p,tone(look.body,-.16),shoulder,[[torsoW-1,0],[2,3],[2,12],[waistW,14],[torsoW-1,7]]);
+      seam(p,look.accent,offset(shoulder,2,4),offset(waist,2,2),.55);break;
+    case 'dress':
+      poly(p,look.shadow,waist,[[-waistW,-2],[waistW,-2],[waistW+5,14],[0,16],[-waistW-5,14]]);
+      poly(p,look.body,waist,[[-waistW+1,-1],[waistW-1,-1],[waistW+4,13],[0,14.5],[-waistW-4,13]]);
+      seam(p,look.highlight,offset(waist,-2,0),offset(hem,-4,0),.8);
+      seam(p,look.accent,offset(hem,-waistW-3,0),offset(hem,waistW+3,0),.55);break;
+    case 'tunic':
+      poly(p,look.body,waist,[[-waistW,-1],[waistW,-1],[waistW+2,6],[0,8],[-waistW-2,6]]);
+      seam(p,look.accent,offset(waist,-waistW-1,6),offset(waist,waistW+1,6),.5);break;
+  }
+}
+function civilianProp(p:Painter,prop:CivilianRigParts['prop'],look:Look,grip:RigPoint){
+  const paper='#e3cda0',glass='#8dbcb4';
+  switch(prop){
+    case 'scroll':
+      p.limb(LEATHER,offset(grip,-2,5),offset(grip,3,-7),2.1,2.1);
+      p.limb(paper,offset(grip,-2,4.7),offset(grip,3,-7),1.5,1.5);
+      seam(p,GOLD,offset(grip,-1.7,-1),offset(grip,1.5,.4),.65);break;
+    case 'ledger':
+      poly(p,LEATHER,grip,[[-3,-6],[5,-7],[6,3],[-2,5]]);
+      poly(p,paper,grip,[[-2,-5],[4,-6],[5,2],[-1,3.5]]);
+      seam(p,WOOD,offset(grip,0,-3),offset(grip,3,-3.5),.5);
+      seam(p,WOOD,offset(grip,0,-1),offset(grip,3,-1.5),.5);break;
+    case 'bundle':
+      poly(p,LEATHER,grip,[[-4,-3],[4,-4],[7,2],[5,8],[-3,8],[-5,3]]);
+      poly(p,'#aa8b64',grip,[[-3,-2],[4,-3],[6,2],[4,7],[-3,7]]);
+      seam(p,paper,offset(grip,0,-3),offset(grip,1,7),.8);
+      seam(p,paper,offset(grip,-4,2),offset(grip,6,2),.65);break;
+    case 'satchel':
+      p.limb(LEATHER,grip,offset(grip,0,3),1.2,1.2);
+      poly(p,LEATHER,grip,[[-4,2],[5,2],[6,12],[-4,13],[-5,8]]);
+      poly(p,WOOD,grip,[[-3,3],[4,3],[5,11],[-3,12]]);
+      seam(p,GOLD,offset(grip,-3,7),offset(grip,4,7),.65);break;
+    case 'hammer':
+      p.limb(LEATHER,offset(grip,-1,7),offset(grip,3,-8),1.3,1.2);
+      p.limb(WOOD,offset(grip,-.5,6),offset(grip,3,-8),.75,.75);
+      poly(p,DARK,grip,[[-4,-12],[9,-10],[8,-5],[-5,-7]]);
+      poly(p,STEEL,grip,[[-3.5,-11],[8,-9.4],[7,-6],[-4,-7.5]]);
+      seam(p,EDGE,offset(grip,-3,-10.7),offset(grip,4,-9.6),.65);break;
+    case 'staff':
+      p.limb(LEATHER,offset(grip,-1,14),offset(grip,1,-23),1,1.1);
+      p.limb(WOOD,offset(grip,-.7,13),offset(grip,1,-22),.55,.65);
+      oval(p,look.shadow,offset(grip,1,-23),3.1,3.2);
+      oval(p,glass,offset(grip,1,-23),2.2,2.4);
+      oval(p,'#d9f4e4',offset(grip,.5,-23.7),.8,.85);break;
+    case 'medicine':
+      poly(p,LEATHER,grip,[[-4,1],[4,1],[5,11],[-5,11]]);
+      poly(p,look.body,grip,[[-3,2],[3,2],[4,10],[-4,10]]);
+      seam(p,paper,offset(grip,0,4),offset(grip,0,8),.9);
+      seam(p,paper,offset(grip,-2,6),offset(grip,2,6),.9);break;
+    case 'vials':
+      for(const [x,c] of [[-2,glass],[3,'#b88d96']] as const){
+        p.rect(paper,grip.x+x-1,grip.y-6,2,1.5);
+        p.rect(LEATHER,grip.x+x-1.6,grip.y-4.5,3.2,8);
+        p.rect(c,grip.x+x-1,grip.y-3,2,5.5);
+        p.rect(tone(c,.4),grip.x+x-.8,grip.y-2.5,.5,4);
+      }break;
+    case 'keys':
+      oval(p,GOLD,offset(grip,0,3),3.1,3.2);oval(p,look.shadow,offset(grip,0,3),1.8,1.8);
+      seam(p,GOLD,offset(grip,1,5),offset(grip,2,12),.9);
+      seam(p,GOLD,offset(grip,2,11),offset(grip,4,11),.8);
+      seam(p,GOLD,offset(grip,-1,5),offset(grip,-3,10),.75);break;
+    case 'basket':
+      poly(p,LEATHER,grip,[[-6,3],[6,3],[4,11],[-4,11]]);
+      poly(p,WOOD,grip,[[-5,4],[5,4],[3.5,10],[-3.5,10]]);
+      for(let y=5;y<10;y+=1.5)seam(p,GOLD,offset(grip,-4,y),offset(grip,4,y),.45);
+      seam(p,LEATHER,offset(grip,-5,4),offset(grip,-2,-2),.8);
+      seam(p,LEATHER,offset(grip,5,4),offset(grip,2,-2),.8);break;
+    case 'lantern':
+      seam(p,STEEL,grip,offset(grip,0,4),.7);
+      poly(p,LEATHER,grip,[[-3,4],[3,4],[4,6],[4,12],[-4,12],[-4,6]]);
+      p.rect(GOLD,grip.x-2.5,grip.y+6,5,5);
+      p.rect('#e8d1a1',grip.x-.7,grip.y+7,1.4,3);
+      seam(p,DARK,offset(grip,-3,11.5),offset(grip,3,11.5),.8);break;
+    case 'empty':break;
   }
 }
 
@@ -493,6 +607,7 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
       seam(p,MAIL_LIGHT,offset(cuff,-.35,-.25),offset(a.grip,-.35,-.25),.4);
     }
     weapon(p,a.held,a.attachment,ground,pose,look,view,!!recipe.hero);
+    if(recipe.civilian&&a.side===1)civilianProp(p,recipe.civilian.prop,look,a.grip);
     if(a.held!=='SHIELD'){
       oval(p,look.shadow,a.grip,bone?1.45:1.85,1.8);
       const gauntlet=!!recipe.hero&&recipe.armor?.gloves==='gauntlets';
@@ -568,12 +683,14 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
       if(recipe.hero==='NECROMANCER')oval(p,look.accent,offset(shoulder,0,6),1.7,1.35);
       if(recipe.hero==='WARLOCK')poly(p,look.accent,shoulder,[[0,4],[-2.5,7],[0,10],[2.5,7]]);
     }
+    if(recipe.civilian)civilianCostume(p,recipe.civilian,look,shoulder,waist,torsoW,waistW);
     seam(p,look.shadow,offset(waist,-waistW,1.5),offset(waist,waistW,1.5),1.25);
     seam(p,tone(look.accent,-.32),offset(waist,-waistW+.5,1.2),offset(waist,waistW-.5,1.2),.55);
     if(!back(view))oval(p,GOLD,offset(waist,0,1.3),1.1,1.1);
   }
   joint(p,look,shoulder,offset(head,0,4.2),1.65,1.85,recipe.head==='skull'?BONE:look.skin);
   humanoidHead(p,recipe,look,view,head,heavy?5.65:5);
+  if(recipe.civilian)civilianHeadwear(p,recipe.civilian,look,head,view);
   arm(arms[1]!);
   if((recipe.main==='BOW'||rigid)&&!back(view)&&arms[0]===offArm){
     // Fingers cover the string at its real draw point, even when the arm
