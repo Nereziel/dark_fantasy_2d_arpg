@@ -1,7 +1,7 @@
 // MIT — #329 actual Chromium raster diagnostic, not a physical-device acceptance.
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { WARDEN_POSITION } from '../../src/game/world/npcs';
-import { NPC_FRAME_HEIGHT, NPC_FRAME_WIDTH, npcPixels } from '../../src/game/phaser/npcVisuals';
+import { NPC_FRAME_HEIGHT, NPC_FRAME_WIDTH, renderNpcTexture } from '../../src/game/phaser/npcVisuals';
 import { projectIsometric } from '../../src/game/phaser/isometricProjection';
 import { openCharacterCreation, enterWorld } from './character-menu';
 import { campMovementTarget, heroPoint } from './iso-input';
@@ -40,19 +40,38 @@ async function settledCamera(page: Page, canvas: Locator): Promise<CameraFrame> 
 }
 
 function wardenSamples() {
-  const pixels = new Map<number, string>();
-  // Apply the original paint order, so covered pixels are never sampled.
-  for (const rect of npcPixels('warden')) {
-    for (let y = rect.y; y < rect.y + rect.h; y++) {
-      for (let x = rect.x; x < rect.x + rect.w; x++) {
-        pixels.set(y * NPC_FRAME_WIDTH + x, rect.color);
-      }
-    }
+  // Independently rasterize the actual production texture into a test-only
+  // integer Canvas2D sink. Never sample the live scene to define its own
+  // expected appearance. The previous 1x rectangle art is only a legacy preview.
+  const w=NPC_FRAME_WIDTH*2,h=NPC_FRAME_HEIGHT*2;
+  const pixels=Array<string>(w*h).fill('');
+  const context={fillStyle:'',imageSmoothingEnabled:false,fillRect(x:number,y:number,rw:number,rh:number){
+    for(let row=y;row<y+rh;row++)pixels.fill(this.fillStyle,row*w+x,row*w+x+rw);
+  }};
+  const source={width:0,height:0,getContext:()=>context};
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'document');
+  try{
+    Object.defineProperty(globalThis,'document',{configurable:true,value:{createElement:()=>source}});
+    renderNpcTexture('warden',2);
+  }finally{
+    if(previous)Object.defineProperty(globalThis,'document',previous);
+    else Reflect.deleteProperty(globalThis,'document');
   }
-  return [...pixels].map(([index, color]) => ({
-    x: index % NPC_FRAME_WIDTH, y: Math.floor(index / NPC_FRAME_WIDTH),
-    rgb: [1, 3, 5].map(offset => Number.parseInt(color.slice(offset, offset + 2), 16))
-  }));
+  expect([source.width,source.height]).toEqual([w,h]);
+  const samples:{x:number;y:number;rgb:number[]}[]=[];
+  // At fractional CSS scale, nearest sampling may select adjacent native
+  // subpixels. Use solid interior blocks, not anti-alias/contour transitions.
+  for(let y=1;y<NPC_FRAME_HEIGHT-1;y++)for(let x=1;x<NPC_FRAME_WIDTH-1;x++){
+    const color=pixels[(2*y)*w+2*x]!;
+    if(!/^#[0-9a-f]{6}$/i.test(color))continue;
+    let solid=true;
+    for(let dy=-1;dy<=2;dy++)for(let dx=-1;dx<=2;dx++)
+      if(pixels[(2*y+dy)*w+2*x+dx]!==color)solid=false;
+    if(solid)samples.push({x,y,rgb:[1,3,5].map(offset=>Number.parseInt(color.slice(offset,offset+2),16))});
+  }
+  expect(samples.length,'independent native reference must contain enough solid body samples').toBeGreaterThan(100);
+  expect(new Set(samples.map(sample=>sample.rgb.join(','))).size).toBeGreaterThan(5);
+  return samples;
 }
 
 async function sampleWarden(page: Page, canvas: Locator, camera: CameraFrame, stage: string) {
