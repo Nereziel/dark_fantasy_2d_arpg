@@ -4194,7 +4194,8 @@ export class GameSimulation {
         ? this.dungeonBossPositions : this.world.encounterPositions,
       crypt: this.zone === 'crypt',
       events: this.zone === 'wilderness' ? this.worldEventPlans : [],
-      population: this.finiteZone ? this.finiteWilderness!.manifest : undefined
+      population: this.finiteZone ? this.finiteWilderness!.manifest : undefined,
+      populationHomeIndex: this.finiteZone ? this.finiteWilderness!.homeIndex : undefined
     });
     if (!home) return;
     const {origin} = home;

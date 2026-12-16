@@ -1,0 +1,7 @@
+# P4b2a — session-owned population home identity index
+Base 540b9f6d (#413). Refs #399/#119. Fresh measured diagnostic 49521887040: 249,240 home resolutions, 4,276.94/15,702.65 ms exclusive fixed-step CPU (27.2%).
+- Build a direct ID-to-home index once per immutable Act I wilderness roster/session, using original first-match order. Store only static type, spawn point and group member slot. No global or cross-session cache.
+- Keep existing unindexed resolver for callers without an index. A matching ID with wrong type must still return undefined immediately. A missing ID must proceed to original events, wave/crypt positions and dynamic summon fallback. Return a detached point every time.
+- Tests first: demonstrate real redundant roster access using a counted groups getter; verify mismatch, event/legacy/summon fallback, detached output. Then test index creation across the installed roster and a real session, including new session/restore and duplicate precedence.
+- Compare exact pinned natural WG8 campaign state/event checkpoints and final full hash, and paired advance/home lookup CPU on identical commands. Full exact-head quality/WG8 before merge. Physical FPS not claimed.
+- Scope only enemyHome.ts, actIWildernessSession.ts, GameSimulation.ts, EnemyHomeIndexBudget.test.ts, this plan; branch-only diagnostics excluded from main. Do not alter navigation, AI policy, world generation, encounter population, saves, RNG or combat.

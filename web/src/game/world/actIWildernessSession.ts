@@ -9,11 +9,13 @@ import type {PopulationSnapshot} from './populationSnapshot';
 import type {Obstacle} from './navigation';
 import {createPopulationCombatIndex,type PopulationCombatPolicy} from './populationCombat';
 import {RegionPopulationSession} from './regionPopulationSession';
+import {createPopulationHomeIndex,type PopulationHomeIndex} from '../enemies/enemyHome';
 
 export class ActIWildernessSession {
   readonly ordinary:WildernessPopulation;
   readonly hunt:QuestPopulation;
   readonly manifest:PopulationRoster;
+  readonly homeIndex:PopulationHomeIndex;
   readonly population:Pick<WildernessPopulationSession,'allUnits'|'activeUnits'|'refresh'|'snapshot'>;
   readonly regional:RegionPopulationSession|null;
   readonly combatIndex:ReadonlyMap<string,PopulationCombatPolicy>;
@@ -35,6 +37,7 @@ export class ActIWildernessSession {
       }))};
       this.hunt=population.hunt;
       this.manifest=population.manifest;
+      this.homeIndex=createPopulationHomeIndex(this.manifest);
       const session=this.regional;
       this.population={
         allUnits:()=>session.allUnits(),activeUnits:()=>session.activeUnits(),
@@ -54,6 +57,7 @@ export class ActIWildernessSession {
     this.ordinary=planWildernessPopulation(world);
     this.hunt=planQuestPopulation(world,this.ordinary);
     this.manifest={seed:this.ordinary.seed,groups:[...this.ordinary.groups,this.hunt]};
+    this.homeIndex=createPopulationHomeIndex(this.manifest);
     this.population=new WildernessPopulationSession(this.manifest,level,world.terrain);
     this.combatIndex=createPopulationCombatIndex(this.ordinary,this.hunt,world.layout.camp);
   }
