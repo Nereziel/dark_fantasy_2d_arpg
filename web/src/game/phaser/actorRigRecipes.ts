@@ -8,6 +8,13 @@ import type {ClassId} from '../data/classes';
 export type RigVariant=0|1|2;
 export type HumanoidHead='hair'|'hood'|'skull'|'rag'|'helm';
 export type HumanoidBody='leather'|'robe'|'bone'|'rag'|'plate';
+/** Civilian costume parts are cosmetic only and never equipment slots. */
+export interface CivilianRigParts{
+  readonly hair:string;
+  readonly headwear:'none'|'cap'|'headband'|'longhair'|'beard';
+  readonly costume:'cloak'|'shawl'|'apron'|'vest'|'dress'|'tunic';
+  readonly prop:'scroll'|'ledger'|'bundle'|'satchel'|'hammer'|'staff'|'medicine'|'vials'|'keys'|'basket'|'lantern'|'empty';
+}
 export interface HumanoidRecipe{
   readonly family:'humanoid';
   readonly head:HumanoidHead;
@@ -16,6 +23,7 @@ export interface HumanoidRecipe{
   readonly main:HeldWeapon;
   readonly off:HeldWeapon;
   readonly hero?:ClassId;
+  readonly civilian?:CivilianRigParts;
   readonly armor?:HeroArmor;
 }
 export interface QuadrupedRecipe{readonly family:'quadruped';readonly breed:'wolf'|'boar'}
