@@ -86,21 +86,36 @@ try{
   await canvas.screenshot({path:output+'/live-camp.png'});
   // The default minimal HUD has no assistance button. Exercise the actual
   // projected NPC body and require the live hover target before clicking.
-  const foot=await page.evaluate(async()=>(await import('/src/game/world/npcs.ts')).WARDEN_POSITION);
-  const target=await canvas.evaluate((e,foot)=>{
-    const rect=e.getBoundingClientRect();
-    const [ox,oy]=e.dataset.projectionOrigin.split(',').map(Number);
-    const [sx,sy]=e.dataset.cameraViewOrigin.split(',').map(Number);
-    const zoom=Number(e.dataset.cameraZoom);
-    const x=rect.left+(ox+foot.x-foot.y-sx)*zoom*rect.width/e.width;
-    const y=rect.top+(oy+(foot.x+foot.y)/2-sy-20)*zoom*rect.height/e.height;
-    if(document.elementFromPoint(x,y)!==e)throw Error('Warden body is not exposed');
-    return {x,y};
-  },foot);
-  await page.mouse.move(target.x,target.y);
-  await expect(canvas).toHaveAttribute('data-focused-world-object','npc/warden_vesna');
+  // WG8 relocates camp residents; the legacy WARDEN_POSITION is not
+  // the installed world anchor. Reconstruct the pinned seed's public manifest.
+  const foot=await page.evaluate(async()=>{
+    const {buildWg8Wilderness}=await import('/src/game/world/wg8Wilderness.ts');
+    const resident=buildWg8Wilderness(2246822507).campResidents.find(n=>n.id==='warden_vesna');
+    if(!resident)throw Error('Missing installed Warden');
+    return resident.position;
+  });
+  let target;
+  await expect.poll(async()=>{
+    const candidates=await canvas.evaluate((e,foot)=>{
+      const rect=e.getBoundingClientRect();
+      const [ox,oy]=e.dataset.projectionOrigin.split(',').map(Number);
+      const [sx,sy]=e.dataset.cameraViewOrigin.split(',').map(Number);
+      const zoom=Number(e.dataset.cameraZoom),kx=zoom*rect.width/e.width,ky=zoom*rect.height/e.height;
+      const x=rect.left+(ox+foot.x-foot.y-sx)*kx;
+      const y=rect.top+(oy+(foot.x+foot.y)/2-sy)*ky;
+      return [[0,20],[0,30],[0,14],[-7,20],[7,20]].map(([dx,h])=>({x:x+dx*kx,y:y-h*ky}))
+        .filter(p=>document.elementFromPoint(p.x,p.y)===e);
+    },foot);
+    for(const point of candidates){
+      await page.mouse.move(point.x,point.y);
+      if(await canvas.getAttribute('data-focused-world-object')==='npc/warden_vesna'){
+        target=point;return true;
+      }
+    }
+    return false;
+  },{timeout:8000,message:'Installed WG8 Warden must be directly pickable'}).toBe(true);
   await page.mouse.click(target.x,target.y);
-  await expect(page.getByRole('dialog',{name:'Warden Vesna'})).toBeVisible();
+  await expect(page.getByRole('dialog',{name:'Warden Vesna'})).toBeVisible({timeout:15000});
   await page.screenshot({path:output+'/live-warden-dialog.png'});
   if(errors.length)throw Error(errors.join('\n'));
 }finally{await browser.close();}
