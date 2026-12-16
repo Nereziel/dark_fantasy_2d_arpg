@@ -1,0 +1,97 @@
+name: WG8 tactical ally parity and CPU (branch only)
+on:
+  push:
+    branches: [test/wg8-tactics-ally-compare]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: web
+    env:
+      REFERENCE: 847f1fcbeb3de219c1e650c929fc17623ee42b48
+      CANDIDATE: e08e6a5bc524b0138320589f650813a46ffd3621
+      WG8_ALLY_PROFILE: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Require actual focused GREEN
+        run: npx vitest run tests/unit/EnemyTacticsAllyBudget.test.ts
+      - name: Compare exact natural campaign with alternating paired trials
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/ally-budget" ally-budget
+          cp tests/unit/Wg8AllyBudget.profile.test.ts "$RUNNER_TEMP/ally-budget/"
+          git fetch --no-tags --depth=1 origin "$REFERENCE" "$CANDIDATE"
+          test -z "$(git diff "$REFERENCE" "$CANDIDATE" -- package-lock.json)"
+          for trial in reference-1 candidate-1 candidate-2 reference-2; do
+            case "$trial" in reference-*) ref="$REFERENCE";; candidate-*) ref="$CANDIDATE";; esac
+            git checkout --detach "$ref"
+            test "$(git rev-parse HEAD)" = "$ref"
+            cp "$RUNNER_TEMP/ally-budget/Wg8AllyBudget.profile.test.ts" tests/unit/
+            git diff --exit-code
+            node --input-type=module <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const path='src/game/core/GameSimulation.ts';
+          const source=readFileSync(path,'utf8');
+          const start=source.indexOf('  private updateMonsterTactics(');
+          const end=source.indexOf('  private updateEnemyAI(',start);
+          if(start<0||end<=start)throw Error('Missing tactical coordinator');
+          let s=source.slice(start,end);
+          function replace(from,to){
+            if(s.split(from).length!==2)throw Error('Missing unique tactic probe '+from.slice(0,100));
+            s=s.replace(from,to);
+          }
+          replace('    const actor = unit.actor;',
+            '    const meter=(globalThis as typeof globalThis & {__wg8AllyProbe?:<T>(name:string,run:()=>T)=>T}).__wg8AllyProbe;\n    const measure=<T>(name:string,run:()=>T):T=>meter?meter(name,run):run();\n    const actor = unit.actor;');
+          replace('this.areaNavigation.hasLineOfSight(actor, u.actor, this.world.obstacles)',
+            "measure('allySight',()=>this.areaNavigation.hasLineOfSight(actor, u.actor, this.world.obstacles))");
+          replace('this.areaNavigation.findPath(actor, u.actor, ACTOR_RADIUS, this.world.obstacles)',
+            "measure('allyPath',()=>this.areaNavigation.findPath(actor, u.actor, ACTOR_RADIUS, this.world.obstacles))");
+          writeFileSync(path,source.slice(0,start)+s+source.slice(end));
+          JS
+            WG8_ALLY_RUN="$trial" npx vitest run tests/unit/Wg8AllyBudget.profile.test.ts --reporter=default 2>&1 | tee "ally-budget/$trial.log"
+            git restore --source=HEAD -- src/game/core/GameSimulation.ts
+            git diff --exit-code
+          done
+      - name: Require exact state and event parity and summarize measured CPU
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          const load=name=>JSON.parse(readFileSync('ally-budget/'+name+'.json','utf8'));
+          const reference=[load('reference-1'),load('reference-2')],candidate=[load('candidate-1'),load('candidate-2')];
+          const baseline=reference[0];
+          for(const run of [...reference,...candidate]){
+            assert.equal(run.seed,baseline.seed);
+            assert.equal(run.frames,baseline.frames);
+            assert.equal(run.tacticsCalls,baseline.tacticsCalls);
+            assert.equal(run.trace.length,baseline.trace.length);
+            for(let i=0;i<run.trace.length;i++)assert.deepEqual(run.trace[i],baseline.trace[i],run.name+' diverged at '+i);
+            assert.equal(run.final,baseline.final,run.name+' final full snapshot/character/events');
+          }
+          assert.equal(baseline.final,'b830eee3c0f0fc53987bb03e77ed601401f3542bbd559923c1ccd24f7808d9d1','Changed from accepted #414 campaign trace');
+          const summarize=r=>({name:r.name,frames:r.frames,advanceMs:r.advanceMs,meanAdvanceMs:r.meanAdvanceMs,tacticsCalls:r.tacticsCalls,counts:r.counts,phases:r.phases});
+          const avg=(runs,fn)=>runs.reduce((sum,r)=>sum+fn(r),0)/runs.length;
+          const result={parity:true,referenceSha:process.env.REFERENCE,candidateSha:process.env.CANDIDATE,checkpoints:baseline.trace.length,final:baseline.final,reference:reference.map(summarize),candidate:candidate.map(summarize),
+            meanReferenceMs:avg(reference,r=>r.advanceMs),meanCandidateMs:avg(candidate,r=>r.advanceMs),
+            meanReferenceTacticsMs:avg(reference,r=>r.counts.tactics.ms),meanCandidateTacticsMs:avg(candidate,r=>r.counts.tactics.ms),meanReferenceAllyPathMs:avg(reference,r=>r.counts.allyPath?.ms??0),meanCandidateAllyPathMs:avg(candidate,r=>r.counts.allyPath?.ms??0),meanReferenceAllyPathCalls:avg(reference,r=>r.counts.allyPath?.calls??0),meanCandidateAllyPathCalls:avg(candidate,r=>r.counts.allyPath?.calls??0)};
+          writeFileSync('ally-budget/comparison.json',JSON.stringify(result,null,2));
+          console.log('WG8_ALLY_COMPARE '+JSON.stringify(result));
+          JS
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: ally-budget
+          path: web/ally-budget/
+          if-no-files-found: warn
+          retention-days: 14
