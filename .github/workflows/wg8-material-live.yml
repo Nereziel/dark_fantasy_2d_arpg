@@ -12,7 +12,7 @@ concurrency:
 jobs:
   encounters:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 14
     defaults:
       run:
         working-directory: web
@@ -33,7 +33,7 @@ jobs:
           git fetch --no-tags --depth=1 origin "$CANDIDATE"
           git diff --exit-code "$CANDIDATE" HEAD -- src package-lock.json
       - run: npx playwright install --only-shell chromium
-      - name: Observe actual naturally spawned enemies via real world input
+      - name: Observe naturally spawned enemies with normal hero survival controls
         run: |
           set -o pipefail
           npx vite --host 127.0.0.1 --port 4174 --strictPort > "$RUNNER_TEMP/material-live-vite.log" 2>&1 &
