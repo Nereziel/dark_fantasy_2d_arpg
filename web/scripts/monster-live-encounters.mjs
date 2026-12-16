@@ -5,7 +5,7 @@ const output='monster-material-evidence';
 await mkdir(output,{recursive:true});
 const browser=await chromium.launch();
 const seeds=[2246822507,2226111526,2322765007];
-const results=[];
+const results=[],failures=[];
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 try{
   for(const species of ['wolf','corruptedBoar','spider']){
@@ -120,12 +120,23 @@ try{
         while(Date.now()<deadline){
           const seen=await nearestLive();
           if(seen&&seen.distance<=160)return;
-          if(await target.getAttribute('data-enemy-alive')==='false')return;
+          if(await target.count()===0||await target.getAttribute('data-enemy-alive',{timeout:1500})==='false')return;
           if(await defend()){resumeAt=Date.now()+800;}
           else if(Date.now()>=resumeAt){
             const selected=await target.getAttribute('aria-pressed');
             if(selected!=='true'||Date.now()-lastAttack>4500){
-              if(await target.isEnabled()){await target.click({timeout:1500});lastAttack=Date.now();}
+              // The roster is continuously re-sorted during combat. Use the
+              // button's native keyboard activation rather than racing its
+              // screen coordinates. A transient disappearance is retriable.
+              if(await target.isEnabled()){
+                try{
+                  await target.press('Enter',{timeout:1500});
+                  lastAttack=Date.now();
+                }catch(error){
+                  if(error.name!=='TimeoutError')throw error;
+                  await assertAlive();
+                }
+              }
             }else{
               const skills=await game.evaluate(root=>{
                 const ready=s=>{const b=root.querySelector(s);return !!b&&!b.disabled;};
@@ -173,7 +184,7 @@ try{
       for(let pass=0;pass<3&&!found;pass++){
         const player=await hero();
         const samples=[];
-        for(const center of [plan.member.spawn,player]){
+        for(const center of [player,plan.member.spawn]){
           for(const radius of [0,35,70,105,140,175])for(let i=0;i<(radius?12:1);i++){
             const angle=i*Math.PI/6;
             samples.push({x:center.x+radius*Math.cos(angle),y:center.y+radius*Math.sin(angle),h:species==='spider'?8:15});
@@ -181,7 +192,7 @@ try{
         }
         const targets=await project(samples);
         for(const [index,point] of targets.entries()){
-          if(index%6===0)await defend();
+          if(index%4===0)await defend();
           await page.mouse.move(point.x,point.y);
           await page.waitForTimeout(35);
           const focus=await canvas.getAttribute('data-focused-world-object');
@@ -201,7 +212,10 @@ try{
       await writeFile(output+'/live-encounters.json',JSON.stringify(results,null,2));
     }catch(error){
       await page.screenshot({path:output+'/live-'+species+'-failure.png'}).catch(()=>{});
-      throw error;
+      failures.push({species,error:String(error)});
+      console.error('WG8_LIVE_MATERIAL_FAILURE '+JSON.stringify(failures.at(-1)));
+      await writeFile(output+'/live-failures.json',JSON.stringify(failures,null,2));
     }finally{await page.close();}
   }
+  if(failures.length)throw Error('Live material acceptance incomplete: '+failures.map(f=>f.species).join(', '));
 }finally{await browser.close();}
