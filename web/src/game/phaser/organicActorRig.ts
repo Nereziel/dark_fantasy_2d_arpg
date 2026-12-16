@@ -418,7 +418,12 @@ function humanoidHead(p:Painter,recipe:HumanoidRecipe,look:Look,view:Directional
 /** Non-combat parts follow anatomical wrist/torso/head anchors, not world
  * coordinates. The live civilian uses a single planted three-quarter pose. */
 function civilianHeadwear(p:Painter,parts:CivilianRigParts,look:Look,head:RigPoint,view:DirectionalPixelView){
-  if(parts.headwear==='cap'){
+  if(parts.headwear==='cap'&&parts.costume==='tunic'){
+    // Rounded felt work cap, with a folded brim rather than a merchant peak.
+    poly(p,look.shadow,head,[[-6,-3],[-5.5,-6.5],[-2,-8.5],[3,-8],[6,-5],[6,-2],[-6,-2]]);
+    poly(p,look.body,head,[[-5,-4],[-4,-6],[-1,-7.5],[3,-7],[5,-4],[-5,-4]]);
+    seam(p,look.highlight,offset(head,-5,-3.3),offset(head,5,-3.3),1.1);
+  }else if(parts.headwear==='cap'){
     poly(p,look.shadow,head,[[-6,-3],[-5.5,-7],[0,-9],[5,-7],[6,-4],[8,-3],[7,-2],[-7,-2]]);
     poly(p,look.body,head,[[-5,-4],[-4,-6.5],[0,-8],[4.5,-6],[5,-3],[-5,-3]]);
     seam(p,look.highlight,offset(head,-4,-6),offset(head,1,-7.2),.55);
@@ -427,7 +432,7 @@ function civilianHeadwear(p:Painter,parts:CivilianRigParts,look:Look,head:RigPoi
     poly(p,look.accent,head,[[-5.5,-4],[-3,-5],[4.5,-4.8],[5.5,-3.6],[2,-3.8],[-5,-3]]);
     if(!back(view))oval(p,tone(look.accent,.3),offset(head,2.4,-4.2),.75,.65);
   }else if(parts.headwear==='longhair'){
-    poly(p,parts.hair,head,[[-5.5,-4],[-3.4,-1],[-3.7,5],[-1.9,10],[-5.9,9],[-7,3]]);
+    poly(p,parts.hair,head,[[-5.5,-4],[-3.4,-1],[-3.7,5],[-1.9,12],[-4.8,14],[-7.2,10],[-7,3]]);
     seam(p,tone(parts.hair,.25),offset(head,-5,0),offset(head,-5.5,7),.55);
   }
 }
@@ -447,6 +452,8 @@ function civilianCostume(p:Painter,parts:CivilianRigParts,look:Look,shoulder:Rig
       poly(p,LEATHER,shoulder,[[-4,2],[4,2],[waistW+1,12],[waistW+2,23],[-waistW-2,23],[-waistW-1,12]]);
       poly(p,WOOD,shoulder,[[-3,3],[3,3],[waistW,12],[waistW+1,21],[-waistW-1,21],[-waistW,12]]);
       seam(p,look.accent,offset(shoulder,-4,2),offset(shoulder,-3,10),.65);
+      seam(p,tone(WOOD,-.3),offset(waist,-3,7),offset(waist,-2,12),.65);
+      seam(p,tone(WOOD,.25),offset(waist,2,7),offset(waist,3,12),.55);
       seam(p,GOLD,offset(waist,-3,10),offset(waist,3,10),.55);break;
     case 'vest':
       poly(p,tone(look.shadow,.15),shoulder,[[-torsoW+1,0],[-2,3],[-2,12],[-waistW,14],[-torsoW+1,7]]);
@@ -529,17 +536,28 @@ function civilianProp(p:Painter,prop:CivilianRigParts['prop'],look:Look,grip:Rig
   }
 }
 
+/** Everyday stance: a tool hand is supported by the same arm solver,
+ * while an empty hand hangs naturally. Formal Warden art stays untouched. */
+function civilianHandPosture(parts:CivilianRigParts,side:1|-1):HandPosture{
+  if(side===-1||parts.prop==='empty')return [-.4,-.5,-14,0,0];
+  if(parts.prop==='staff')return [1.1,2.4,-10.8,0,0];
+  if(parts.stance==='working')return [-.6,4.7,-8.5,0,0];
+  if(parts.stance==='upright')return [-.8,3.8,-10.5,0,0];
+  return [.15,1,-13.1,0,0];
+}
 function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixelView,pose:ArtPose){
   const q=projection(view,pose),ground=projection(view,{...pose,bob:0}),heavy=recipe.build==='heavy',hunched=recipe.build==='hunched',bone=recipe.body==='bone';
   const [,cos]=VIEWS[view],width=heavy?9.8:recipe.build==='lean'?7:8.2,hip=heavy?5.8:4.7;
   const height=hunched?-4:heavy?1:0,lean=hunched?4:pose.reach*.28;
+  const civilian=recipe.civilian&&recipe.civilian.stance!=='formal'?recipe.civilian:undefined;
   // Aiming turns the shoulder girdle toward the shot, not the head.
   const bowAim=recipe.main==='BOW'&&(pose.animation==='attack'||pose.animation==='cast');
   const twist=bowAim?[.8,1.05,1.05,0][pose.frame]!:0;
   const legs=[-1,1].map(side=>{
     const f=pose.step*side*3.5+(recipe.main==='empty'?0:side*(twist>0?3:1.1));
     const raised=swingLift(pose,side,2.1);
-    const root=v(side*hip,0,16+height*.4-pose.bob);
+    // Slightly straighter knees; preserve the exact planted foot targets.
+    const root=v(side*hip,0,16+height*.4-pose.bob+(civilian?1.5:0));
     const solved=solveTwoBone(root,v(side*(hip+.7),f,1.1+raised),v(side*.15,1,0),8.8,9);
     const toe=v(solved.end.l,solved.end.f+2.2,solved.end.h);
     return {side,hip:projectVector(ground,root),knee:projectVector(ground,solved.joint),
@@ -565,7 +583,7 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
   }
   const armHeight=29+height-pose.bob,upper=heavy?8.2:recipe.build==='lean'?7.3:7.8,lower=heavy?7.8:recipe.build==='lean'?7.1:7.3;
   const rootFor=(side:1|-1)=>v(side*width*Math.cos(twist),lean+side*width*Math.sin(twist),armHeight);
-  const stance=(held:HeldWeapon,side:1|-1)=>recipe.hero?heroPosture(held,pose,side):posture(held,pose,side);
+  const stance=(held:HeldWeapon,side:1|-1)=>civilian?civilianHandPosture(civilian,side):recipe.hero?heroPosture(held,pose,side):posture(held,pose,side);
   const rigid=rigidTwoHanded(recipe);
   const bowX=bowAim&&pose.frame===2?-8:bowPull(pose);
   function solveArm(side:1|-1,held:HeldWeapon,support?:RigVec3){
@@ -592,7 +610,13 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
     const r=bone?1.05:heavy?2.4:2;
     joint(p,look,a.shoulder,a.elbow,r+.3,r,raw);
     joint(p,look,a.elbow,a.grip,r*.85,r*.68,bone?BONE:recipe.body==='robe'?look.body:tone(look.skin,-.12));
-    if(!bone){
+    if(civilian){
+      // A shaped cloth sleeve, not a separately outlined combat pauldron.
+      const sleeve=civilian.costume==='apron'?0.48:.82;
+      const cuff=point(a.elbow.x+(a.grip.x-a.elbow.x)*sleeve,a.elbow.y+(a.grip.y-a.elbow.y)*sleeve);
+      p.limb(look.body,a.elbow,cuff,r*.83,r*.71);
+      seam(p,tone(look.body,-.22),offset(cuff,-.65,-.35),offset(cuff,.7,.25),.48);
+    }else if(!bone){
       oval(p,look.shadow,a.shoulder,r+1.1,r+1);
       oval(p,look.highlight,offset(a.shoulder,-.35,-.65),r+.4,r*.65);
       if(recipe.body==='plate'||recipe.body==='leather')seam(p,tone(look.highlight,-.25),offset(a.grip,-1.5,-2.5),offset(a.grip,1.5,-2.5),.7);
@@ -657,6 +681,11 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
       poly(p,tone(look.highlight,-.12),shoulder,[[-torsoW+1,1],[0,4],[torsoW-1,1],[torsoW-2,7],[0,11],[-torsoW+2,7]]);
       seam(p,tone(look.highlight,.27),offset(shoulder,-torsoW+1,1),offset(shoulder,0,4),.65);
       seam(p,look.accent,offset(shoulder,0,5),offset(waist,0,1),.8);
+    }else if(civilian){
+      // Linen opening, collar and stitched folds instead of the combat strap.
+      seam(p,tone(look.body,-.28),offset(shoulder,-2,-.5),offset(shoulder,0,3.5),.65);
+      seam(p,tone(look.body,-.28),offset(shoulder,2,-.5),offset(shoulder,0,3.5),.65);
+      seam(p,tone(look.highlight,-.16),offset(shoulder,-torsoW*.55,3),offset(waist,-waistW*.5,0),.55);
     }else if(!back(view)){
       // Cross-body strap and a clasp; robe uses a shaped hanging stole.
       if(recipe.body==='robe')poly(p,look.accent,shoulder,[[-2,1],[2,1],[3,12],[0,14],[-3,12]]);
@@ -686,7 +715,7 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
     if(recipe.civilian)civilianCostume(p,recipe.civilian,look,shoulder,waist,torsoW,waistW);
     seam(p,look.shadow,offset(waist,-waistW,1.5),offset(waist,waistW,1.5),1.25);
     seam(p,tone(look.accent,-.32),offset(waist,-waistW+.5,1.2),offset(waist,waistW-.5,1.2),.55);
-    if(!back(view))oval(p,GOLD,offset(waist,0,1.3),1.1,1.1);
+    if(!back(view)&&!civilian)oval(p,GOLD,offset(waist,0,1.3),1.1,1.1);
   }
   joint(p,look,shoulder,offset(head,0,4.2),1.65,1.85,recipe.head==='skull'?BONE:look.skin);
   humanoidHead(p,recipe,look,view,head,heavy?5.65:5);
