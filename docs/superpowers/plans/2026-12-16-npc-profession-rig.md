@@ -1,0 +1,5 @@
+# V6b2 — civilian profession rig
+Refs #399/#119; exact base 884545d3 (#420 performance gate passed). Convert 13 existing human presets to the same organic humanoid anatomy at native 96×112, one planted se idle pose per preset. Keep old 48×56 preview and the waystone painter unchanged.
+- Distinct existing profession palettes, body builds, hair, cap/headband/beard, cloak/shawl/apron/vest/dress/tunic and hand-anchored non-combat props. No fictional gear slots or new NPC identity. Preserve sprite key, logical 48×56 footprint, foot origin .9, stable preset mapping, hit areas, names and interactions.
+- Scope actorRigRecipes.ts, organicActorRig.ts, npcVisuals.ts, ModularNpcRig.test.ts, this plan. No runtime/gameplay/save/AI/picking changes. Original MIT art.
+- Test-first d8fdc564 (RED not independently run). Require native raster bounds/distinct silhouettes, exact legacy and waystone, existing hero/enemy regressions and full CI. Branch-only actual reference/candidate gallery and bake timings; inspect screenshots before accepting art. No real-device FPS claim. No new animation or direction atlas in this slice.
