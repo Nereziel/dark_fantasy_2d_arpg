@@ -84,7 +84,22 @@ try{
   await expect(page.locator('.game-screen')).toHaveAttribute('data-world-seed','2246822507');
   await page.locator('.game-header').hover();
   await canvas.screenshot({path:output+'/live-camp.png'});
-  await page.getByRole('button',{name:'Speak to the warden'}).click();
+  // The default minimal HUD has no assistance button. Exercise the actual
+  // projected NPC body and require the live hover target before clicking.
+  const foot=await page.evaluate(async()=>(await import('/src/game/world/npcs.ts')).WARDEN_POSITION);
+  const target=await canvas.evaluate((e,foot)=>{
+    const rect=e.getBoundingClientRect();
+    const [ox,oy]=e.dataset.projectionOrigin.split(',').map(Number);
+    const [sx,sy]=e.dataset.cameraViewOrigin.split(',').map(Number);
+    const zoom=Number(e.dataset.cameraZoom);
+    const x=rect.left+(ox+foot.x-foot.y-sx)*zoom*rect.width/e.width;
+    const y=rect.top+(oy+(foot.x+foot.y)/2-sy-20)*zoom*rect.height/e.height;
+    if(document.elementFromPoint(x,y)!==e)throw Error('Warden body is not exposed');
+    return {x,y};
+  },foot);
+  await page.mouse.move(target.x,target.y);
+  await expect(canvas).toHaveAttribute('data-focused-world-object','npc/warden_vesna');
+  await page.mouse.click(target.x,target.y);
   await expect(page.getByRole('dialog',{name:'Warden Vesna'})).toBeVisible();
   await page.screenshot({path:output+'/live-warden-dialog.png'});
   if(errors.length)throw Error(errors.join('\n'));
