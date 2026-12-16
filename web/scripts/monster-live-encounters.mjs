@@ -180,12 +180,31 @@ try{
       // Require actual renderer hit-testing on the desired species. Search
       // around the real player and original spawn while units may pursue.
       // No synthetic focus, direct command, or state mutation.
-      let found=null;
-      for(let pass=0;pass<3&&!found;pass++){
+      let found=null,captureAttempts=0;
+      const isSpecies=focus=>focus?.startsWith('enemy/')&&ids.has(focus.slice(6));
+      const readFocus=()=>canvas.evaluate(e=>({focus:e.dataset.focusedWorldObject,label:e.dataset.enemyHover}));
+      // A screenshot is not an instantaneous DOM read: a pursuing foe can
+      // leave the pointer during encoding. Only retain a capture bracketed
+      // by the same species-specific focus AND label. Retry real input,
+      // never freeze or alter the game to manufacture evidence.
+      const capture=async(point)=>{
+        const before=await readFocus();
+        if(!isSpecies(before.focus)||!before.label)return null;
+        captureAttempts++;
+        const box=await canvas.boundingBox();
+        if(!box)return null;
+        // Page clip avoids the extra element stability/scroll wait.
+        const png=await page.screenshot({clip:box,timeout:5000});
+        const after=await readFocus();
+        if(after.focus!==before.focus||after.label!==before.label)return null;
+        await writeFile(output+'/live-'+species+'.png',png);
+        return {...before,point};
+      };
+      for(let pass=0;pass<5&&!found;pass++){
         const player=await hero();
         const samples=[];
         for(const center of [player,plan.member.spawn]){
-          for(const radius of [0,35,70,105,140,175])for(let i=0;i<(radius?12:1);i++){
+          for(const radius of [0,18,35,55,70,105,140,175])for(let i=0;i<(radius?12:1);i++){
             const angle=i*Math.PI/6;
             samples.push({x:center.x+radius*Math.cos(angle),y:center.y+radius*Math.sin(angle),h:species==='spider'?8:15});
           }
@@ -195,19 +214,27 @@ try{
           if(index%4===0)await defend();
           await page.mouse.move(point.x,point.y);
           await page.waitForTimeout(35);
-          const focus=await canvas.getAttribute('data-focused-world-object');
-          if(focus?.startsWith('enemy/')&&ids.has(focus.slice(6))){
-            found={focus,point,label:await canvas.getAttribute('data-enemy-hover')};break;
+          const {focus}=await readFocus();
+          if(!isSpecies(focus))continue;
+          found=await capture(point);
+          if(found)break;
+          // Reacquire close to the last actual hit rather than repeat a
+          // complete scan whenever a moving actor crosses the pointer.
+          for(const [dx,dy] of [[0,0],[4,0],[-4,0],[0,4],[0,-4],[8,0],[-8,0],[0,8],[0,-8]]){
+            await defend();
+            const p={x:point.x+dx,y:point.y+dy};
+            await page.mouse.move(p.x,p.y);
+            await page.waitForTimeout(35);
+            found=await capture(p);
+            if(found)break;
           }
+          if(found)break;
         }
         await assertAlive();
       }
-      if(!found)throw Error('Actual '+species+' body was not hit-tested near '+JSON.stringify({near,hero:await hero()}));
-      await canvas.screenshot({path:output+'/live-'+species+'.png'});
-      const selected=await canvas.getAttribute('data-focused-world-object');
-      if(selected!==found.focus)throw Error('Live focus moved during capture '+species);
+      if(!found)throw Error('No stable real '+species+' capture: '+JSON.stringify({near,hero:await hero(),captureAttempts}));
       if(errors.length)throw Error(errors.join('\n'));
-      results.push({species,seed,steps,defensiveActions,cleared,near,focus:found.focus,label:found.label,hero:await hero()});
+      results.push({species,seed,steps,defensiveActions,cleared,captureAttempts,near,focus:found.focus,label:found.label,hero:await hero()});
       console.log('WG8_LIVE_MATERIAL '+JSON.stringify(results.at(-1)));
       await writeFile(output+'/live-encounters.json',JSON.stringify(results,null,2));
     }catch(error){
