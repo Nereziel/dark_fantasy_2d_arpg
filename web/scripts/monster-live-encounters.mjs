@@ -81,7 +81,7 @@ try{
       const assertAlive=async()=>{if(await page.getByTestId('death-overlay').count())throw Error('Hero died before material evidence '+species+' at '+JSON.stringify(await hero()));};
       // Use exactly the ordinary survival controls used by the campaign
       // acceptance; healing/shield casts can interrupt movement.
-      let defensiveActions=0;
+      let defensiveActions=0,cleared=0;
       const defend=async()=>{
         await assertAlive();
         const vitals=await game.evaluate(root=>{
@@ -105,6 +105,39 @@ try{
         if(!points.length)throw Error('Natural route ground not exposed '+JSON.stringify({species,hero:await hero(),goal}));
         await page.mouse.click(points[0].x,points[0].y,{button:'middle'});
       };
+      // Clear intervening ordinary hostiles rather than kite several groups
+      // into a new encounter. Use only HUD attacks and ordinary skill keys.
+      const nearbyHostile=()=>roster.locator('button[data-enemy-alive="true"]:not(.bossTarget)').evaluateAll(buttons=>
+        buttons.map(b=>({id:b.dataset.enemyId,distance:Number(b.dataset.enemyDistance)}))
+          .filter(x=>Number.isFinite(x.distance)&&x.distance<=165).sort((a,b)=>a.distance-b.distance)[0]??null);
+      const clearApproach=async()=>{
+        const first=await nearbyHostile();
+        if(!first||ids.has(first.id))return;
+        if(++cleared>18)throw Error('Approach combat budget exhausted '+species);
+        const deadline=Date.now()+35000;
+        const target=roster.locator('button[data-enemy-id="'+first.id+'"]');
+        let resumeAt=0,lastAttack=0;
+        while(Date.now()<deadline){
+          const seen=await nearestLive();
+          if(seen&&seen.distance<=160)return;
+          if(await target.getAttribute('data-enemy-alive')==='false')return;
+          if(await defend()){resumeAt=Date.now()+800;}
+          else if(Date.now()>=resumeAt){
+            const selected=await target.getAttribute('aria-pressed');
+            if(selected!=='true'||Date.now()-lastAttack>4500){
+              if(await target.isEnabled()){await target.click({timeout:1500});lastAttack=Date.now();}
+            }else{
+              const skills=await game.evaluate(root=>{
+                const ready=s=>{const b=root.querySelector(s);return !!b&&!b.disabled;};
+                return {smite:ready('[data-paladin-ability="smite"]'),strike:ready('[data-paladin-ability="holyStrike"]')};
+              });
+              if(skills.smite||skills.strike){await page.keyboard.press(skills.smite?'6':'2');resumeAt=Date.now()+800;}
+            }
+          }
+          await page.waitForTimeout(140);
+        }
+        throw Error('Approach hostile not cleared '+first.id+' for '+species);
+      };
       let steps=0;
       // Travel on exposed canvas ground in bounded segments of the real
       // generated route, using the same middle-click movement as WG8 campaign.
@@ -112,15 +145,19 @@ try{
         while(distance(await hero(),end)>18){
           if(++steps>100)throw Error('Natural approach budget exceeded '+species);
           await defend();
+          await clearApproach();
           const seen=await nearestLive();
           if(seen&&seen.distance<=160)break;
           const from=await hero(),d=distance(from,end);
-          const scale=Math.min(1,130/d);
+          const scale=Math.min(1,90/d);
           const goal={x:from.x+(end.x-from.x)*scale,y:from.y+(end.y-from.y)*scale};
           await move(goal);
           await expect.poll(async()=>{
             const near=await nearestLive();
             if(near&&near.distance<=160||distance(await hero(),goal)<18)return true;
+            const blocker=await nearbyHostile();
+            // Return to the outer loop to fight instead of accumulating aggro.
+            if(blocker&&!ids.has(blocker.id))return true;
             if(await defend()){await page.waitForTimeout(300);await move(goal);}
             return false;
           },{timeout:10000,intervals:[120,180,250],message:'Reach next visible ground point '+species}).toBe(true);
@@ -159,7 +196,7 @@ try{
       const selected=await canvas.getAttribute('data-focused-world-object');
       if(selected!==found.focus)throw Error('Live focus moved during capture '+species);
       if(errors.length)throw Error(errors.join('\n'));
-      results.push({species,seed,steps,defensiveActions,near,focus:found.focus,label:found.label,hero:await hero()});
+      results.push({species,seed,steps,defensiveActions,cleared,near,focus:found.focus,label:found.label,hero:await hero()});
       console.log('WG8_LIVE_MATERIAL '+JSON.stringify(results.at(-1)));
       await writeFile(output+'/live-encounters.json',JSON.stringify(results,null,2));
     }catch(error){
