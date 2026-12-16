@@ -1,0 +1,63 @@
+name: WG8 humanoid material candidate gallery (branch only)
+on:
+  workflow_dispatch:
+  push:
+    branches: [test/wg8-humanoid-material-candidate]
+    paths: ['.github/workflows/wg8-humanoid-material-candidate.yml']
+permissions:
+  contents: read
+concurrency:
+  group: wg8-humanoid-material-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  gallery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    env:
+      VITE_ACT_I_WG8: '1'
+      VITE_BASE_PATH: '/'
+      REFERENCE: 5e957cad4f50d270b95b5f41c18c5112090f9fd3
+      CANDIDATE: 718c6bfae97854b19c18b71a164afc29ac239870
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Require exact candidate source and shared reference dependencies
+        run: |
+          git fetch --no-tags --depth=1 origin "$REFERENCE" "$CANDIDATE"
+          git diff --exit-code "$CANDIDATE" HEAD -- src package-lock.json
+          git diff --exit-code "$REFERENCE" "$CANDIDATE" -- src/game/phaser/actorRigRecipes.ts src/game/phaser/rigKinematics.ts src/game/phaser/rigPixelPainter.ts src/game/phaser/pixelSpriteAtlas.ts src/game/phaser/npcVisuals.ts package-lock.json
+      - run: npx playwright install --only-shell chromium
+      - name: Compare actual native material frames, geometry and bake cost
+        run: |
+          set -o pipefail
+          git show "$REFERENCE":web/src/game/phaser/organicActorRig.ts > src/game/phaser/materialReferenceRig.ts
+          git show "$REFERENCE":web/src/game/phaser/pixelSpriteAtlas.ts | sed "s|'./organicActorRig'|'./materialReferenceRig'|" > src/game/phaser/materialReferenceAtlas.ts
+          git show "$REFERENCE":web/src/game/phaser/npcVisuals.ts | sed "s|'./organicActorRig'|'./materialReferenceRig'|" > src/game/phaser/materialReferenceNpc.ts
+          npx vitest run tests/unit/HumanoidSurfaceMaterials.test.ts tests/unit/HumanoidMaterialGeometry.profile.test.ts tests/unit/MonsterSurfaceMaterials.test.ts tests/unit/ModularActorRig.test.ts tests/unit/NativePixelArt.test.ts
+          npx vite --host 127.0.0.1 --port 4174 --strictPort > "$RUNNER_TEMP/material-vite.log" 2>&1 &
+          server=$!
+          trap 'cp "$RUNNER_TEMP/material-vite.log" material-vite.log; kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4174/monster-material-gallery.html >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:4174/monster-material-gallery.html >/dev/null
+          node scripts/monster-humanoid-material-gallery.mjs 2>&1 | tee material-gallery.log
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: wg8-humanoid-material-candidate
+          path: |
+            web/humanoid-material-evidence/
+            web/material-gallery.log
+            web/material-vite.log
+          if-no-files-found: warn
+          retention-days: 14
