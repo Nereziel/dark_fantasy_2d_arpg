@@ -735,6 +735,43 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
   }
 }
 
+/** Surface marks are deliberately inset into existing opaque shapes.
+ * No new exterior geometry, joints, animation frames or runtime sprites. */
+function quadrupedCoat(p:Painter,look:Look,rump:RigPoint,chest:RigPoint,boar:boolean){
+  const dx=chest.x-rump.x,dy=chest.y-rump.y,length=Math.max(.1,Math.hypot(dx,dy));
+  const ux=dx/length,uy=dy/length;
+  const ink=tone(look.highlight,boar?.31:.23),shade=tone(look.body,boar?-.30:-.25);
+  // Orient tufts along the projected body axis. All vertices are within
+  // 4 logical pixels of its centreline, inside even the narrow wolf coat.
+  const mark=(color:string,t:number,across:number,vertices:readonly (readonly [number,number])[])=>{
+    const center=point(rump.x+dx*t-uy*across,rump.y+dy*t+ux*across);
+    p.poly(color,vertices.map(([x,y])=>point(center.x+ux*x-uy*y,center.y+uy*x+ux*y)));
+  };
+  if(boar){
+    for(const t of [.18,.43,.68]){
+      mark(shade,t,1.35,[[-1.4,-1.8],[.8,-1.4],[1.8,.7],[.25,.25],[-.8,1.4]]);
+      mark(ink,t,-1.35,[[-1.6,-.65],[.7,-1.15],[1.8,.05],[.3,.55],[-.75,.15]]);
+    }
+  }else{
+    for(const t of [.2,.48,.76]){
+      mark(shade,t,1.2,[[-2,-1.1],[.4,-1.4],[2.2,-.1],[.5,.4],[1.4,1.2],[-1.4,.8]]);
+      mark(ink,t,-1.3,[[-2,-.55],[.35,-1.15],[1.9,-.15],[.4,.1],[1,.65],[-1.2,.35]]);
+    }
+  }
+}
+function quadrupedFaceMaterial(p:Painter,look:Look,head:RigPoint,boar:boolean,rear:boolean){
+  const ink=tone(look.highlight,boar?.31:.23);
+  // Tapered cheek fur versus short coarse bristles. Stay well inside
+  // the head radius, below the ear roots and away from the eye sockets.
+  if(boar){
+    poly(p,ink,head,[[-2.8,-2],[-1.4,-2.8],[-1.8,-.4],[-2.7,.3]]);
+    poly(p,tone(look.body,-.30),head,[[.2,-2.7],[1.25,-2.5],[1.8,-.3],[.85,-.8]]);
+  }else{
+    poly(p,ink,head,[[-3,-1.8],[-1.4,-2.7],[-.6,-2.15],[-1.7,-1.05],[-1.1,-.4],[-2.7,.65]]);
+    poly(p,tone(look.body,-.25),head,[[.9,-2.6],[2.4,-1.5],[2.9,.2],[1.7,-.6]]);
+  }
+  if(rear)poly(p,ink,head,[[-1.3,.5],[-.15,-.15],[1.45,.65],[.2,1.65],[-.1,1.05]]);
+}
 function quadruped(p:Painter,recipe:QuadrupedRecipe,look:Look,view:DirectionalPixelView,pose:ArtPose){
   const boar=recipe.breed==='boar',q=projection(view,pose),ground=projection(view,{...pose,bob:0}),reach=pose.reach*.45;
   const chest=q(0,7+reach,boar?15:16),rump=q(0,-8,boar?13:14);
@@ -759,12 +796,14 @@ function quadruped(p:Painter,recipe:QuadrupedRecipe,look:Look,view:DirectionalPi
     joint(p,look,l.knee,l.ankle,1.5,1.05,tone(look.body,-.12));
     p.limb(look.shadow,l.ankle,l.paw,1.6,1.95);
     p.limb(boar?tone(look.shadow,.25):tone(look.body,-.24),offset(l.ankle,-.25,0),offset(l.paw,-.25,-.4),.95,1.35);
+    if(boar)poly(p,tone(look.shadow,.47),l.paw,[[-.95,-.75],[.7,-.75],[.55,.05],[-.65,.3]]);
   };
   for(const l of legs.slice(0,2))leg(l);
   p.limb(look.shadow,rump,chest,boar?7.3:6.25,boar?8.7:7.6);
   p.limb(look.body,rump,chest,boar?6.6:5.6,boar?8:6.9);
   p.limb(tone(look.body,-.2),offset(rump,.5,2.7),offset(chest,.5,3),boar?3.7:3,boar?4.8:4);
   p.limb(look.highlight,offset(rump,-.45,-2.4),offset(chest,-.55,-3),boar?3.3:2.8,boar?3.7:3.25);
+  quadrupedCoat(p,look,rump,chest,boar);
   // Jagged fur/bristle ridge with an organic stepped silhouette.
   for(let i=0;i<5;i++){
     const f=-8+i*3.5,a=q(0,f,boar?22:21.4);
@@ -774,6 +813,7 @@ function quadruped(p:Painter,recipe:QuadrupedRecipe,look:Look,view:DirectionalPi
   if(rear){ // head lies beyond the shoulder in the back view
     oval(p,look.shadow,head,boar?5.6:5.2,5.6);
     oval(p,look.body,offset(head,-.4,-.4),boar?4.8:4.5,4.8);
+    quadrupedFaceMaterial(p,look,head,boar,true);
   }
   for(const l of legs.slice(2))leg(l);
   if(!rear){
@@ -782,6 +822,8 @@ function quadruped(p:Painter,recipe:QuadrupedRecipe,look:Look,view:DirectionalPi
     p.limb(look.body,head,snout,boar?4.55:3.95,boar?3:2.2);
     p.limb(look.skin,offset(head,.4,1.6),offset(snout,.3,1.4),boar?2.6:1.8,boar?2.9:1.75);
     oval(p,look.shadow,offset(snout,.45,.2),boar?2.4:1.7,boar?1.7:1.35);
+    quadrupedFaceMaterial(p,look,head,boar,false);
+    if(boar)poly(p,tone(look.skin,.26),snout,[[-1.4,-.75],[1.25,-.9],[1.35,-.3],[-1.2,-.2]]);
     if(view==='s')for(const x of [-2.7,2.7]){oval(p,look.shadow,offset(head,x,-1.2),1.2,1.1);oval(p,look.accent,offset(head,x,-1.25),.65,.55);}
     else{oval(p,look.shadow,offset(head,1,-1.55),1.25,1.05);oval(p,look.accent,offset(head,1.3,-1.55),.65,.5);}
     seam(p,look.shadow,offset(snout,-1.5,1.8),offset(snout,1.6,1.7),.45);
@@ -817,10 +859,18 @@ function arachnid(p:Painter,look:Look,view:DirectionalPixelView,pose:ArtPose){
     p.limb(look.shadow,l.b,l.c,1.3,1);p.limb(look.highlight,offset(l.b,-.2,-.25),l.c,.65,.55);
     p.limb(look.shadow,l.c,l.d,1.05,.65);p.limb(look.body,l.c,l.d,.65,.4);
     oval(p,look.highlight,l.b,1.05,.85);oval(p,look.body,l.c,.85,.8);
+    poly(p,tone(look.highlight,.38),l.b,[[-.65,-.25],[.5,-.35],[.35,.2],[-.4,.25]]);
   };
   for(const l of legs.slice(0,4))leg(l);
   oval(p,look.shadow,abdomen,8.8,8.2);oval(p,look.body,offset(abdomen,-.1,-.4),8,7.4);
   oval(p,look.highlight,offset(abdomen,-1.7,-2.5),5.6,3.6);
+  // Inset segmented shell plates: curved dark seams and short specular
+  // edges rather than flat rectangular bands or a new opaque silhouette.
+  for(const y of [-3.6,.1,3.8]){
+    const at=offset(abdomen,0,y);
+    poly(p,tone(look.body,-.32),at,[[-5,-.9],[-2.8,.25],[0,.65],[2.8,.25],[5,-.9],[2.9,1.1],[0,1.5],[-2.9,1.1]]);
+    poly(p,tone(look.highlight,.38),at,[[-4.5,-1.4],[-2.5,-.7],[.1,-.4],[1.7,-.65],[.2,.2],[-2.7,-.1],[-4.4,-.85]]);
+  }
   // Chitin plates and a restrained venom marking across the abdomen.
   for(let i=-1;i<=1;i++){
     const at=offset(abdomen,i*3,-1.4);
@@ -828,6 +878,8 @@ function arachnid(p:Painter,look:Look,view:DirectionalPixelView,pose:ArtPose){
   }
   oval(p,look.shadow,head,5.9,5.2);oval(p,look.body,offset(head,-.3,-.4),5.2,4.5);
   oval(p,look.highlight,offset(head,-.6,-1.6),3.2,2.3);
+  poly(p,tone(look.highlight,.38),head,[[-3,-1.5],[-1.7,-2.75],[.35,-2.8],[1.8,-1.8],[.1,-2.05],[-1.3,-1.7],[-2.3,-.6]]);
+  poly(p,tone(look.body,-.32),head,[[1.8,-2.1],[3.3,-.8],[3.6,.9],[2.65,.4],[2.5,-.75]]);
   for(const l of legs.slice(4))leg(l);
   if(!back(view)){
     const eyes=view==='s'?[-3.4,-1.3,1.3,3.4]:[-1,1.2,3];
