@@ -427,11 +427,21 @@ function humanoidHead(p:Painter,recipe:HumanoidRecipe,look:Look,view:Directional
     poly(p,look.shadow,h,[[-rx-3,6],[-rx-1,-2],[-rx+1,-6],[0,-8],[rx-1,-6],[rx+1,-2],[rx+3,6],[rx-1,8],[-rx+1,8]]);
     poly(p,look.body,h,[[-rx-2,5],[-rx,-2],[-rx+1,-5],[0,-7],[rx-1,-5],[rx,-2],[rx+2,5],[0,7]]);
     poly(p,look.highlight,h,[[-rx-1,3],[-rx+1,-4],[0,-6],[rx-2,-4],[-1,-5],[-rx+2,0]]);
+    if(enemyMaterial(recipe)){
+      // Inset folds at the crown remain readable above a foreground staff,
+      // bow or dagger. Face and eye geometry retain their original layering.
+      poly(p,tone(look.highlight,.29),h,[[-2.8,-4.2],[-1,-5.7],[.75,-5.9],[2.5,-4.75],[.2,-4.9],[-1.85,-3.9]]);
+      poly(p,tone(look.body,-.34),h,[[2.6,-4],[3.3,-2.5],[3.1,-.8],[2.2,-2.05]]);
+    }
   }
   if(rear){
     if(!hood){oval(p,look.shadow,h,rx+1,6.6);oval(p,tone(look.highlight,-.2),offset(h,-.4,-.5),rx,5.8);}
     if(view==='ne')oval(p,shade,offset(h,rx-1,1),1.2,2);
     if(enemyMaterial(recipe)&&recipe.head==='skull')skullMaterial(p,look,h,true);
+    else if(enemyMaterial(recipe)&&!hood){
+      poly(p,tone(look.highlight,.29),h,[[-2.6,-3.2],[-1.6,-4.25],[.5,-4.35],[1.7,-3.5],[.1,-3.45],[-1.8,-2.7]]);
+      poly(p,tone(look.body,-.34),h,[[1.5,-1.8],[2.65,-1.1],[2.3,.8],[1.45,.1]]);
+    }
     return;
   }
   const face=offset(h,fx,hood?1:0),fw=hood?rx*.72:rx*.88;
@@ -452,6 +462,11 @@ function humanoidHead(p:Painter,recipe:HumanoidRecipe,look:Look,view:Directional
       poly(p,look.shadow,face,[[-fw-1,-1],[-fw-1,-5],[-fw+1,-7],[1,-7],[fw+1,-5],[fw+1,-2],[fw-1,-3],[1,-4],[-fw+1,-1]]);
       poly(p,hair,face,[[-fw,-2],[-fw,-5],[-fw+1,-6],[1,-6],[fw,-4.5],[fw-1,-3],[0,-4],[-fw+1,-2]]);
       seam(p,tone(hair,.24),offset(face,-fw+1,-5),offset(face,1,-5.5),.45);
+      if(enemyMaterial(recipe)){
+        // Short lit strands or ragged hairline inside the original crown.
+        poly(p,tone(look.highlight,.29),face,[[-2.7,-4.8],[-1.35,-5.65],[.65,-5.65],[1.65,-5.1],[.05,-4.95],[-1.7,-4.25]]);
+        poly(p,tone(hair,-.25),face,[[1.55,-5.3],[2.8,-4.7],[2.4,-3.85],[1.6,-4.45]]);
+      }
     }
     const eyes=front?[-2.1,2.1]:profile?[1.7]:[-.7,2.4];
     for(const x of eyes){p.rect(shade,face.x+x-1,face.y-1.6,2,.5);p.rect(DARK,face.x+x-.65,face.y-.75,1.5,1);}
@@ -668,6 +683,7 @@ function humanoid(p:Painter,recipe:HumanoidRecipe,look:Look,view:DirectionalPixe
     }else if(!bone){
       oval(p,look.shadow,a.shoulder,r+1.1,r+1);
       oval(p,look.highlight,offset(a.shoulder,-.35,-.65),r+.4,r*.65);
+      if(enemyMaterial(recipe))poly(p,tone(look.highlight,.29),a.shoulder,[[-1.45,-.95],[-.65,-1.45],[.8,-1.25],[1.1,-.6],[-.35,-.65],[-1.2,-.25]]);
       if(recipe.body==='plate'||recipe.body==='leather')seam(p,tone(look.highlight,-.25),offset(a.grip,-1.5,-2.5),offset(a.grip,1.5,-2.5),.7);
     }
     if(recipe.hero&&recipe.armor?.chest==='hauberk'){
