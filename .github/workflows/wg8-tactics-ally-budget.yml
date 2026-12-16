@@ -1,0 +1,65 @@
+name: WG8 tactical ally budget (branch only)
+on:
+  push:
+    branches: [test/wg8-tactics-ally-budget]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: web
+    env:
+      WG8_SIMULATION_PROFILE: '1'
+      REFERENCE: 2cf967174a911c44402df4a7f853a2884be962f4
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '26'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Require pinned and unmodified gameplay
+        run: |
+          git fetch --no-tags --depth=1 origin "$REFERENCE"
+          git diff --exit-code "$REFERENCE" HEAD -- src package-lock.json
+      - name: Instrument exact tactical query sites on diagnostic copy
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const path='src/game/core/GameSimulation.ts';
+          const source=readFileSync(path,'utf8');
+          const start=source.indexOf('  private updateMonsterTactics(');
+          const end=source.indexOf('  private updateEnemyAI(',start);
+          if(start<0||end<=start)throw Error('Missing tactical coordinator');
+          let s=source.slice(start,end);
+          function replace(from,to){
+            if(s.split(from).length!==2)throw Error('Missing unique tactic probe '+from.slice(0,100));
+            s=s.replace(from,to);
+          }
+          replace('    const actor = unit.actor;',
+            '    const meter=(globalThis as typeof globalThis & {__wg8TacticsProbe?:<T>(name:string,run:()=>T)=>T}).__wg8TacticsProbe;\n    const measure=<T>(name:string,run:()=>T):T=>meter?meter(name,run):run();\n    const actor = unit.actor;');
+          replace('const home = resolveEnemyHome(unit, {',"const home = measure('home',()=>resolveEnemyHome(unit, {");
+          replace('    });\n    if (!home) return;','    }));\n    if (!home) return;');
+          replace('const lineOfSight = this.areaNavigation.hasLineOfSight(actor, this.player, this.world.obstacles);',
+            "const lineOfSight = measure('playerSight',()=>this.areaNavigation.hasLineOfSight(actor, this.player, this.world.obstacles));");
+          replace('const allies = (target?this.units:[]).filter',"const allies = measure('allyList.'+role,()=>(target?this.units:[]).filter");
+          replace('lineOfSight: this.areaNavigation.hasLineOfSight(actor, u.actor, this.world.obstacles),',
+            "lineOfSight: measure('allySight.'+role,()=>this.areaNavigation.hasLineOfSight(actor, u.actor, this.world.obstacles)),");
+          replace('reachable: this.areaNavigation.findPath(actor, u.actor, ACTOR_RADIUS, this.world.obstacles).length > 0\n    }));',
+            "reachable: measure('allyPath.'+role,()=>this.areaNavigation.findPath(actor, u.actor, ACTOR_RADIUS, this.world.obstacles)).length > 0\n    })));");
+          writeFileSync(path,source.slice(0,start)+s+source.slice(end));
+          JS
+      - name: Profile actual campaign and role-specific ally queries
+        run: npx vitest run tests/unit/Wg8SimulationMethodBudget.profile.test.ts --reporter=default
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: simulation-method-budget
+          path: web/simulation-method-budget/
+          if-no-files-found: warn
+          retention-days: 14
