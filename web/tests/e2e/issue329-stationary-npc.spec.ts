@@ -61,12 +61,15 @@ function wardenSamples() {
   const samples:{x:number;y:number;rgb:number[]}[]=[];
   // At fractional CSS scale, nearest sampling may select adjacent native
   // subpixels. Use solid interior blocks, not anti-alias/contour transitions.
-  for(let y=1;y<NPC_FRAME_HEIGHT-1;y++)for(let x=1;x<NPC_FRAME_WIDTH-1;x++){
+  // Exclude the ground shadow: require the actual costume/face/prop colors.
+  for(let y=1;y<NPC_FRAME_HEIGHT-8;y++)for(let x=1;x<NPC_FRAME_WIDTH-1;x++){
     const color=pixels[(2*y)*w+2*x]!;
     if(!/^#[0-9a-f]{6}$/i.test(color))continue;
-    let solid=true;
-    for(let dy=-1;dy<=2;dy++)for(let dx=-1;dx<=2;dx++)
-      if(pixels[(2*y+dy)*w+2*x+dx]!==color)solid=false;
+    const solid=[-1,0].some(start=>{
+      for(let dy=start;dy<start+3;dy++)for(let dx=start;dx<start+3;dx++)
+        if(pixels[(2*y+dy)*w+2*x+dx]!==color)return false;
+      return true;
+    });
     if(solid)samples.push({x,y,rgb:[1,3,5].map(offset=>Number.parseInt(color.slice(offset,offset+2),16))});
   }
   expect(samples.length,'independent native reference must contain enough solid body samples').toBeGreaterThan(100);
