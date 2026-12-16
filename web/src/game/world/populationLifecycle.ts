@@ -62,6 +62,8 @@ export class WildernessPopulationSession {
   private readonly groups:RuntimeGroup[];
   private readonly navigation:ReturnType<typeof createZoneNavigation>;
   private active=new Set<string>();
+  private readonly rosterUnits:EnemyUnit[];
+  private residentUnits:EnemyUnit[]=[];
   constructor(manifest:PopulationRoster,level:number,
     bounds:ZoneBounds={width:WORLD_WIDTH,height:WORLD_HEIGHT}){
     if(!Number.isSafeInteger(manifest.seed)||manifest.seed<0||manifest.seed>0xffffffff
@@ -82,10 +84,11 @@ export class WildernessPopulationSession {
     this.navigation=createZoneNavigation(bounds);
     this.seed=manifest.seed;
     this.groups=manifest.groups.map(group=>createGroup(group,level));
+    this.rosterUnits=this.groups.flatMap(group=>group.units);
   }
   /** New array containing the original authoritative units, including inactive and dead.
    * Structural mutations of this array do not alter roster membership. */
-  allUnits():EnemyUnit[]{return this.groups.flatMap(group=>group.units);}
+  allUnits():EnemyUnit[]{return this.rosterUnits.slice();}
   /** Detached inspection snapshot; never a second mutable roster. */
   snapshot():EnemyUnit[]{
     return structuredClone(this.allUnits());
@@ -106,13 +109,13 @@ export class WildernessPopulationSession {
       if(next.elite===undefined)delete unit.elite;
       else unit.elite=next.elite;
     }
-    this.active.clear();
+    this.active.clear();this.residentUnits=[];
     return true;
   }
   /** Live references for the authoritative simulation, including dead actors
    * in active groups so render/corpse rules may use the original identity. */
   activeUnits():EnemyUnit[]{
-    return this.groups.filter(group=>this.active.has(group.id)).flatMap(group=>group.units);
+    return this.residentUnits.slice();
   }
   refresh(input:PopulationActivation):PopulationDelta{
     const b=input.visible;
@@ -123,6 +126,7 @@ export class WildernessPopulationSession {
       throw new RangeError('Invalid population activation context');
     const pins=new Set(input.pinnedMemberIds??[]);
     const next=new Set<string>();
+    const residents:EnemyUnit[]=[];
     const activated:string[]=[],deactivated:string[]=[];
     for(const group of this.groups){
       const wasActive=this.active.has(group.id);
@@ -134,10 +138,10 @@ export class WildernessPopulationSession {
         distanceToBounds(u.actor,b)<=viewportMargin
         ||Math.hypot(u.actor.x-input.player.x,u.actor.y-input.player.y)<=simulationMargin
         ||(u.actor.alive&&(u.intent!==null||pins.has(u.actor.id))));
-      if(needed){next.add(group.id);if(!wasActive)activated.push(group.id);}
+      if(needed){next.add(group.id);residents.push(...group.units);if(!wasActive)activated.push(group.id);}
       else if(wasActive)deactivated.push(group.id);
     }
-    this.active=next;
+    this.active=next;this.residentUnits=residents;
     return {activated,deactivated};
   }
 }

@@ -633,7 +633,7 @@ export class GameSimulation {
     population.refresh({player:this.player,visible:{minX:Math.min(b?.minX??x-hx,x-hx),
       maxX:Math.max(b?.maxX??x+hx,x+hx),minY:Math.min(b?.minY??y-hy,y-hy),
       maxY:Math.max(b?.maxY??y+hy,y+hy)},pinnedMemberIds:pins});
-    const canonical=new Set(population.allUnits().map(u=>u.actor.id));
+    const canonical=this.finiteWilderness!.homeIndex;
     return [...population.activeUnits(),...this.units.filter(u=>!canonical.has(u.actor.id))];
   }
 
