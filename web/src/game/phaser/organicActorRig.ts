@@ -765,6 +765,8 @@ function quadrupedFaceMaterial(p:Painter,look:Look,head:RigPoint,boar:boolean,re
   // the head radius, below the ear roots and away from the eye sockets.
   if(boar){
     poly(p,ink,head,[[-2.8,-2],[-1.4,-2.8],[-1.8,-.4],[-2.7,.3]]);
+    // A broad inset forehead bristle survives the head-on snout/ear layers.
+    poly(p,ink,head,[[-1.8,-2.6],[-.8,-3.6],[.6,-3.8],[1.8,-2.8],[.8,-1.9],[-.5,-2.1]]);
     poly(p,tone(look.body,-.30),head,[[.2,-2.7],[1.25,-2.5],[1.8,-.3],[.85,-.8]]);
   }else{
     poly(p,ink,head,[[-3,-1.8],[-1.4,-2.7],[-.6,-2.15],[-1.7,-1.05],[-1.1,-.4],[-2.7,.65]]);
