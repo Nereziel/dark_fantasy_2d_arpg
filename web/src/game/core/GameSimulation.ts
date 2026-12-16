@@ -4216,13 +4216,6 @@ export class GameSimulation {
     const actions = monsterActions(actor.type);
     const ready = (action: MonsterAction): boolean =>
       (abilityCooldowns[action.id] ?? 0) <= 0;
-    const allies = (target?this.units:[]).filter(u => u !== unit && u.actor.alive&&sameGroup(u)
-      && (!this.finiteZone || distance(actor,u.actor)<=400)).map(u => ({
-      ...u.actor,
-      lineOfSight: this.areaNavigation.hasLineOfSight(actor, u.actor, this.world.obstacles),
-      reachable: this.areaNavigation.findPath(actor, u.actor, ACTOR_RADIUS, this.world.obstacles).length > 0
-    }));
-
     // Heal first when an ally is critically injured; defensive buffs are secondary.
     const healSkill = actions.find(action => action.kind === 'heal');
     const urgentHeal = !!healSkill && this.units.some(other =>
@@ -4270,6 +4263,17 @@ export class GameSimulation {
       return;
     }
 
+    // Only ready healer/support decisions consume ally geometry. Buff and
+    // specialist actions above use their original independent eligibility rules.
+    const abilityCooldown=healSkill?Math.max(unit.cooldown,abilityCooldowns[healSkill.id]??0):unit.cooldown;
+    const allies = target&&(role==='healer'||role==='support')&&abilityCooldown===0
+      ? this.units.filter(u => u !== unit && u.actor.alive&&sameGroup(u)
+        && (!this.finiteZone || distance(actor,u.actor)<=400)).map(u => ({
+        ...u.actor,
+        lineOfSight: this.areaNavigation.hasLineOfSight(actor, u.actor, this.world.obstacles),
+        reachable: this.areaNavigation.findPath(actor, u.actor, ACTOR_RADIUS, this.world.obstacles).length > 0
+      })) : [];
+
     // Resolve only the routes the tactical policy consumes. Reuse an exact
     // route inside this synchronous decision, never across simulation steps.
     let travel:Point[]|undefined,homeTravel:Point[]|undefined;
@@ -4291,8 +4295,7 @@ export class GameSimulation {
         fleeHealthRatio: profile.retreatThreshold
       },
       attackCooldown: unit.cooldown,
-      abilityCooldown: healSkill ? Math.max(unit.cooldown, abilityCooldowns[healSkill.id] ?? 0)
-        : unit.cooldown,
+      abilityCooldown,
       lineOfSight,
       navigation: {
         targetReachable:()=>target===null||
