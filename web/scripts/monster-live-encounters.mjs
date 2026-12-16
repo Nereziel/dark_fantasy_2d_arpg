@@ -4,7 +4,7 @@ import {mkdir,writeFile} from 'node:fs/promises';
 const output='monster-material-evidence';
 await mkdir(output,{recursive:true});
 const browser=await chromium.launch();
-const seed=2246822507;
+const seeds=[2246822507,2226111526,2322765007];
 const results=[];
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 try{
@@ -12,6 +12,23 @@ try{
     const page=await browser.newPage({viewport:{width:1600,height:1000}});
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
     try{
+      // Choose a naturally nearby encounter from the three already accepted
+      // desktop/touch seeds. This is read-only preflight, not a save injection.
+      await page.goto('http://127.0.0.1:4174/monster-material-gallery.html');
+      const seed=species==='wolf'?seeds[0]:await page.evaluate(async({seeds,species})=>{
+        const {buildWg8Wilderness}=await import('/src/game/world/wg8Wilderness.ts');
+        const ranked=[];
+        for(const seed of seeds){
+          const world=buildWg8Wilderness(seed),pop=world.regionManifest.population;
+          const camp=world.layout.camp;
+          const members=[pop.starter,...pop.ordinaryGroups].flatMap(g=>g.members).filter(m=>m.type===species);
+          const nearest=Math.min(...members.map(m=>Math.hypot(m.spawn.x-camp.x,m.spawn.y-camp.y)));
+          ranked.push({seed,nearest});
+        }
+        ranked.sort((a,b)=>a.nearest-b.nearest||a.seed-b.seed);
+        if(!Number.isFinite(ranked[0].nearest))throw Error('No naturally generated '+species);
+        return ranked[0].seed;
+      },{seeds,species});
       await page.addInitScript(seed=>{
         const random=crypto.getRandomValues.bind(crypto);
         crypto.getRandomValues=buffer=>{if(buffer instanceof Uint32Array&&buffer.length===1){buffer[0]=seed;return buffer;}return random(buffer);};
@@ -61,27 +78,52 @@ try{
         return points.map(p=>({x:rect.left+(ox+p.x-p.y-sx)*kx,y:rect.top+(oy+(p.x+p.y)/2-sy-(p.h??0))*ky}))
           .filter(p=>document.elementFromPoint(p.x,p.y)===e);
       },points);
-      const assertAlive=async()=>{if(await page.getByTestId('death-overlay').count())throw Error('Hero died before material evidence '+species);};
+      const assertAlive=async()=>{if(await page.getByTestId('death-overlay').count())throw Error('Hero died before material evidence '+species+' at '+JSON.stringify(await hero()));};
+      // Use exactly the ordinary survival controls used by the campaign
+      // acceptance; healing/shield casts can interrupt movement.
+      let defensiveActions=0;
+      const defend=async()=>{
+        await assertAlive();
+        const vitals=await game.evaluate(root=>{
+          const m=root.querySelector('.health-meter .vital-top strong')?.textContent?.match(/(\d+)\s*\/\s*(\d+)/);
+          const ready=s=>{const b=root.querySelector(s);return !!b&&!b.disabled;};
+          return {hp:m?Number(m[1])/Number(m[2]):null,potion:ready('[data-testid="use-potion"]'),
+            heal:ready('[data-paladin-ability="healingLight"]'),shield:ready('[data-paladin-ability="divineShield"]'),
+            shieldActive:!!root.querySelector('.health-meter .resource-label')};
+        });
+        if(vitals.hp===null)throw Error('Missing visible health meter '+species);
+        let key;
+        if(vitals.hp<.72&&vitals.potion)key='q';
+        else if(vitals.hp<.85&&vitals.heal)key='4';
+        else if(vitals.hp<.94&&!vitals.shieldActive&&vitals.shield)key='3';
+        if(!key)return false;
+        defensiveActions++;await page.keyboard.press(key);
+        return true;
+      };
+      const move=async goal=>{
+        const points=await project([goal]);
+        if(!points.length)throw Error('Natural route ground not exposed '+JSON.stringify({species,hero:await hero(),goal}));
+        await page.mouse.click(points[0].x,points[0].y,{button:'middle'});
+      };
       let steps=0;
       // Travel on exposed canvas ground in bounded segments of the real
       // generated route, using the same middle-click movement as WG8 campaign.
       for(const end of plan.path){
         while(distance(await hero(),end)>18){
           if(++steps>100)throw Error('Natural approach budget exceeded '+species);
-          await assertAlive();
+          await defend();
           const seen=await nearestLive();
           if(seen&&seen.distance<=160)break;
           const from=await hero(),d=distance(from,end);
           const scale=Math.min(1,130/d);
           const goal={x:from.x+(end.x-from.x)*scale,y:from.y+(end.y-from.y)*scale};
-          const points=await project([goal]);
-          if(!points.length)throw Error('Natural route ground not exposed '+JSON.stringify({species,from,goal}));
-          await page.mouse.click(points[0].x,points[0].y,{button:'middle'});
-          await expect.poll(async()=>distance(await hero(),from),{timeout:6500,message:'Real movement '+species}).toBeGreaterThan(Math.min(12,d*.3));
+          await move(goal);
           await expect.poll(async()=>{
             const near=await nearestLive();
-            return !!near&&near.distance<=160||distance(await hero(),goal)<18;
-          },{timeout:8000,message:'Reach next visible ground point '+species}).toBe(true);
+            if(near&&near.distance<=160||distance(await hero(),goal)<18)return true;
+            if(await defend()){await page.waitForTimeout(300);await move(goal);}
+            return false;
+          },{timeout:10000,intervals:[120,180,250],message:'Reach next visible ground point '+species}).toBe(true);
         }
         const seen=await nearestLive();if(seen&&seen.distance<=160)break;
       }
@@ -101,7 +143,8 @@ try{
           }
         }
         const targets=await project(samples);
-        for(const point of targets){
+        for(const [index,point] of targets.entries()){
+          if(index%6===0)await defend();
           await page.mouse.move(point.x,point.y);
           await page.waitForTimeout(35);
           const focus=await canvas.getAttribute('data-focused-world-object');
@@ -116,7 +159,7 @@ try{
       const selected=await canvas.getAttribute('data-focused-world-object');
       if(selected!==found.focus)throw Error('Live focus moved during capture '+species);
       if(errors.length)throw Error(errors.join('\n'));
-      results.push({species,seed,steps,near,focus:found.focus,label:found.label,hero:await hero()});
+      results.push({species,seed,steps,defensiveActions,near,focus:found.focus,label:found.label,hero:await hero()});
       console.log('WG8_LIVE_MATERIAL '+JSON.stringify(results.at(-1)));
       await writeFile(output+'/live-encounters.json',JSON.stringify(results,null,2));
     }catch(error){
