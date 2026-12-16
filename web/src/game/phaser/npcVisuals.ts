@@ -3,6 +3,10 @@ import type { TownServiceRole } from '../world/townManifest';
 import { VILLAGE_QUESTS } from '../quests/villageQuests';
 import {paintNativeRect,paletteMaterial,pixelTone,type ArtScale,type PixelMaterial} from './nativePixelArt';
 
+import {paintOrganicActor} from './organicActorRig';
+import type {CivilianRigParts,HumanoidRecipe} from './actorRigRecipes';
+import type {PixelActorLook} from './pixelSpriteAtlas';
+
 export const NPC_FRAME_WIDTH=48;
 export const NPC_FRAME_HEIGHT=56;
 export const NPC_VISUAL_PRESETS=[
@@ -45,6 +49,34 @@ const PALETTES:Readonly<Record<Exclude<NpcVisualPreset,'waystone'>,Palette>>={
   'resident-toma':['#586253','#919c81','#333a37','#aa956f','#cda585','#554237'],
   'resident-lio':['#5d5a68','#9895a3','#37343d','#b5a27d','#d8b59a','#8d7053']
 };
+type NpcHumanPreset=Exclude<NpcVisualPreset,'waystone'>;
+type CivilianStyle=readonly [HumanoidRecipe['head'],HumanoidRecipe['body'],HumanoidRecipe['build'],
+  CivilianRigParts['headwear'],CivilianRigParts['costume'],CivilianRigParts['prop']];
+const STYLES:Readonly<Record<NpcHumanPreset,CivilianStyle>>={
+  warden:['hair','leather','medium','headband','cloak','scroll'],
+  'village-quest':['hood','robe','lean','none','cloak','ledger'],
+  'village-supplies':['hair','leather','medium','headband','shawl','bundle'],
+  merchant:['hair','leather','heavy','cap','vest','satchel'],
+  smith:['hair','leather','heavy','beard','apron','hammer'],
+  'village-smith':['hair','leather','medium','headband','apron','hammer'],
+  healer:['hood','robe','medium','none','shawl','staff'],
+  'village-healer':['hair','robe','lean','cap','shawl','medicine'],
+  apothecary:['hood','robe','lean','none','vest','vials'],
+  keeper:['hair','leather','heavy','cap','tunic','keys'],
+  'resident-mira':['hair','robe','medium','longhair','dress','basket'],
+  'resident-toma':['hair','leather','lean','cap','tunic','lantern'],
+  'resident-lio':['hair','leather','lean','none','vest','empty']
+};
+export function npcRigRecipe(preset:NpcVisualPreset):HumanoidRecipe|undefined{
+  if(preset==='waystone')return undefined;
+  const [head,body,build,headwear,costume,prop]=STYLES[preset];
+  return {family:'humanoid',head,body,build,main:'empty',off:'empty',
+    civilian:{hair:PALETTES[preset][5],headwear,costume,prop}};
+}
+function npcRigLook(preset:NpcHumanPreset):PixelActorLook{
+  const [body,highlight,shadow,accent,skin]=PALETTES[preset];
+  return {shape:'rogue',body,highlight,shadow,accent,skin};
+}
 /** Integer pixel commands for a stationary, front-three-quarter civilian.
  * Transparent background, planted feet at y=50; costume/props are inside the
  * same frame and depth as the body. No weapons, combat class or status tint.
@@ -227,6 +259,10 @@ export function renderNpcTexture(preset:NpcVisualPreset,scale:ArtScale=1):HTMLCa
   const ctx=canvas.getContext('2d');
   if(!ctx)throw Error('NPC art requires Canvas2D');
   ctx.imageSmoothingEnabled=false;
+  if(scale===2&&preset!=='waystone'){
+    paintOrganicActor(ctx,npcRigRecipe(preset)!,npcRigLook(preset),'idle',0,'se');
+    return canvas;
+  }
   for(const p of npcPixels(preset,scale===2))paintNativeRect(ctx,p.color,p.x,p.y,p.w,p.h,
     NPC_FRAME_WIDTH,NPC_FRAME_HEIGHT,scale,scale===2?npcMaterial(preset,p.color):'flat');
   return canvas;
