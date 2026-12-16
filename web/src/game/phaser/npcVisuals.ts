@@ -51,27 +51,27 @@ const PALETTES:Readonly<Record<Exclude<NpcVisualPreset,'waystone'>,Palette>>={
 };
 type NpcHumanPreset=Exclude<NpcVisualPreset,'waystone'>;
 type CivilianStyle=readonly [HumanoidRecipe['head'],HumanoidRecipe['body'],HumanoidRecipe['build'],
-  CivilianRigParts['headwear'],CivilianRigParts['costume'],CivilianRigParts['prop']];
+  CivilianRigParts['headwear'],CivilianRigParts['costume'],CivilianRigParts['prop'],CivilianRigParts['stance']];
 const STYLES:Readonly<Record<NpcHumanPreset,CivilianStyle>>={
-  warden:['hair','leather','medium','headband','cloak','scroll'],
-  'village-quest':['hood','robe','lean','none','cloak','ledger'],
-  'village-supplies':['hair','leather','medium','headband','shawl','bundle'],
-  merchant:['hair','leather','heavy','cap','vest','satchel'],
-  smith:['hair','leather','heavy','beard','apron','hammer'],
-  'village-smith':['hair','leather','medium','headband','apron','hammer'],
-  healer:['hood','robe','medium','none','shawl','staff'],
-  'village-healer':['hair','robe','lean','cap','shawl','medicine'],
-  apothecary:['hood','robe','lean','none','vest','vials'],
-  keeper:['hair','leather','heavy','cap','tunic','keys'],
-  'resident-mira':['hair','robe','medium','longhair','dress','basket'],
-  'resident-toma':['hair','leather','lean','cap','tunic','lantern'],
-  'resident-lio':['hair','leather','lean','none','vest','empty']
+  warden:['hair','leather','medium','headband','cloak','scroll','formal'],
+  'village-quest':['hood','robe','lean','none','cloak','ledger','upright'],
+  'village-supplies':['hair','leather','medium','headband','shawl','bundle','working'],
+  merchant:['hair','leather','heavy','cap','vest','satchel','relaxed'],
+  smith:['hair','leather','heavy','beard','apron','hammer','working'],
+  'village-smith':['hair','leather','medium','headband','apron','hammer','working'],
+  healer:['hood','robe','medium','none','shawl','staff','upright'],
+  'village-healer':['hair','robe','lean','cap','shawl','medicine','upright'],
+  apothecary:['hood','robe','lean','none','vest','vials','working'],
+  keeper:['hair','leather','heavy','cap','tunic','keys','relaxed'],
+  'resident-mira':['hair','robe','medium','longhair','dress','basket','relaxed'],
+  'resident-toma':['hair','leather','lean','cap','tunic','lantern','relaxed'],
+  'resident-lio':['hair','leather','lean','none','vest','empty','relaxed']
 };
 export function npcRigRecipe(preset:NpcVisualPreset):HumanoidRecipe|undefined{
   if(preset==='waystone')return undefined;
-  const [head,body,build,headwear,costume,prop]=STYLES[preset];
+  const [head,body,build,headwear,costume,prop,stance]=STYLES[preset];
   return {family:'humanoid',head,body,build,main:'empty',off:'empty',
-    civilian:{hair:PALETTES[preset][5],headwear,costume,prop}};
+    civilian:{hair:PALETTES[preset][5],headwear,costume,prop,stance}};
 }
 function npcRigLook(preset:NpcHumanPreset):PixelActorLook{
   const [body,highlight,shadow,accent,skin]=PALETTES[preset];

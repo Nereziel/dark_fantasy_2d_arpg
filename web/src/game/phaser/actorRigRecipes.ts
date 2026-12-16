@@ -10,6 +10,7 @@ export type HumanoidHead='hair'|'hood'|'skull'|'rag'|'helm';
 export type HumanoidBody='leather'|'robe'|'bone'|'rag'|'plate';
 /** Civilian costume parts are cosmetic only and never equipment slots. */
 export interface CivilianRigParts{
+  readonly stance:'formal'|'upright'|'relaxed'|'working';
   readonly hair:string;
   readonly headwear:'none'|'cap'|'headband'|'longhair'|'beard';
   readonly costume:'cloak'|'shawl'|'apron'|'vest'|'dress'|'tunic';

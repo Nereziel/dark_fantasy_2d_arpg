@@ -1,0 +1,5 @@
+# V6c1 — civilian silhouette polish
+Refs #399/#119; exact base cc664f8b (#421 deployed). Four bounded stance recipes: formal (Warden unchanged), upright, working, relaxed. Straighten civilian knees while keeping planted foot targets; differentiate working/empty wrists using the existing anatomical solver; retain tools on the grip. Replace non-formal combat shoulder pads/straps with shaped sleeves and cloth seams. Distinguish work caps, longer hair and apron folds.
+- Preserve all 13 living identities, waystone, legacy 1x, dimensions, origin, texture keys, static se pose, interactions and world/simulation. Warden remains pixel-identical for this slice.
+- Scope actorRigRecipes.ts, npcVisuals.ts, organicActorRig.ts, NpcCivilianStance.test.ts and this plan. No new dependencies/animations.
+- Test-first c8d37de1; RED not executed independently. Require exact full CI/WG8/mobile/desktop-touch, focused geometry contracts, branch-only native old/new gallery with 120 combat atlas exact RGBA, exact Warden/waystone/legacy and direct world interaction; review actual PNGs and cold bake timings before merge.
