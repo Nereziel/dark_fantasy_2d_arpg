@@ -20,7 +20,7 @@ jobs:
       VITE_ACT_I_WG8: '1'
       VITE_BASE_PATH: '/'
       REFERENCE: b8ed14d0eb61e8368a259f78a9f16e41ed2125b8
-      CANDIDATE: b42e4f9a4269a140412a8420a1e541c8a62c25b9
+      CANDIDATE: 25694d3206519ce9f13d87c755afd6aee68634c7
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.1.0
