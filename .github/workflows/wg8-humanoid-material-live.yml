@@ -11,12 +11,19 @@ concurrency:
   cancel-in-progress: true
 jobs:
   encounters:
+    name: Natural encounter / ${{ matrix.species }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        species: [skeleton,banditFighter,cultMage,zombie,wraith]
     defaults:
       run:
         working-directory: web
     env:
+      WG8_LIVE_SPECIES: ${{ matrix.species }}
       VITE_ACT_I_WG8: '1'
       VITE_BASE_PATH: '/'
       CANDIDATE: 9b4bd1f12f98bedbbed74d081dd57cd790b00339
@@ -32,6 +39,26 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "$CANDIDATE"
           git diff --exit-code "$CANDIDATE" HEAD -- src package-lock.json
+      - name: Observe actual live resident positions in the temporary diagnostic copy
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const path='src/game/phaser/IsometricScene.ts';
+          let source=readFileSync(path,'utf8');
+          function replace(from,to){
+            if(source.split(from).length!==2)throw Error('Missing unique live observation anchor '+from);
+            source=source.replace(from,to);
+          }
+          replace('    let residentEnemies=0;',
+            '    let residentEnemies=0;\n    const materialResidents:{id:string;x:number;y:number}[]=[];');
+          replace('        this.sprite(key, unit.actor.type, t.position, pose, frame, undefined, motion.facing);',
+            '        this.sprite(key, unit.actor.type, t.position, pose, frame, undefined, motion.facing);\n        materialResidents.push({id:t.id,x:t.position.x,y:t.position.y});');
+          replace('    this.game.canvas.dataset.enemyResidentCount=String(residentEnemies);',
+            '    (globalThis as typeof globalThis & {__wg8MaterialResidents?:readonly {id:string;x:number;y:number}[]}).__wg8MaterialResidents=materialResidents;\n    this.game.canvas.dataset.enemyResidentCount=String(residentEnemies);');
+          writeFileSync(path,source);
+          JS
+          git diff --stat
+          node --check scripts/humanoid-live-encounters.mjs
       - run: npx playwright install --only-shell chromium
       - name: Capture independently verified live species with focus-bracketed screenshot retries
         run: |
@@ -48,7 +75,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: wg8-humanoid-material-live
+          name: wg8-humanoid-material-live-${{ matrix.species }}
           path: |
             web/humanoid-material-evidence/
             web/material-live.log
