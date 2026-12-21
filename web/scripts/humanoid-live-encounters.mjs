@@ -247,14 +247,17 @@ try{
         if(distance(await hero(),end)<=18){routeIndex++;continue;}
         if(++steps>120)throw Error('Natural approach budget exceeded '+species);
         await defend();
+        let triedNear=false;
         const seen=await nearestLive();
         if(seen&&seen.distance<=nearLimit){
+          triedNear=true;
           found=await tryCapture();
           if(found)break;
         }
         await clearApproach();
         const afterClear=await nearestLive();
-        if(afterClear&&afterClear.distance<=nearLimit){
+        if(!triedNear&&afterClear&&afterClear.distance<=nearLimit){
+          triedNear=true;
           found=await tryCapture();
           if(found)break;
         }
@@ -269,9 +272,9 @@ try{
             const near=await nearestLive();
             // Pause the move for a genuine exposed resident, not merely a
             // roster entry outside the current view.
-            if(near&&near.distance<=nearLimit&&(await livePoints()).length)return true;
+            if(!triedNear&&near&&near.distance<=nearLimit&&(await livePoints()).length)return true;
             const blocker=await nearbyHostile();
-            if(blocker&&!ids.has(blocker.id))return true;
+            if(!triedNear&&blocker&&!ids.has(blocker.id))return true;
             if(await defend()){await page.waitForTimeout(250);await move(goal);}
             return false;
           },{timeout:10000,intervals:[120,180,250],message:'Reach next visible ground point '+species}).toBe(true);
